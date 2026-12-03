@@ -1292,10 +1292,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 engine.updateSampling(
                     s.sampling.copy(temperature = 0.3f, maxTokens = 160),
                     "You help someone choose a picture. The image is a screenshot of Google Images results for \"$query\". " +
-                        "Pick the ONE result that best shows what they searched for: clear, sharp, the subject large and well lit; " +
-                        "not a logo, collage, drawing (unless asked), ad or text graphic. Say where it is on the screen (row and " +
-                        "position, e.g. \"top row, 2nd from the left\") and in one short sentence why. Then name a second choice " +
-                        "the same way. Keep it under 60 words.",
+                        "Look at each result picture and pick the ONE that best shows what they searched for: a real photo, clear " +
+                        "and sharp, the subject large and well lit; not a logo, collage, crowd scene, drawing (unless asked), blurry " +
+                        "or tiny picture, ad or text graphic. Answer in exactly this form:\n" +
+                        "Best: <what the picture shows, 3-8 words> (picture row N, column M) - <why, one short sentence>\n" +
+                        "Second: <same form>\n" +
+                        "Count rows of result pictures only, from the top; not the search box or tabs.",
                 )
                 engine.generate("Which result is the best picture of \"$query\"?", listOf(shot)).collect { piece ->
                     reply.status = null
