@@ -150,6 +150,8 @@ fun ChatScreen(vm: ChatViewModel, onOpenModels: () -> Unit) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var viewing by remember { mutableStateOf<Attachment?>(null) }
     viewing?.let { a -> ImageViewer(a, onSave = { vm.saveToGallery(a.uri) }, onDismiss = { viewing = null }) }
+    var viewingWeb by remember { mutableStateOf<io.github.harryl0l.llamachat.data.WebImage?>(null) }
+    viewingWeb?.let { w -> WebImageViewer(w, vm, onDismiss = { viewingWeb = null }) }
     val scope = rememberCoroutineScope()
     val settings by vm.settings.collectAsStateWithLifecycle()
 
@@ -227,7 +229,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenModels: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(vm.messages.asReversed(), key = { it.id }) { msg -> MessageBubble(msg) { viewing = it } }
+                    items(vm.messages.asReversed(), key = { it.id }) { msg -> MessageBubble(msg, vm, onOpenWeb = { viewingWeb = it }) { viewing = it } }
                 }
                 }
             }
@@ -482,8 +484,17 @@ private fun EmptyState(
 }
 
 @Composable
-private fun MessageBubble(msg: ChatMessage, onOpenImage: (Attachment) -> Unit) {
+private fun MessageBubble(
+    msg: ChatMessage,
+    vm: ChatViewModel,
+    onOpenWeb: (io.github.harryl0l.llamachat.data.WebImage) -> Unit,
+    onOpenImage: (Attachment) -> Unit,
+) {
     val isUser = msg.role == Role.User
+    if (!isUser && msg.webSearch && !msg.error) {
+        WebImageResults(msg, vm, onOpenWeb)
+        return
+    }
     if (!isUser && msg.imageRequest && !msg.error) {
         CreatedImage(msg, onOpenImage)
         return

@@ -40,6 +40,8 @@ data class AppSettings(
     val vulkanCompat: Boolean = true,
     /** experimental build: create images on the GPU (stable-diffusion.cpp's Vulkan backend) */
     val imageGpu: Boolean = false,
+    /** optional SerpApi key: image search results from Google Images; "" = free sources only */
+    val serpApiKey: String = "",
     val linkedFolders: Set<String> = emptySet(),
     val contextSize: Int = 4096,
     /** 0 = Auto: the fast cores (see CpuInfo) */
@@ -88,6 +90,7 @@ class SettingsStore(private val context: Context) {
         val gpuDriver = stringPreferencesKey("gpu_driver")
         val vulkanCompat = booleanPreferencesKey("vulkan_compat")
         val imageGpu = booleanPreferencesKey("image_gpu")
+        val serpApiKey = stringPreferencesKey("serpapi_key")
         val folders = stringSetPreferencesKey("folders")
     }
 
@@ -109,6 +112,7 @@ class SettingsStore(private val context: Context) {
             gpuDriver = p[K.gpuDriver],
             vulkanCompat = p[K.vulkanCompat] ?: d.vulkanCompat,
             imageGpu = p[K.imageGpu] ?: d.imageGpu,
+            serpApiKey = p[K.serpApiKey] ?: d.serpApiKey,
             linkedFolders = p[K.folders] ?: d.linkedFolders,
             contextSize = p[K.ctx] ?: d.contextSize,
             threads = p[K.threads] ?: d.threads,
@@ -161,6 +165,7 @@ class SettingsStore(private val context: Context) {
             if (n.gpuDriver != null) p[K.gpuDriver] = n.gpuDriver else p.remove(K.gpuDriver)
             p[K.vulkanCompat] = n.vulkanCompat
             p[K.imageGpu] = n.imageGpu
+            p[K.serpApiKey] = n.serpApiKey
             p[K.folders] = n.linkedFolders
         }
     }
