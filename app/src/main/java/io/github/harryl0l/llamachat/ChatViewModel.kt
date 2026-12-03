@@ -97,11 +97,7 @@ class ChatMessage(
     var savedMedia: List<SavedMedia> = emptyList(),
     /** part of image creation (prompt or result): shown in the chat, never given to the chat model */
     val imageRequest: Boolean = false,
-    /** part of an image search (request or results): shown in the chat, never given to the chat model */
-    val webSearch: Boolean = false,
 ) {
-    /** image search results (assistant), shown as thumbnails */
-    var webImages by mutableStateOf<List<io.github.harryl0l.llamachat.data.WebImage>>(emptyList())
     /** 0..1 while an image is being created */
     var progress by mutableStateOf<Float?>(null)
     var text by mutableStateOf(text)          // assistant: raw reply, "<think>…</think>" included
@@ -842,15 +838,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Copies an image file into the phone's gallery (Pictures/LlamaChat). */
-    fun saveToGallery(uri: Uri, mime: String = "image/jpeg") {
+    fun saveToGallery(uri: Uri) {
         viewModelScope.launch {
             val app = getApplication<Application>()
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,
-                            "llamachat_${System.currentTimeMillis()}." + if (mime == "image/png") "png" else "jpg")
-                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, mime)
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "llamachat_${System.currentTimeMillis()}.jpg")
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                         put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LlamaChat")
                     }
                     val target = app.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
@@ -1146,13 +1141,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     prompt = m.prompt,
                     savedMedia = m.media,
                     imageRequest = m.kind == "image",
-                    webSearch = m.kind == "websearch",
-                ).apply {
-                    if (webSearch && role == Role.Assistant) webImages = runCatching {
-                        val a = org.json.JSONArray(m.prompt)
-                        (0 until a.length()).map { io.github.harryl0l.llamachat.data.WebImage.fromJson(a.getJSONObject(it)) }
-                    }.getOrDefault(emptyList())
-                }
+                )
             }
             if (engine.state.value is EngineState.Ready) restoreIntoEngine()
         }
@@ -1174,7 +1163,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // only complete turns: a user message whose media failed to decode (or that was stopped
         // before any reply) would otherwise come back as an empty / dangling user turn
         // image-creation prompts and results aren't part of the conversation with the chat model
-        val chatTurns = messages.filter { !it.imageRequest && !it.webSearch }
+        val chatTurns = messages.filter { !it.imageRequest }
         val restored = chatTurns.filterIndexed { i, m ->
             if (m.role == Role.User) answered(chatTurns.getOrNull(i + 1)) else answered(m)
         }.map { m ->
@@ -1205,11 +1194,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     SavedMessage(
                         role = if (m.role == Role.User) "user" else "assistant",
                         text = m.text,
-                        // image search results: kept as JSON in the (otherwise unused) assistant prompt
-                        prompt = if (m.webSearch && m.role == Role.Assistant)
-                            org.json.JSONArray(m.webImages.map { it.toJson() }).toString() else m.prompt,
+                        prompt = m.prompt,
                         media = m.savedMedia,
-                        kind = if (m.imageRequest) "image" else if (m.webSearch) "websearch" else "",
+                        kind = if (m.imageRequest) "image" else "",
                     )
                 },
             )
@@ -1246,118 +1233,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         genJob?.cancel()
     }
 
-    // ---------------------------------------------------------------- image search
-
-    /**
-     * "Show me photos of a snow leopard" → searches the web for images and shows them in the chat.
-     * Only the search words go online. "Show me more of this" with a photo attached: the loaded
-     * vision model names what's in the photo first (on the phone), then that name is searched.
-     */
-    private fun searchImages(text: String, query: String, attachments: List<Attachment>) {
-        val photo = attachments.firstOrNull { it.kind == AttachmentKind.Image }
-        val aboutPhoto = io.github.harryl0l.llamachat.data.refersToPhoto(query)
-        if (aboutPhoto && photo == null) { snackbar = "Say what to look for, e.g. \"show me photos of a snow leopard\""; return }
-        if (aboutPhoto && (engine.state.value as? EngineState.Ready)?.info?.vision != true) {
-            snackbar = "To search for what's in a photo, load a chat model with vision first"; return
-        }
-        input = ""
-        pendingAttachments.clear()
-        val chatId = currentChatId ?: System.currentTimeMillis().toString().also { currentChatId = it }
-        val user = ChatMessage(nextId++, Role.User, text, listOfNotNull(photo), webSearch = true)
-        val reply = ChatMessage(nextId++, Role.Assistant, "", webSearch = true).apply {
-            streaming = true
-            status = if (aboutPhoto) "Looking at your photo…" else "Searching for \u201c$query\u201d…"
-        }
-        messages += user
-        messages += reply
-        generating = true
-        stopReason = null
-        genJob = viewModelScope.launch {
-            try {
-                var q = query
-                if (photo != null) {
-                    val decoded = io.github.harryl0l.llamachat.media.MediaDecoder.decodeImage(getApplication(), photo.uri, 450_000)
-                    val saved = chatStore.saveMedia(chatId, decoded)
-                    user.savedMedia = listOf(saved)
-                    user.attachments = listOf(saved.toAttachment(chatStore.dir(chatId)))
-                    if (aboutPhoto) {
-                        q = identifyPhoto(decoded)
-                        reply.status = "Searching for \u201c$q\u201d…"
-                    }
-                }
-                val key = settings.value.serpApiKey
-                val results = io.github.harryl0l.llamachat.data.WebImageSearch.search(q, key)
-                reply.webImages = results
-                reply.text = if (results.isEmpty()) "No photos found for \u201c$q\u201d."
-                else "Photos of \u201c$q\u201d · ${io.github.harryl0l.llamachat.data.WebImageSearch.sourcesLabel(key)}"
-            } catch (e: CancellationException) {
-                reply.text = "Stopped"
-            } catch (e: Exception) {
-                reply.error = true
-                reply.text = when (e) {
-                    is java.net.UnknownHostException, is java.net.ConnectException -> "No internet connection: image search needs one."
-                    is java.net.SocketTimeoutException -> "The image search took too long; try again."
-                    else -> e.message ?: "Image search failed"
-                }
-            } finally {
-                reply.status = null
-                reply.streaming = false
-                generating = false
-                withContext(NonCancellable) { runCatching { persistChat() } }
-            }
-        }
-    }
-
-    /** The main subject of a photo in a few words, from the loaded vision model (on the phone). */
-    private suspend fun identifyPhoto(photo: io.github.harryl0l.llamachat.media.DecodedMedia.Image): String {
-        val s = store.current()
-        try {
-            engine.resetChat()
-            engine.setThinking(false)
-            engine.updateSampling(
-                s.sampling.copy(temperature = 0.2f, maxTokens = 32),
-                "You name what is in a photo, for an image search. Reply with only the name of the main subject in 2-6 " +
-                    "words, as specific as you can tell (e.g. \"red panda\", \"Eiffel Tower\", \"Nike Air Force 1 sneakers\"). " +
-                    "Use a brand or model name only if you can read it or are sure. No sentences, no punctuation.",
-            )
-            val out = StringBuilder()
-            engine.generate("What is the main subject of this photo?", listOf(photo)).collect { out.append(it) }
-            return cleanHelperOutput(out.toString()).lineSequence().first().trim().trimEnd('.', '!').take(80)
-                .ifEmpty { error("The model couldn't tell what's in the photo; type what to search for instead") }
-        } finally {
-            withContext(NonCancellable) {
-                if (engine.state.value is EngineState.Ready) {
-                    engine.updateSampling(s.sampling, s.systemPrompt)
-                    engine.setThinking(s.thinking)
-                    engine.resetChat()
-                    if (messages.isNotEmpty()) restoreIntoEngine()
-                }
-            }
-        }
-    }
-
-    /** Downloads a search result in full size into the cache (for the full-screen view and saving). */
-    suspend fun webImageFile(img: io.github.harryl0l.llamachat.data.WebImage, thumb: Boolean = false): File {
-        val url = if (thumb) img.thumb else img.full
-        val dir = File(getApplication<Application>().cacheDir, "webimages")
-        return io.github.harryl0l.llamachat.data.WebImageSearch.download(url, File(dir, io.github.harryl0l.llamachat.data.WebImageSearch.cacheName(url)))
-    }
-
-    /** Saves a search result (full size) to the gallery. */
-    fun saveWebImage(img: io.github.harryl0l.llamachat.data.WebImage) {
-        viewModelScope.launch {
-            try {
-                val f = webImageFile(img)
-                val png = withContext(Dispatchers.IO) { f.inputStream().use { val h = ByteArray(4); it.read(h); h[1] == 'P'.code.toByte() && h[2] == 'N'.code.toByte() } }
-                saveToGallery(Uri.fromFile(f), if (png) "image/png" else "image/jpeg")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                snackbar = e.message ?: "Could not save the image"
-            }
-        }
-    }
-
     fun send() {
         if (imageMode) {
             val prompt = input.trim()
@@ -1367,8 +1242,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val text = input.trim()
         val attachments = pendingAttachments.toList()
         if ((text.isEmpty() && attachments.isEmpty()) || generating) return
-        // "show me photos of …": an image search (needs no chat model unless it's about an attached photo)
-        io.github.harryl0l.llamachat.data.imageSearchQueryOf(text)?.let { q -> searchImages(text, q, attachments); return }
         val ready = engine.state.value as? EngineState.Ready
         if (ready == null) {
             // unloaded by an image model or the prompt helper: bring it back, then send
