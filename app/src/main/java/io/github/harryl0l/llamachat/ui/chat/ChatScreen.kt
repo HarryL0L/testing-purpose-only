@@ -227,7 +227,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenModels: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(vm.messages.asReversed(), key = { it.id }) { msg -> MessageBubble(msg) { viewing = it } }
+                    items(vm.messages.asReversed(), key = { it.id }) { msg -> MessageBubble(msg, vm) { viewing = it } }
                 }
                 }
             }
@@ -482,8 +482,13 @@ private fun EmptyState(
 }
 
 @Composable
-private fun MessageBubble(msg: ChatMessage, onOpenImage: (Attachment) -> Unit) {
+private fun MessageBubble(msg: ChatMessage, vm: ChatViewModel, onOpenImage: (Attachment) -> Unit) {
     val isUser = msg.role == Role.User
+    // "show me photos of …": Google's page in a card
+    if (!isUser && msg.webSearch && msg.prompt.isNotEmpty() && !msg.error) {
+        GoogleImagesCard(msg.prompt, vm)
+        return
+    }
     if (!isUser && msg.imageRequest && !msg.error) {
         CreatedImage(msg, onOpenImage)
         return

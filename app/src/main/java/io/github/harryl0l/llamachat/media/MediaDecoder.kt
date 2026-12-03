@@ -215,6 +215,15 @@ object MediaDecoder {
         return Triple(rgb, bmp.width, bmp.height).also { bmp.recycle() }
     }
 
+    /** An in-memory picture (e.g. a screenshot of a view) as model input, scaled to at most [maxSide]. */
+    fun fromBitmap(bitmap: Bitmap, maxSide: Int = 1024): DecodedMedia.Image {
+        val scale = min(1f, maxSide.toFloat() / max(bitmap.width, bitmap.height))
+        val bmp = if (scale < 1f) Bitmap.createScaledBitmap(
+            bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1), (bitmap.height * scale).roundToInt().coerceAtLeast(1), true,
+        ) else bitmap
+        return DecodedMedia.Image(bmp.toRgb(), bmp.width, bmp.height).also { if (bmp !== bitmap) bmp.recycle() }
+    }
+
     private fun Bitmap.toRgb(dst: ByteArray = ByteArray(width * height * 3), offset: Int = 0): ByteArray {
         val src = if (config == Bitmap.Config.ARGB_8888) this else copy(Bitmap.Config.ARGB_8888, false)
         val pixels = IntArray(src.width * src.height)

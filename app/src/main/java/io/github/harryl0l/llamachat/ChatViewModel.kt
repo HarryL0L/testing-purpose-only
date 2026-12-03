@@ -83,6 +83,16 @@ class ImageModelChoice(
     fun sizeFor(chosen: Int): Int = if (chosen in sizes) chosen else defaultSize
 }
 
+/** Requests like "show me photos of apples" → "apples"; null if it isn't one. */
+fun imageSearchQueryOf(text: String): String? {
+    val m = Regex(
+        """^\s*(?:please\s+|can you\s+|could you\s+)?(?:show|find|search|get|give)(?:\s+me)?\s+""" +
+            """(?:some\s+|a few\s+|more\s+|a\s+)?(?:photos?|pictures?|pics|images?)\s+(?:of|for|about|showing)\s+(.+?)[\s.!?]*$""",
+        RegexOption.IGNORE_CASE,
+    ).find(text) ?: return null
+    return m.groupValues[1].trim()
+}
+
 /** crash-guard marker text for image creation on the GPU */
 private const val IMAGE_GPU_MARK = "Vulkan (image creation)"
 
@@ -97,6 +107,11 @@ class ChatMessage(
     var savedMedia: List<SavedMedia> = emptyList(),
     /** part of image creation (prompt or result): shown in the chat, never given to the chat model */
     val imageRequest: Boolean = false,
+    /**
+     * part of a Google Images look-up (request, card, AI suggestion): shown in the chat, never given
+     * to the chat model. An assistant message with a [prompt] is the Google Images card for it.
+     */
+    val webSearch: Boolean = false,
 ) {
     /** 0..1 while an image is being created */
     var progress by mutableStateOf<Float?>(null)
@@ -1141,6 +1156,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     prompt = m.prompt,
                     savedMedia = m.media,
                     imageRequest = m.kind == "image",
+                    webSearch = m.kind == "websearch",
                 )
             }
             if (engine.state.value is EngineState.Ready) restoreIntoEngine()
@@ -1163,7 +1179,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // only complete turns: a user message whose media failed to decode (or that was stopped
         // before any reply) would otherwise come back as an empty / dangling user turn
         // image-creation prompts and results aren't part of the conversation with the chat model
-        val chatTurns = messages.filter { !it.imageRequest }
+        val chatTurns = messages.filter { !it.imageRequest && !it.webSearch }
         val restored = chatTurns.filterIndexed { i, m ->
             if (m.role == Role.User) answered(chatTurns.getOrNull(i + 1)) else answered(m)
         }.map { m ->
@@ -1196,7 +1212,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         text = m.text,
                         prompt = m.prompt,
                         media = m.savedMedia,
-                        kind = if (m.imageRequest) "image" else "",
+                        kind = if (m.imageRequest) "image" else if (m.webSearch) "websearch" else "",
                     )
                 },
             )
@@ -1233,6 +1249,81 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         genJob?.cancel()
     }
 
+    // ---------------------------------------------------------------- Google Images card
+
+    /**
+     * Shows Google Images for [query] in the chat: Google's own page in a card, which the user
+     * browses like a browser tab. The app doesn't read or download anything from it.
+     */
+    private fun openImageSearch(text: String, query: String) {
+        input = ""
+        if (currentChatId == null) currentChatId = System.currentTimeMillis().toString()
+        messages += ChatMessage(nextId++, Role.User, text, webSearch = true)
+        messages += ChatMessage(nextId++, Role.Assistant, "Google Images · $query", prompt = query, webSearch = true)
+        viewModelScope.launch { runCatching { persistChat() } }
+    }
+
+    /** Whether "Ask AI" can run: a vision model loaded and nothing else running. */
+    val canSuggestImage: Boolean
+        get() = !generating && (engine.state.value as? EngineState.Ready)?.info?.vision == true
+
+    /**
+     * "Ask AI": the loaded vision model looks at a screenshot of the Google Images page the user is
+     * looking at (on the phone; nothing is sent anywhere) and suggests the best match for [query].
+     */
+    fun suggestImage(query: String, screenshot: android.graphics.Bitmap) {
+        if (generating) return
+        if ((engine.state.value as? EngineState.Ready)?.info?.vision != true) {
+            snackbar = "Load a chat model with vision to get suggestions"; return
+        }
+        val reply = ChatMessage(nextId++, Role.Assistant, "", webSearch = true).apply {
+            streaming = true
+            status = "Looking at the results…"
+        }
+        messages += reply
+        generating = true
+        stopReason = null
+        genJob = viewModelScope.launch {
+            val s = store.current()
+            try {
+                val shot = withContext(Dispatchers.Default) { io.github.harryl0l.llamachat.media.MediaDecoder.fromBitmap(screenshot, 1024) }
+                engine.resetChat()
+                engine.setThinking(false)
+                engine.updateSampling(
+                    s.sampling.copy(temperature = 0.3f, maxTokens = 160),
+                    "You help someone choose a picture. The image is a screenshot of Google Images results for \"$query\". " +
+                        "Pick the ONE result that best shows what they searched for: clear, sharp, the subject large and well lit; " +
+                        "not a logo, collage, drawing (unless asked), ad or text graphic. Say where it is on the screen (row and " +
+                        "position, e.g. \"top row, 2nd from the left\") and in one short sentence why. Then name a second choice " +
+                        "the same way. Keep it under 60 words.",
+                )
+                engine.generate("Which result is the best picture of \"$query\"?", listOf(shot)).collect { piece ->
+                    reply.status = null
+                    reply.text += piece
+                }
+                reply.text = cleanHelperOutput(reply.text).ifEmpty { "The model gave no suggestion; try again." }
+            } catch (e: CancellationException) {
+                if (reply.text.isEmpty()) reply.text = "Stopped"
+            } catch (e: Exception) {
+                reply.error = true
+                reply.text = e.message ?: "Couldn't get a suggestion"
+            } finally {
+                reply.status = null
+                reply.streaming = false
+                withContext(NonCancellable) {
+                    if (engine.state.value is EngineState.Ready) {
+                        engine.updateSampling(s.sampling, s.systemPrompt)
+                        engine.setThinking(s.thinking)
+                        engine.resetChat()
+                        if (messages.isNotEmpty()) restoreIntoEngine()
+                    }
+                    generating = false
+                    runCatching { persistChat() }
+                }
+            }
+        }
+    }
+
     fun send() {
         if (imageMode) {
             val prompt = input.trim()
@@ -1242,6 +1333,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val text = input.trim()
         val attachments = pendingAttachments.toList()
         if ((text.isEmpty() && attachments.isEmpty()) || generating) return
+        // "show me photos of apples": a Google Images card in the chat (needs no chat model)
+        if (attachments.isEmpty()) imageSearchQueryOf(text)?.takeIf { it.isNotBlank() }?.let { q -> openImageSearch(text, q); return }
         val ready = engine.state.value as? EngineState.Ready
         if (ready == null) {
             // unloaded by an image model or the prompt helper: bring it back, then send
