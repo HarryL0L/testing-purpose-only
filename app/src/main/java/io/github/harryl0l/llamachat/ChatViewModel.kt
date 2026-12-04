@@ -1267,62 +1267,38 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val canSuggestImage: Boolean
         get() = !generating && (engine.state.value as? EngineState.Ready)?.info?.vision == true
 
+    /** instructions added to the next sent message's prompt (what the model sees, not shown in the chat) */
+    private var nextPromptExtra: String? = null
+
     /**
-     * "Ask AI": the loaded vision model looks at a screenshot of the Google Images page the user is
-     * looking at (on the phone; nothing is sent anywhere) and suggests the best match for [query].
+     * "Ask AI": a normal chat turn with a screenshot of the Google Images page the user is looking at
+     * attached; the loaded vision model suggests the best match for [query] (on the phone; nothing is
+     * sent anywhere). Question, screenshot and answer stay in the conversation, so the user can ask
+     * follow-ups about the page ("why that one?", "describe the second one").
      */
     fun suggestImage(query: String, screenshot: android.graphics.Bitmap) {
         if (generating) return
         if ((engine.state.value as? EngineState.Ready)?.info?.vision != true) {
             snackbar = "Load a chat model with vision to get suggestions"; return
         }
-        val reply = ChatMessage(nextId++, Role.Assistant, "", webSearch = true).apply {
-            streaming = true
-            status = "Looking at the results…"
-        }
-        messages += reply
-        generating = true
-        stopReason = null
-        genJob = viewModelScope.launch {
-            val s = store.current()
-            try {
-                val shot = withContext(Dispatchers.Default) { io.github.harryl0l.llamachat.media.MediaDecoder.fromBitmap(screenshot, 1024) }
-                engine.resetChat()
-                engine.setThinking(false)
-                engine.updateSampling(
-                    s.sampling.copy(temperature = 0.3f, maxTokens = 160),
-                    "You help someone choose a picture. The image is a screenshot of Google Images results for \"$query\". " +
-                        "Look at each result picture and pick the ONE that best shows what they searched for: a real photo, clear " +
-                        "and sharp, the subject large and well lit; not a logo, collage, crowd scene, drawing (unless asked), blurry " +
-                        "or tiny picture, ad or text graphic. Answer in exactly this form:\n" +
-                        "Best: <what the picture shows, 3-8 words> (picture row N, column M) - <why, one short sentence>\n" +
-                        "Second: <same form>\n" +
-                        "Count rows of result pictures only, from the top; not the search box or tabs.",
-                )
-                engine.generate("Which result is the best picture of \"$query\"?", listOf(shot)).collect { piece ->
-                    reply.status = null
-                    reply.text += piece
-                }
-                reply.text = cleanHelperOutput(reply.text).ifEmpty { "The model gave no suggestion; try again." }
-            } catch (e: CancellationException) {
-                if (reply.text.isEmpty()) reply.text = "Stopped"
-            } catch (e: Exception) {
-                reply.error = true
-                reply.text = e.message ?: "Couldn't get a suggestion"
-            } finally {
-                reply.status = null
-                reply.streaming = false
-                withContext(NonCancellable) {
-                    if (engine.state.value is EngineState.Ready) {
-                        engine.updateSampling(s.sampling, s.systemPrompt)
-                        engine.setThinking(s.thinking)
-                        engine.resetChat()
-                        if (messages.isNotEmpty()) restoreIntoEngine()
-                    }
-                    generating = false
-                    runCatching { persistChat() }
-                }
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                File(getApplication<Application>().cacheDir, "askai").apply { mkdirs() }
+                    .resolve("screen_${System.currentTimeMillis()}.jpg")
+                    .also { f -> f.outputStream().use { screenshot.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) } }
             }
+            input = "Which result is the best picture of \u201c$query\u201d?"
+            pendingAttachments.clear()
+            pendingAttachments += Attachment(Uri.fromFile(file), AttachmentKind.Image)
+            nextPromptExtra =
+                "The attached image is a screenshot of Google Images results for \"$query\" that I'm looking at. " +
+                    "Look at each result picture and pick the ONE that best shows what I searched for: a real photo, clear " +
+                    "and sharp, the subject large and well lit; not a logo, collage, crowd scene, drawing (unless asked), blurry " +
+                    "or tiny picture, ad or text graphic. Answer in exactly this form:\n" +
+                    "Best: <what the picture shows, 3-8 words> (picture row N, column M) - <why, one short sentence>\n" +
+                    "Second: <same form>\n" +
+                    "Count rows of result pictures only, from the top; not the search box or tabs."
+            send()
         }
     }
 
@@ -1358,6 +1334,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         input = ""
         pendingAttachments.clear()
+        val promptExtra = nextPromptExtra
+        nextPromptExtra = null
         val chatId = currentChatId ?: System.currentTimeMillis().toString().also { currentChatId = it }
         val user = ChatMessage(nextId++, Role.User, text, attachments)
         messages += user
@@ -1425,6 +1403,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 user.prompt = text.ifEmpty {
                     if (media.any { it is DecodedMedia.Video }) "Describe this video." else "Describe this image."
                 }
+                if (promptExtra != null) user.prompt = text + "\n\n" + promptExtra
                 persistChat()
 
                 if (media.isEmpty()) reply.status = "Thinking…"
