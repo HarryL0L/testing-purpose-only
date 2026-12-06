@@ -53,7 +53,9 @@ void main() {
     }
     uint ia = ai, ib = bi;
     for (uint k0 = 0; k0 < p.K; k0 += KC) {
-        for (uint kk = 0; kk < KC; kk += UNROLL) {
+        // K (padded to 64) needn't be a multiple of KC: the last chunk is shorter
+        const uint kc = min(uint(KC), p.K - k0);
+        for (uint kk = 0; kk < kc; kk += UNROLL) {
             [[unroll]] for (uint u = 0; u < UNROLL; u++) {
                 const AV av = a[ia + aoff[u]];
                 const BV bv = b[ib + boff[u]];

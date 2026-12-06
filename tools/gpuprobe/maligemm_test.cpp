@@ -2,6 +2,7 @@
 // Checks LlamaChat's Mali f16 GEMM fast path (ggml_vk_mali_gemm.cmake) for correctness and speed.
 //   maligemm-test           correctness (all shapes, all types) + GPU speed
 //   maligemm-test --quick   two shapes only
+//   maligemm-test --cache   the weight cache: same graph run like diffusion steps, then new weights
 //   maligemm-test --profile where the fast path's time goes: full / without weight prep / without input
 //                           prep / kernel only (timing only; the skipped variants give wrong results)
 // Environment: LLAMACHAT_MALI_GEMM=0 (ggml's own matmul), f16 (pure f16 sums), 1 (force on any GPU).
@@ -51,14 +52,102 @@ static std::vector<float> run(ggml_backend_t backend, ggml_type type, const Shap
     return res;
 }
 
+// --cache: the weight cache (image engine copy). The weights sit in their own buffer marked as
+// weights (as stable-diffusion.cpp does), the input in another; the same graph runs repeatedly like
+// diffusion steps. Checks: 1st run (fills the cache) and later runs (use it) match the CPU; after
+// the weights are overwritten the result follows the new weights (stale copy dropped); timings.
+static int cache_test(ggml_backend_t gpu, ggml_backend_t cpu) {
+    const Shape shapes[] = { {2048, 2048, 1024}, {8192, 2048, 512}, {2048, 8192, 512} };
+    const ggml_type types[] = { GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0 };
+    std::mt19937 rng(3);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    int bad = 0;
+    printf("%-6s %18s %10s %10s %10s %10s %10s %10s\n", "type", "M x K x N", "err 1st", "err cached", "err new w", "ms 1st", "ms cached", "ms new w");
+    for (const Shape & s : shapes) {
+        std::vector<float> w1((size_t) s.M * s.K), w2((size_t) s.M * s.K), xf((size_t) s.K * s.N);
+        for (auto & v : w1) v = nd(rng) * 0.05f;
+        for (auto & v : w2) v = nd(rng) * 0.05f;
+        for (auto & v : xf) v = nd(rng);
+        for (ggml_type t : types) {
+            std::vector<uint8_t> wd1(ggml_row_size(t, s.K) * s.M), wd2(wd1.size());
+            ggml_quantize_chunk(t, w1.data(), wd1.data(), 0, s.M, s.K, nullptr);
+            ggml_quantize_chunk(t, w2.data(), wd2.data(), 0, s.M, s.K, nullptr);
+            double tc = 0;
+            const std::vector<float> ref1 = run(cpu, t, s, wd1, xf, 1, &tc);
+            const std::vector<float> ref2 = run(cpu, t, s, wd2, xf, 1, &tc);
+
+            ggml_init_params ipw = { ggml_tensor_overhead() * 2, nullptr, true };
+            ggml_init_params ipx = { ggml_tensor_overhead() * 4 + ggml_graph_overhead(), nullptr, true };
+            ggml_context * cw = ggml_init(ipw);
+            ggml_context * cx = ggml_init(ipx);
+            ggml_tensor * w = ggml_new_tensor_2d(cw, t, s.K, s.M);
+            ggml_tensor * x = ggml_new_tensor_2d(cx, GGML_TYPE_F32, s.K, s.N);
+            ggml_tensor * out = ggml_mul_mat(cx, w, x);
+            ggml_cgraph * gf = ggml_new_graph(cx);
+            ggml_build_forward_expand(gf, out);
+            ggml_backend_buffer_t bw = ggml_backend_alloc_ctx_tensors(cw, gpu);
+            ggml_backend_buffer_set_usage(bw, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+            ggml_backend_buffer_t bx = ggml_backend_alloc_ctx_tensors(cx, gpu);
+            ggml_backend_tensor_set(w, wd1.data(), 0, wd1.size());
+            ggml_backend_tensor_set(x, xf.data(), 0, xf.size() * sizeof(float));
+
+            auto step = [&](double * sec) {
+                const double t0 = now();
+                ggml_backend_graph_compute(gpu, gf);
+                ggml_backend_synchronize(gpu);
+                *sec = now() - t0;
+                std::vector<float> r((size_t) s.M * s.N);
+                ggml_backend_tensor_get(out, r.data(), 0, r.size() * sizeof(float));
+                return r;
+            };
+            auto err = [](const std::vector<float> & a, const std::vector<float> & b) {
+                double e2 = 0, r2 = 0;
+                for (size_t i = 0; i < a.size(); i++) {
+                    if (!std::isfinite(a[i])) return 1e9;
+                    e2 += (double) (a[i] - b[i]) * (a[i] - b[i]);
+                    r2 += (double) b[i] * b[i];
+                }
+                return std::sqrt(e2 / std::max(r2, 1e-30));
+            };
+            double t1 = 0, t2 = 1e9, t3 = 0, tt = 0;
+            const std::vector<float> r1 = step(&t1);
+            std::vector<float> r2;
+            for (int i = 0; i < 3; i++) { r2 = step(&tt); t2 = std::min(t2, tt); }
+            ggml_backend_tensor_set(w, wd2.data(), 0, wd2.size()); // new weights: the cached copy must go
+            const std::vector<float> r3 = step(&t3);
+            const double e1 = err(r1, ref1), e2 = err(r2, ref1), e3 = err(r3, ref2);
+            const bool ok = e1 < 2e-2 && e2 < 2e-2 && e3 < 2e-2;
+            if (!ok) bad++;
+            char dims[32];
+            snprintf(dims, sizeof dims, "%dx%dx%d", s.M, s.K, s.N);
+            printf("%-6s %18s %10.2e %10.2e %9.2e%s %10.1f %10.1f %10.1f\n", ggml_type_name(t), dims, e1, e2, e3, ok ? " " : "!",
+                   t1 * 1e3, t2 * 1e3, t3 * 1e3);
+            fflush(stdout);
+            ggml_backend_buffer_free(bx);
+            ggml_backend_buffer_free(bw);
+            ggml_free(cx);
+            ggml_free(cw);
+        }
+    }
+    printf("%s (%d failed; err = rms(GPU - CPU) / rms(CPU), limit 2e-2; 'new w' = after overwriting the weights)\n", bad ? "FAIL" : "OK", bad);
+    return bad ? 1 : 0;
+}
+
 int main(int argc, char ** argv) {
     const bool quick = argc > 1 && strcmp(argv[1], "--quick") == 0;
     const bool profile = argc > 1 && strcmp(argv[1], "--profile") == 0;
+    const bool cache = argc > 1 && strcmp(argv[1], "--cache") == 0;
     setenv("LLAMACHAT_MALI_GEMM_KQUANTS", "1", 0); // check the K-quant path too (default: ARM GPUs only)
     ggml_backend_t gpu = ggml_backend_init_by_name("Vulkan0", nullptr);
     if (!gpu) { fprintf(stderr, "no Vulkan0 backend\n"); return 1; }
     ggml_backend_t cpu = ggml_backend_cpu_init();
     ggml_backend_cpu_set_n_threads(cpu, 4);
+    if (cache) {
+        const int rc = cache_test(gpu, cpu);
+        ggml_backend_free(gpu);
+        ggml_backend_free(cpu);
+        return rc;
+    }
 
     if (profile) {
         const Shape ps[] = { {2048, 2048, 1024}, {8192, 2048, 512}, {2048, 8192, 512}, {4096, 128, 4096, 2} };
