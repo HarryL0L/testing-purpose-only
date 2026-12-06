@@ -16,3 +16,4 @@
 /imagegen/.cxx/
 /tools/gpuprobe/build-android/
 /tools/gpuprobe/out/
+.kotlin/
