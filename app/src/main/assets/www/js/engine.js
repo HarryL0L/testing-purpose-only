@@ -545,10 +545,10 @@ var G = (function () {
     Art.drawRoomBG(g, room, cam, t);
     g.save(); g.translate(-cam + sx, 0);
     var lights = [];
-    (room.props || []).forEach(function (pr) { if (pr.if && !has(pr.if)) return; if (pr.ifnot && has(pr.ifnot)) return; if (!pr.fg) Art.drawProp(g, pr, t); var l = Art.propLight(pr, t); if (l) lights.push(l); });
+    (room.props || []).forEach(function (pr) { if (pr.if && !has(pr.if)) return; if (pr.ifnot && has(pr.ifnot)) return; if (!pr.fg) { Art.propShadow(g, pr); Art.drawProp(g, pr, t); } var l = Art.propLight(pr, t); if (l) lights.push(l); });
     (room.objs || []).forEach(function (o, i) {
       o._i = i; if (!visible(o)) return;
-      if (o.k) { Art.drawProp(g, o, t); var l = Art.propLight(o, t); if (l) lights.push(l); }
+      if (o.k) { Art.propShadow(g, o); Art.drawProp(g, o, t); var l = Art.propLight(o, t); if (l) lights.push(l); }
       if (o.npc) {
         var nx = o.x + (o.w || 16) / 2;
         if (o.npc === 'CLARA') Art.child(g, nx, FLOOR, { drip: true }, t);
@@ -565,11 +565,17 @@ var G = (function () {
     if (showPl) Art.person(g, p.x, FLOOR, Object.assign({}, Art.ELIAS, { dir: p.dir, frame: p.frame, moving: p.moving, light: (room.dark || 0) > 0.3 }), t);
     (room.props || []).forEach(function (pr) { if (pr.fg && (!pr.if || has(pr.if))) Art.drawProp(g, pr, t); });
     g.restore();
+    if (!Art.TH[room.theme].out) { // dust motes, only visible where light falls
+      for (var m = 0; m < 40; m++) {
+        var mx = (Art.hash(m) * (W + 40) + Math.sin(t * 0.3 + m) * 12 - (cam * 0.6) % (W + 40) + W + 40) % (W + 40) - 20, my = 22 + ((Art.hash(m + 7) * 120 + t * (2 + Art.hash(m) * 3)) % 120);
+        g.fillStyle = 'rgba(230,220,200,' + (0.25 + Art.hash(m * 3) * 0.35) + ')'; g.fillRect(mx | 0, my | 0, 1, 1);
+      }
+    }
     // lighting
-    var dark = (G.darkOv !== null && G.darkOv !== undefined ? G.darkOv : (room.dark || 0)) * 0.9;
+    var dark = (G.darkOv !== null && G.darkOv !== undefined ? G.darkOv : (room.dark || 0)) * 0.84;
     if (G.flick > 0 && Math.random() < 0.5) dark = Math.min(0.97, dark + 0.5);
     if (dark > 0) {
-      lg.globalCompositeOperation = 'source-over'; lg.clearRect(0, 0, W, H); lg.fillStyle = 'rgba(2,2,4,' + dark + ')'; lg.fillRect(0, 0, W, H);
+      lg.globalCompositeOperation = 'source-over'; lg.clearRect(0, 0, W, H); lg.fillStyle = 'rgba(3,4,12,' + dark + ')'; lg.fillRect(0, 0, W, H);
       lg.globalCompositeOperation = 'destination-out';
       var flickOff = G.flick > 0 && Math.random() < 0.4;
       lights.forEach(function (l) {
@@ -585,13 +591,35 @@ var G = (function () {
       }
       g.drawImage(lc, 0, 0);
       g.globalCompositeOperation = 'lighter';
+      if (showPl && dark > 0.3) { // warm flashlight tint
+        var wfx = p.x - cam + sx + p.dir * 10, wfy = FLOOR - 19, wg = g.createRadialGradient(wfx, wfy, 2, wfx, wfy, 125);
+        wg.addColorStop(0, 'rgba(255,235,190,0.16)'); wg.addColorStop(1, 'rgba(255,235,190,0)'); g.fillStyle = wg;
+        g.beginPath(); g.moveTo(wfx, wfy); g.lineTo(wfx + p.dir * 130, wfy - 46); g.lineTo(wfx + p.dir * 130, wfy + 40); g.closePath(); g.fill();
+      }
       lights.forEach(function (l) {
         if (flickOff) return; var lx = l.x - cam + sx, gr = g.createRadialGradient(lx, l.y, 0, lx, l.y, l.r);
         gr.addColorStop(0, 'rgba(' + (LCOL[l.c] || LCOL.warm) + ',0.10)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(lx - l.r, l.y - l.r, l.r * 2, l.r * 2);
+        var col = LCOL[l.c] || LCOL.warm, la = Math.min(1, l.a);
+        // halo / bloom at the source
+        var hr = 6 + l.r * 0.14, hg = g.createRadialGradient(lx, l.y, 0, lx, l.y, hr); hg.addColorStop(0, 'rgba(' + col + ',' + (0.55 * la) + ')'); hg.addColorStop(1, 'rgba(' + col + ',0)'); g.fillStyle = hg; g.fillRect(lx - hr, l.y - hr, hr * 2, hr * 2);
+        // volumetric beam
+        if (l.shaft === 'down') {
+          var bw = l.r * 0.55, bg = g.createLinearGradient(0, l.y, 0, FLOOR); bg.addColorStop(0, 'rgba(' + col + ',' + (0.13 * la) + ')'); bg.addColorStop(1, 'rgba(' + col + ',0.01)');
+          g.fillStyle = bg; g.beginPath(); g.moveTo(lx - 2, l.y); g.lineTo(lx + 2, l.y); g.lineTo(lx + bw, FLOOR); g.lineTo(lx - bw, FLOOR); g.closePath(); g.fill();
+        } else if (l.shaft === 'window') {
+          var wx = l.x - cam + sx - l.w / 2, sk = 46, bg2 = g.createLinearGradient(0, l.top, 0, FLOOR + 6); bg2.addColorStop(0, 'rgba(' + col + ',' + (0.09 * la) + ')'); bg2.addColorStop(1, 'rgba(' + col + ',0)');
+          g.fillStyle = bg2; g.beginPath(); g.moveTo(wx, l.top); g.lineTo(wx + l.w, l.top); g.lineTo(wx + l.w + sk, FLOOR + 6); g.lineTo(wx + sk, FLOOR + 6); g.closePath(); g.fill();
+        }
+        // reflection on the floor
+        if (l.y < 132) { for (var ri = 0; ri < 7; ri++) { var ry = WALLB + 2 + ri * 4, rw = 3 + ri * 1.4 + Math.sin(t * 3 + ri * 1.7) * 1.5; g.fillStyle = 'rgba(' + col + ',' + (0.2 * la * (1 - ri / 7)) + ')'; g.fillRect(lx - rw + Math.sin(t * 2 + ri) * 1.2, ry, rw * 2, 1); } }
       });
       g.globalCompositeOperation = 'source-over';
     }
-    if (room.rain) Art.rain(g, t, 90, 0.22);
+    if (room.rain) {
+      Art.rain(g, t, 90, 0.22); Art.rain(g, t * 1.7 + 50, 40, 0.12);
+      g.fillStyle = 'rgba(170,180,210,0.45)';
+      for (var rs = 0; rs < 14; rs++) { var ph = (t * 3 + Art.hash(rs) * 7) % 1, rx = ((Art.hash(rs + Math.floor(t * 3 + Art.hash(rs) * 7)) * W) | 0), ry = 144 + ((Art.hash(rs * 5) * 32) | 0); if (ph < 0.3) { g.fillRect(rx - 1, ry - 1, 1, 1); g.fillRect(rx + 1, ry - 1, 1, 1); g.fillRect(rx, ry, 1, 1); } }
+    }
     if (room.fog) { g.fillStyle = 'rgba(120,130,140,' + (0.05 + Math.sin(t * 0.3) * 0.02) + ')'; g.fillRect(0, 100, W, 80); }
     if (room.tint) { g.fillStyle = room.tint; g.fillRect(0, 0, W, H); }
   }
