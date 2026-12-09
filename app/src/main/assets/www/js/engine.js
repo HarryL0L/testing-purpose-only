@@ -458,7 +458,7 @@ var G = (function () {
   }
 
   // ---------------- update ----------------
-  function animPlayer(dt) { var p = G.pl; if (p.moving) { p.ft += dt * (p.run ? 12 : 8); if (Math.floor(p.ft) !== p.frame) { p.frame = Math.floor(p.ft) % 4; if (p.frame % 2 === 0 && G.room) Sound.sfx(p.run ? 'run' : 'step', surfaceAt(G.room, p.x)); } } else { p.frame = 0; } }
+  function animPlayer(dt) { var p = G.pl; if (p.moving) { p.ft += dt * (p.run ? 10 : 6); if (Math.floor(p.ft) !== p.frame) { p.frame = Math.floor(p.ft) % 4; if (p.frame % 2 === 0 && G.room) Sound.sfx(p.run ? 'run' : 'step', surfaceAt(G.room, p.x)); } } else { p.frame = 0; } }
   function nearObj() {
     if (!G.room || !G.room.objs) return null; var best = null, bd = 1e9, px = G.pl.x;
     G.room.objs.forEach(function (o, i) {

@@ -31,6 +31,7 @@ var Sound = (function () {
     brownBuf = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate); var bd = brownBuf.getChannelData(0), last = 0;
     for (i = 0; i < bd.length; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; bd[i] = last * 3.5; }
     applyAmbient();
+    setTimeout(function () { try { ensureSteps(); } catch (e) {} }, 50);
     // constant tape hiss
     var hiss = ac.createBufferSource(); hiss.buffer = noiseBuf; hiss.loop = true;
     var hf = ac.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 6000;
@@ -176,23 +177,62 @@ var Sound = (function () {
     music.gain.linearRampToValueAtTime(vol.music, ac.currentTime + 1.5);
   }
 
+  // ---- footstep bank: realistic steps rendered sample-by-sample at startup (no tones) ----
+  function makeStepBank(sr, rnd, only) {
+    rnd = rnd || Math.random;
+    function biq(x, type, f, q) { // RBJ biquad, in place
+      var w = 2 * Math.PI * f / sr, cs = Math.cos(w), al = Math.sin(w) / (2 * (q || 0.707)), b0, b1, b2, a0 = 1 + al, a1 = -2 * cs, a2 = 1 - al;
+      if (type === 'lp') { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; } else if (type === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; } else { b0 = al; b1 = 0; b2 = -al; }
+      var x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (var i = 0; i < x.length; i++) { var y = (b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = x[i]; y2 = y1; y1 = y; x[i] = y; } return x;
+    }
+    function nz(n) { var a = new Float32Array(n); for (var i = 0; i < n; i++) a[i] = rnd() * 2 - 1; return a; }
+    function add(out, src, at, gain, att, dec) { // mix src into out at time `at` with an attack/decay envelope (seconds)
+      var o = Math.floor(at * sr), A = Math.max(1, att * sr), D = dec * sr;
+      for (var i = 0; i < src.length && o + i < out.length; i++) { var e = i < A ? i / A : Math.exp(-(i - A) / D); out[o + i] += src[i] * e * gain; }
+    }
+    function band(n, type, f, q) { return biq(nz(n), type, f, q); }
+    function modes(out, at, list, gain) { var o = Math.floor(at * sr); list.forEach(function (m) { var f = m[0] * (0.92 + rnd() * 0.16), tau = m[2] * sr, ph = rnd() * 6.28; for (var i = 0; i < tau * 6 && o + i < out.length; i++) out[o + i] += Math.sin(ph + 2 * Math.PI * f * i / sr) * Math.exp(-i / tau) * m[1] * gain * Math.min(1, i / (0.0008 * sr)); }); }
+    function grains(out, at, span, count, fLo, fHi, gain, durLo, durHi) {
+      for (var k = 0; k < count; k++) { var u = Math.pow(rnd(), 1.8), t0 = at + u * span, d = durLo + rnd() * (durHi - durLo), n = Math.floor(d * sr * 4) + 8, g = band(n, 'bp', fLo + rnd() * (fHi - fLo), 1.2 + rnd() * 2);
+        add(out, g, t0, gain * (0.3 + rnd() * 0.7) * (1 - u * 0.6), 0.0004, d); }
+    }
+    function bubble(out, at, gain) { var f0 = 900 + rnd() * 1600, n = Math.floor(0.03 * sr), o = Math.floor(at * sr), ph = 0; for (var i = 0; i < n && o + i < out.length; i++) { var tt = i / sr, f = f0 * (1 + tt * 40); ph += 2 * Math.PI * f / sr; out[o + i] += Math.sin(ph) * Math.exp(-tt / 0.008) * gain * Math.min(1, i / 20); } }
+    function norm(a, pk) { var m = 0; for (var i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i])); if (m > 0) for (i = 0; i < a.length; i++) a[i] *= pk / m;
+      var fade = Math.floor(0.01 * sr); for (i = 0; i < fade; i++) a[a.length - 1 - i] *= i / fade; return a; }
+    var N = Math.floor(0.28 * sr), B = {};
+    function impact(out, at, hard, bodyF, gain, clickF) { // heel/toe contact: transient click + body thud
+      add(out, band(Math.floor(0.03 * sr), 'hp', clickF || 1800), at, 0.55 * hard * gain, 0.0003, 0.0025 + 0.002 * (1 - hard));
+      add(out, band(Math.floor(0.12 * sr), 'lp', bodyF, 0.8), at, 1.0 * gain, 0.0015, 0.018);
+    }
+    var gen = {
+      wood: function (o) { var toe = 0.075 + rnd() * 0.02; impact(o, 0, 0.7, 380, 1); modes(o, 0, [[165, 0.5, 0.035], [310, 0.35, 0.03], [540, 0.25, 0.022], [870, 0.16, 0.016], [1400, 0.1, 0.01]], 0.5); impact(o, toe, 0.6, 520, 0.45); modes(o, toe, [[300, 0.3, 0.02], [560, 0.2, 0.015], [900, 0.12, 0.01]], 0.25); },
+      tile: function (o) { var toe = 0.06 + rnd() * 0.02; impact(o, 0, 1, 260, 0.6, 2600); modes(o, 0, [[1150, 0.25, 0.012], [2350, 0.15, 0.008], [3600, 0.08, 0.005]], 0.5); impact(o, toe, 1, 320, 0.3, 3000); modes(o, toe, [[1300, 0.2, 0.008]], 0.4); },
+      concrete: function (o) { var toe = 0.07 + rnd() * 0.02; impact(o, 0, 0.8, 240, 0.8, 1500); add(o, band(Math.floor(0.05 * sr), 'bp', 1100 + rnd() * 500, 0.7), 0, 0.5, 0.001, 0.012); grains(o, 0.02, 0.1, 22, 1500, 4500, 0.12, 0.002, 0.006); impact(o, toe, 0.8, 300, 0.4, 1800); },
+      soft: function (o) { var toe = 0.08 + rnd() * 0.02; add(o, band(Math.floor(0.15 * sr), 'lp', 420, 0.7), 0, 1, 0.004, 0.035); add(o, band(Math.floor(0.12 * sr), 'bp', 2800, 0.5), 0.005, 0.06, 0.01, 0.03); add(o, band(Math.floor(0.12 * sr), 'lp', 520, 0.7), toe, 0.5, 0.004, 0.025); },
+      grass: function (o) { add(o, band(Math.floor(0.12 * sr), 'lp', 220, 0.7), 0, 0.45, 0.003, 0.03); grains(o, 0, 0.14, 70, 2500, 8000, 0.5, 0.0015, 0.006); grains(o, 0.085, 0.1, 35, 3000, 9000, 0.3, 0.0015, 0.005); add(o, band(Math.floor(0.2 * sr), 'bp', 4500, 0.4), 0.01, 0.07, 0.03, 0.06); },
+      gravel: function (o) { impact(o, 0, 0.5, 220, 0.6, 1500); grains(o, 0, 0.18, 110, 1200, 5500, 0.6, 0.002, 0.008); grains(o, 0.09, 0.12, 50, 1500, 6000, 0.35, 0.002, 0.006); },
+      wet: function (o) { var toe = 0.08 + rnd() * 0.02; impact(o, 0, 0.9, 320, 0.7, 1400); add(o, band(Math.floor(0.12 * sr), 'bp', 2200 + rnd() * 1500, 0.6), 0.003, 0.6, 0.004, 0.045); grains(o, 0.01, 0.16, 30, 2500, 7000, 0.25, 0.002, 0.007);
+        for (var k = 0; k < 3; k++) bubble(o, 0.03 + rnd() * 0.15, 0.06); impact(o, toe, 0.9, 380, 0.35, 1600); add(o, band(Math.floor(0.1 * sr), 'bp', 3000, 0.6), toe, 0.3, 0.003, 0.03); },
+      metal: function (o) { var toe = 0.07 + rnd() * 0.02; impact(o, 0, 1, 300, 0.6, 2200); modes(o, 0, [[410, 0.3, 0.12], [690, 0.25, 0.1], [1130, 0.2, 0.08], [1790, 0.12, 0.06], [2650, 0.08, 0.05]], 0.35); impact(o, toe, 1, 360, 0.3, 2500); modes(o, toe, [[700, 0.2, 0.06], [1150, 0.15, 0.05]], 0.25); }
+    };
+    (only ? [only] : Object.keys(gen)).forEach(function (k) { B[k] = []; for (var v = 0; v < 5; v++) { var o = new Float32Array(N); gen[k](o); biq(o, 'hp', 45); B[k].push(norm(o, 0.95)); } });
+    return B;
+  }
+  var STEPS = null, STEPG = { wood: 0.31, tile: 0.29, concrete: 0.29, soft: 0.32, grass: 0.4, gravel: 0.24, wet: 0.31, metal: 0.26 }, lastV = {};
+  var SURFS = ['wood', 'tile', 'concrete', 'soft', 'grass', 'gravel', 'wet', 'metal'];
+  function ensureSurface(k) { STEPS = STEPS || {}; if (STEPS[k]) return; var raw = makeStepBank(ac.sampleRate, null, k); STEPS[k] = raw[k].map(function (a) { var b = ac.createBuffer(1, a.length, ac.sampleRate); b.getChannelData(0).set(a); return b; }); }
+  function ensureSteps() { var i = 0; (function next() { if (i >= SURFS.length) return; ensureSurface(SURFS[i++]); setTimeout(next, 120); })(); }
+  function playStep(t, surf, run) {
+    if (SURFS.indexOf(surf) < 0) surf = 'concrete'; ensureSurface(surf);
+    var list = STEPS[surf], v = Math.floor(Math.random() * list.length); if (v === lastV[surf]) v = (v + 1) % list.length; lastV[surf] = v;
+    var src = ac.createBufferSource(), g = ac.createGain(); src.buffer = list[v]; src.playbackRate.value = (run ? 1.04 : 0.96) + Math.random() * 0.1;
+    g.gain.value = (STEPG[surf] || 0.4) * (run ? 1.3 : 1) * (0.8 + Math.random() * 0.35); src.connect(g); g.connect(sfxBus); src.start(t);
+    if (surf === 'wood' && Math.random() < 0.08) creak(t + 0.04, 0.25 + Math.random() * 0.2, 170 + Math.random() * 100, 0.018);
+  }
   // ---- SFX ----
   var SFX = {
     // footsteps by surface: heel then toe, randomised so no two are identical
-    step: function (t, surf, run) {
-      var v = run ? 1.35 : 1, r = Math.random;
-      switch (surf) {
-        case 'wood': knock(t, 95 + r() * 25, 0.22 * v, 0.09); burst(t, 0.05, 0.1 * v, 'bandpass', 700 + r() * 300, 0, 2); knock(t + 0.045, 140 + r() * 30, 0.08 * v, 0.05); if (r() < 0.12) creak(t + 0.03, 0.22 + r() * 0.2, 180 + r() * 120, 0.025); break;
-        case 'tile': burst(t, 0.035, 0.16 * v, 'bandpass', 2400 + r() * 800, 0, 3); knock(t, 180 + r() * 40, 0.08 * v, 0.04); burst(t + 0.05, 0.03, 0.06 * v, 'bandpass', 3200, 0, 3); break;
-        case 'concrete': burst(t, 0.045, 0.16 * v, 'bandpass', 1300 + r() * 400, 0, 1.5); knock(t, 80 + r() * 20, 0.14 * v, 0.06); burst(t + 0.05, 0.035, 0.07 * v, 'highpass', 2500, 0, 1); break;
-        case 'soft': knock(t, 70 + r() * 15, 0.14 * v, 0.07); burst(t, 0.06, 0.05 * v, 'lowpass', 600, 0, 0.7); break;
-        case 'grass': burst(t, 0.12 + r() * 0.05, 0.09 * v, 'bandpass', 3500 + r() * 2000, 1800, 0.8); burst(t + 0.05, 0.1, 0.06 * v, 'highpass', 4000 + r() * 2000, 0, 0.7); knock(t, 60, 0.06 * v, 0.05); break;
-        case 'gravel': for (var k = 0; k < 5; k++) burst(t + k * 0.012 + r() * 0.01, 0.02, 0.07 * v, 'bandpass', 2000 + r() * 3000, 0, 4); knock(t, 70, 0.08 * v, 0.05); break;
-        case 'wet': knock(t, 75 + r() * 15, 0.1 * v, 0.06); burst(t, 0.09, 0.12 * v, 'bandpass', 1400 + r() * 600, 700, 1.2); burst(t + 0.04, 0.14, 0.07 * v, 'highpass', 3500 + r() * 1500, 0, 0.8); break;
-        case 'metal': knock(t, 120, 0.12 * v, 0.06); [430, 690, 1130].forEach(function (f) { osc('sine', f * (0.97 + r() * 0.06), t, 0.01, 0.03 * v, sfxBus, 0.001, 0.25, 0.001, 0.15); }); break;
-        default: knock(t, 80 + r() * 20, 0.16 * v, 0.07); burst(t, 0.04, 0.08 * v, 'bandpass', 1000 + r() * 400, 0, 1.2);
-      }
-    },
+    step: function (t, surf, run) { playStep(t, surf, run); },
     run: function (t, surf) { SFX.step(t, surf, true); },
     door: function (t) {
       creak(t, 0.55, 140 + Math.random() * 60, 0.05); creak(t + 0.2, 0.4, 210 + Math.random() * 60, 0.03);
@@ -260,5 +300,5 @@ var Sound = (function () {
   function sfx(name, a) { if (!ac || !SFX[name]) return; try { SFX[name](ac.currentTime + 0.01, a); } catch (e) {} }
   function setVol(m, s) { vol.music = m; vol.sfx = s; if (music) { music.gain.value = m; sfxBus.gain.value = s; ambBus.gain.value = s; } }
   function suspend(b) { if (!ac) return; if (b) ac.suspend(); else ac.resume(); }
-  return { _sfx: function () { return SFX; }, init: init, mood: setMood, sfx: sfx, ambient: ambient, setVol: setVol, vol: vol, suspend: suspend, get mood_() { return mood; } };
+  return { _sfx: function () { return SFX; }, _bank: makeStepBank, init: init, mood: setMood, sfx: sfx, ambient: ambient, setVol: setVol, vol: vol, suspend: suspend, get mood_() { return mood; } };
 })();
