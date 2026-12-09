@@ -545,6 +545,8 @@ var G = (function () {
     Art.drawRoomBG(g, room, cam, t);
     g.save(); g.translate(-cam + sx, 0);
     var lights = [];
+    var fstyle = Art.FACADE[room.theme];
+    if (fstyle) (room.objs || []).forEach(function (o, i) { o._i = i; if (o.k === 'door' && o.facade !== false && visible(o)) { Art.facade(g, o, o.facade || fstyle, t); lights.push(Art.facadeLight(o)); } });
     (room.props || []).forEach(function (pr) { if (pr.if && !has(pr.if)) return; if (pr.ifnot && has(pr.ifnot)) return; if (!pr.fg) { Art.propShadow(g, pr); Art.drawProp(g, pr, t); } var l = Art.propLight(pr, t); if (l) lights.push(l); });
     (room.objs || []).forEach(function (o, i) {
       o._i = i; if (!visible(o)) return;
@@ -611,7 +613,11 @@ var G = (function () {
           g.fillStyle = bg2; g.beginPath(); g.moveTo(wx, l.top); g.lineTo(wx + l.w, l.top); g.lineTo(wx + l.w + sk, FLOOR + 6); g.lineTo(wx + sk, FLOOR + 6); g.closePath(); g.fill();
         }
         // reflection on the floor
-        if (l.y < 132) { for (var ri = 0; ri < 7; ri++) { var ry = WALLB + 2 + ri * 4, rw = 3 + ri * 1.4 + Math.sin(t * 3 + ri * 1.7) * 1.5; g.fillStyle = 'rgba(' + col + ',' + (0.2 * la * (1 - ri / 7)) + ')'; g.fillRect(lx - rw + Math.sin(t * 2 + ri) * 1.2, ry, rw * 2, 1); } }
+        if (l.y < 132 && l.shaft) {
+          var pr = l.r * 0.55, pg = g.createRadialGradient(lx, FLOOR - 2, 0, lx, FLOOR - 2, pr); pg.addColorStop(0, 'rgba(' + col + ',' + (0.2 * la) + ')'); pg.addColorStop(1, 'rgba(' + col + ',0)');
+          g.save(); g.translate(lx, FLOOR - 2); g.scale(1, 0.16); g.translate(-lx, -(FLOOR - 2)); g.fillStyle = pg; g.fillRect(lx - pr, FLOOR - 2 - pr, pr * 2, pr * 2); g.restore();
+          if (room.rain || Art.TH[room.theme].out) for (var ri = 0; ri < 4; ri++) { var rw = 4 + ri * 2 + Math.sin(t * 3 + ri * 1.7) * 2; g.fillStyle = 'rgba(' + col + ',' + (0.07 * la * (1 - ri / 4)) + ')'; g.fillRect(lx - rw + Math.sin(t * 2 + ri) * 2, FLOOR + 3 + ri * 5, rw * 2, 1); }
+        }
       });
       g.globalCompositeOperation = 'source-over';
     }

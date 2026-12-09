@@ -524,6 +524,56 @@ var Art = (function () {
     g.fillStyle = 'rgba(0,0,0,0.38)'; g.beginPath(); g.ellipse(cx, 145, w / 2 + 2, 2.5, 0, 0, 6.2832); g.fill();
     g.fillStyle = 'rgba(0,0,0,0.2)'; g.beginPath(); g.ellipse(cx, 146, w / 2 + 7, 4, 0, 0, 6.2832); g.fill();
   };
+
+  // building fronts behind outdoor doors, so a door never stands alone in the street
+  A.facade = function (g, o, style, t) {
+    var cx = o.x + 11, w = o.fw || 96, x0 = Math.round(cx - w / 2), top = o.ftop || (style === 'tent' ? 60 : style === 'wood' ? 62 : 26), i, y;
+    if (style === 'brick') {
+      R(g, x0, top, w, WALLB - top, '#2a1915');
+      for (y = top + 2; y < WALLB; y += 5) { R(g, x0, y, w, 1, '#1e120f'); for (i = x0 + ((y / 5) % 2) * 5; i < x0 + w; i += 10) R(g, i, y - 4, 1, 4, '#1e120f'); }
+      R(g, x0 - 3, top - 5, w + 6, 6, '#160e0b'); R(g, x0 - 3, top - 5, w + 6, 1, '#3a2a22'); R(g, x0 - 2, top + 30, w + 4, 2, '#1a100d');
+      [top + 8, top + 38].forEach(function (wy, r) {
+        for (var k = 0; k < 4; k++) {
+          var wx = x0 + 8 + k * ((w - 24) / 3); if (r === 1 && Math.abs(wx + 6 - cx) < 16) continue;
+          var lit = hash(o.x * 3 + k + r * 7) > 0.55;
+          R(g, wx - 1, wy - 1, 14, 20, '#120b09'); R(g, wx, wy, 12, 18, lit ? '#6a5424' : '#0b0f18'); if (lit) R(g, wx, wy, 12, 6, '#7a6430');
+          R(g, wx + 5, wy, 2, 18, '#120b09'); R(g, wx, wy + 8, 12, 2, '#120b09'); R(g, wx - 2, wy + 18, 16, 2, '#3a2a22');
+        }
+      });
+      g.fillStyle = '#1a0d0d'; g.beginPath(); g.moveTo(cx - 17, 86); g.lineTo(cx + 17, 86); g.lineTo(cx + 20, 92); g.lineTo(cx - 20, 92); g.fill();
+      for (i = 0; i < 8; i++) R(g, cx - 18 + i * 5, 88, 2, 4, o.sign ? '#1e4a4a' : '#4a1616');
+      R(g, cx - 16, 72, 32, 9, '#0c0c0c'); R(g, cx - 15, 73, 30, 7, o.sign || '#7a2020');
+      if (Math.sin(t * 7 + o.x) > -0.85) { R(g, cx - 12, 75, 24, 3, shade(o.sign || '#7a2020', 0.5)); }
+      R(g, cx - 16, WALLB, 32, 2, '#2a2626'); R(g, cx - 14, WALLB + 2, 28, 2, '#222');
+    } else if (style === 'concrete') {
+      R(g, x0, top, w, WALLB - top, '#2a2c2c');
+      for (i = x0; i < x0 + w; i += 24) R(g, i, top, 1, WALLB - top, '#1c1e1e');
+      R(g, x0, top + 46, w, 1, '#1c1e1e'); R(g, x0 - 2, top - 3, w + 4, 4, '#1a1c1c');
+      for (i = 0; i < Math.floor(w / 24); i++) { var gx = x0 + 6 + i * 24; if (Math.abs(gx + 6 - cx) < 18) continue; R(g, gx, top + 10, 12, 8, hash(gx) > 0.6 ? '#4a5040' : '#0c1012'); for (var b = 0; b < 3; b++) R(g, gx + 3 + b * 3, top + 10, 1, 8, '#1a1c1c'); }
+      R(g, x0 + 4, top + 4, 3, WALLB - top - 4, '#202222'); R(g, x0 + 3, top + 60, 5, 2, '#303434');
+      R(g, cx - 18, 70, 36, 7, '#1a1c1c'); R(g, cx - 17, 71, 34, 5, '#c8c0a0'); for (i = 0; i < 5; i++) R(g, cx - 14 + i * 6, 72, 4, 3, '#2a2a2a');
+      R(g, cx - 3, 82, 6, 3, '#333');
+      for (i = 0; i < w; i += 8) R(g, x0 + i, WALLB - 6, 6, 1, 'rgba(0,0,0,0.3)');
+    } else if (style === 'tent') {
+      for (i = 0; i < w; i += 8) R(g, x0 + i, top + 12, 8, WALLB - top - 12, (i / 8) % 2 ? '#c8b898' : '#6a1a22');
+      g.fillStyle = '#4a1218'; g.beginPath(); g.moveTo(x0 - 4, top + 14); g.lineTo(cx, top - 14); g.lineTo(x0 + w + 4, top + 14); g.fill();
+      for (i = 0; i < 9; i++) { var lx = x0 - 2 + i * (w + 4) / 8; R(g, lx, top + 13, 2, 2, Math.sin(t * 4 + i) > 0 ? '#ffd070' : '#5a4020'); }
+      R(g, cx - 1, top - 22, 2, 10, '#2a2a2a'); g.fillStyle = '#8a1a1a'; g.beginPath(); g.moveTo(cx + 1, top - 22); g.lineTo(cx + 9 + Math.sin(t * 3) * 2, top - 19); g.lineTo(cx + 1, top - 16); g.fill();
+      g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x0, top + 12, w, 4);
+    } else { // wood: cabin / house / shack / boathouse
+      R(g, x0, top, w, WALLB - top, '#2a1e16');
+      for (y = top + 3; y < WALLB; y += 5) { R(g, x0, y, w, 1, '#1a120c'); R(g, x0, y + 1, w, 1, '#33251b'); }
+      g.fillStyle = '#17110d'; g.beginPath(); g.moveTo(x0 - 8, top + 2); g.lineTo(cx, top - 26); g.lineTo(x0 + w + 8, top + 2); g.fill();
+      R(g, x0 - 8, top, w + 16, 3, '#120d0a');
+      if (w > 70) [x0 + 10, x0 + w - 24].forEach(function (wx) { var lit = hash(wx + o.x) > 0.4; R(g, wx - 1, 99, 16, 16, '#120d0a'); R(g, wx, 100, 14, 14, lit ? '#6a4e20' : '#0a0c10'); R(g, wx + 6, 100, 2, 14, '#120d0a'); R(g, wx, 106, 14, 2, '#120d0a'); });
+      R(g, cx - 18, 88, 36, 3, '#1a120c'); R(g, cx - 18, 91, 2, 49, '#1a120c'); R(g, cx + 16, 91, 2, 49, '#1a120c');
+      R(g, cx - 20, WALLB, 40, 3, '#22180f');
+    }
+    // doorway lamp
+    R(g, cx - 1, 80, 3, 4, '#222'); R(g, cx - 2, 84, 5, 3, '#ffe6a0');
+  };
+  A.facadeLight = function (o) { return { x: o.x + 11, y: 86, r: 44, a: 0.85, c: 'warm', shaft: 'down', flick: o.lock === 'never' }; };
+  A.FACADE = { street: 'brick', forest: 'wood', fair: 'tent', lake: 'wood', dawn: 'wood' };
   A.P = P; A.L = L;
   A.drawProp = function (g, p, t) { var f = P[p.k]; if (f) f(g, p, t); };
   A.propLight = function (p, t) { var f = L[p.k]; return f ? f(p, t) : null; };

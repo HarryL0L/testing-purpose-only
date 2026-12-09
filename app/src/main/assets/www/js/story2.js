@@ -20,7 +20,7 @@ CHAPTERS.push({
         PATH(10, 'gate', 330, 'Back to the gate'),
         DOOR(40, 'mirror', 40, 'Hall of Mirrors', { lock: 'chase2', lockMsg: ['The Hall of Mirrors. Chained shut.'] }),
         NOTE(150, 'Maintenance tag', 'CAROUSEL — MAINT. TAG', "EMERGENCY STOP is in the control shack.\n\nAll relays must be LIT to cut the motor. Each relay you throw also throws the ones beside it. Don't ask me, I didn't wire it.\n\n— Gus"),
-        DOOR(260, 'shack', 30, 'Control shack'),
+        DOOR(260, 'shack', 30, 'Control shack', { facade: 'wood', fw: 60 }),
         PATH(490, 'carousel', 30, 'Toward the music')
       ],
       trig: [{ x: 100, w: 300, if: 'ada_talk', ifnot: 'chase2', run: [{ sfx: 'stinger' }, { set: 'chase2' }, 'He\'s here. Between me and the gate.', { obj: 'Get into the Hall of Mirrors!' }, { chase: { x: 600, speed: 50 } }] }]
@@ -143,7 +143,7 @@ CHAPTERS.push({
     grounds: {
       name: 'Hospital grounds', theme: 'forest', w: 400, dark: 0.6, fog: true,
       props: [{ k: 'fence', x: 0, w: 140 }, { k: 'tree', x: 200 }],
-      objs: [{ x: 160, w: 20, k: 'poster', y: 92, c: '#3a3a30', label: 'Sign', use: ['GREYWATER STATE PSYCHIATRIC HOSPITAL. "Rest. Recover. Remember."'] }, DOOR(360, 'lobby', 30, 'Main entrance')]
+      objs: [{ x: 160, w: 20, k: 'poster', y: 92, c: '#3a3a30', label: 'Sign', use: ['GREYWATER STATE PSYCHIATRIC HOSPITAL. "Rest. Recover. Remember."'] }, DOOR(360, 'lobby', 30, 'Main entrance', { facade: 'concrete', fw: 120 })]
     },
     lobby: {
       name: 'Lobby', theme: 'asylum', w: 400, dark: 0.8,
@@ -262,7 +262,7 @@ CHAPTERS.push({
     outside: {
       name: 'Pump station', theme: 'street', w: 360, rain: true, dark: 0.55,
       props: [{ k: 'car', x: 10, lights: true }, { k: 'fence', x: 120, w: 100 }, { k: 'streetlamp', x: 250 }],
-      objs: [DOOR(320, 'pumphall', 30, 'Pump hall')]
+      objs: [DOOR(320, 'pumphall', 30, 'Pump hall', { facade: 'concrete' })]
     },
     pumphall: {
       name: 'Pump hall', theme: 'water', w: 520, dark: 0.8,

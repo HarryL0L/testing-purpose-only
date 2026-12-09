@@ -114,7 +114,7 @@ CHAPTERS.push({
           [RY, 'Somebody spliced the bathhouse into the mains. I\'ll radio the utility and get a crew. You — wait for me.'],
           [E, 'He said he was still warm.'], [RY, 'Who said?'], 'I don\'t answer. I go inside.', { set: 'met' }, { obj: 'Search the bathhouse.' }
         ] }], { dir: -1 }),
-        DOOR(340, 'lobby', 30, 'Bathhouse', { lock: 'met', lockMsg: ['Reyes is waving me over first.'] })
+        DOOR(340, 'lobby', 30, 'Bathhouse', { facade: 'brick', sign: '#2a8a8a', lock: 'met', lockMsg: ['Reyes is waving me over first.'] })
       ]
     },
     lobby: {
@@ -391,7 +391,7 @@ CHAPTERS.push({
     dock: {
       name: 'Pier 14', theme: 'street', w: 380, rain: true, dark: 0.5,
       props: [{ k: 'car', x: 10, lights: true }, { k: 'fence', x: 120, w: 80 }, { k: 'crate', x: 230, s: 20 }, { k: 'crate', x: 252 }, { k: 'streetlamp', x: 290 }],
-      objs: [DOOR(330, 'office', 30, 'Loading door')]
+      objs: [DOOR(330, 'office', 30, 'Loading door', { facade: 'concrete', fw: 110 })]
     },
     office: {
       name: 'Foreman\'s office', theme: 'warehouse', w: 340, dark: 0.65,
