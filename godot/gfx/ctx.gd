@@ -23,6 +23,8 @@ var comp := "source-over"
 var _fill: Variant = Color.BLACK
 var _stroke: Variant = Color.BLACK
 var line_width := 1.0
+var line_cap := "butt"     # "round" adds discs at open ends
+var line_join := "miter"   # "round" adds discs at corners
 var font_size := 8
 var font: Font
 var text_align := "left"
@@ -118,13 +120,13 @@ func _material(kind: String) -> Material:
 	return m
 
 # ---------------- state ----------------
-func save() -> void: _stack.append([alpha, comp, _fill, _stroke, line_width, _xf, font_size, text_align, _clip, _clip_poly])
+func save() -> void: _stack.append([alpha, comp, _fill, _stroke, line_width, _xf, font_size, text_align, _clip, _clip_poly, line_cap, line_join])
 func restore() -> void:
 	if _stack.is_empty(): return
 	var s: Array = _stack.pop_back()
 	alpha = s[0]; comp = s[1]; _fill = s[2]; _stroke = s[3]; line_width = s[4]; _xf = s[5]; font_size = s[6]; text_align = s[7]
 	if s[8] != _clip: _clip = s[8]; _cur_kind = ""
-	_clip_poly = s[9]
+	_clip_poly = s[9]; line_cap = s[10]; line_join = s[11]
 func translate(x: float, y: float) -> void: _xf = _xf * Transform2D(0.0, Vector2(x, y))
 func rotate(a: float) -> void: _xf = _xf * Transform2D(a, Vector2.ZERO)
 func scale(x: float, y: float) -> void: _xf = _xf * Transform2D(Vector2(x, 0), Vector2(0, y), Vector2.ZERO)
@@ -302,8 +304,17 @@ func stroke() -> void:
 	for p in all:
 		var dp: PackedVector2Array = _xf * p
 		var lines: Array = [dp] if _clip_poly.is_empty() else Geometry2D.intersect_polyline_with_polygon(dp, _clip_poly)
+		var w := line_width * _xf.get_scale().x
 		for l in lines:
-			if l.size() > 1: RenderingServer.canvas_item_add_polyline(it, l, PackedColorArray([col]), line_width * _xf.get_scale().x, false)
+			if l.size() < 2: continue
+			RenderingServer.canvas_item_add_polyline(it, l, PackedColorArray([col]), w, false)
+			if w > 1.0 and (line_cap == "round" or line_join == "round"):
+				var r := w / 2.0; var n: int = l.size()
+				var closed: bool = l[0].is_equal_approx(l[n - 1])
+				for i in n:
+					var end := (i == 0 or i == n - 1) and not closed
+					if (end and line_cap == "round") or (not end and line_join == "round"):
+						RenderingServer.canvas_item_add_circle(it, l[i], r, col)
 
 ## Many independent line segments (pairs of points, user space) in one draw command.
 func multiline(pts: PackedVector2Array, col: Color, width := 1.0) -> void:

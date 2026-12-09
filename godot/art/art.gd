@@ -2428,6 +2428,7 @@ func palmHand(g = null, cx = null, wy = null, side = null, sc = null, tilt = nul
 		a = _add(_g(f, "a"), _at(curl, n))
 		ex = (bx + (sin(a) * _g(f, "l")))
 		ey = (by - (cos(a) * _g(f, "l")))
+		g.line_cap = "round"
 		if (pass_ == 0.0):
 			g.strokeStyle = OL
 			g.line_width = (_g(f, "w") + 1.6)
@@ -2475,6 +2476,8 @@ func palmHand(g = null, cx = null, wy = null, side = null, sc = null, tilt = nul
 		my = (by - (cos(a) * l1))
 		ex = (mx + (sin(a2) * l2))
 		ey = (my - (cos(a2) * l2))
+		g.line_cap = "round"
+		g.line_join = "round"
 		if (pass_ == 2.0):
 			g.strokeStyle = "rgba(70,44,32,0.85)"
 			g.line_width = 0.8

@@ -6,8 +6,8 @@ const fs = require('fs');
 
 const RESERVED = new Set(['in', 'is', 'as', 'var', 'func', 'class', 'signal', 'match', 'self', 'tool', 'pass', 'not', 'and', 'or', 'const', 'enum', 'static', 'extends', 'preload', 'await', 'yield', 'breakpoint', 'print', 'range', 'str', 'len', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'sign', 'clamp', 'wrap', 'step', 'char', 'hash', 'sin', 'cos', 'tan', 'sqrt', 'pow', 'lerp', 'int', 'float', 'bool', 'load', 'type', 'name', 'seed', 'fmod', 'snapped', 'is_nan', 'inf', 'nan', 'set', 'get', 'call', 'draw', 'free', 'show', 'hide', 'queue', 'owner', 'position', 'scale', 'rotation', 'transform', 'visible', 'modulate', 'material', 'Color', 'Rect2', 'Vector2', 'Image', 'Canvas', 'Ctx', 'Grad', 'PI', 'TAU', 'INF', 'NAN', 'log', 'exp']);
 const MATH = { sin: 'sin', cos: 'cos', tan: 'tan', sqrt: 'sqrt', abs: 'absf', floor: 'floorf', ceil: 'ceilf', round: 'roundf', min: 'min', max: 'max', atan2: 'atan2', atan: 'atan', pow: 'pow', exp: 'exp', log: 'log', asin: 'asin', acos: 'acos', hypot: 'Vector2(%0, %1).length' };
-const CTX_PROPS = { globalAlpha: 'alpha', globalCompositeOperation: 'comp', lineWidth: 'line_width', textAlign: 'text_align', fillStyle: 'fillStyle', strokeStyle: 'strokeStyle', font: 'font_css', width: 'width', height: 'height', data: 'data' };
-const CTX_IGNORE = new Set(['imageSmoothingEnabled', 'textBaseline', 'lineCap', 'lineJoin', 'miterLimit']);
+const CTX_PROPS = { globalAlpha: 'alpha', globalCompositeOperation: 'comp', lineWidth: 'line_width', lineCap: 'line_cap', lineJoin: 'line_join', textAlign: 'text_align', fillStyle: 'fillStyle', strokeStyle: 'strokeStyle', font: 'font_css', width: 'width', height: 'height', data: 'data' };
+const CTX_IGNORE = new Set(['imageSmoothingEnabled', 'textBaseline', 'miterLimit']);
 
 function rn(n) { return RESERVED.has(n) ? n + '_' : n; }
 
