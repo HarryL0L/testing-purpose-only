@@ -30,6 +30,10 @@ var _xf := Transform2D.IDENTITY
 var _stack: Array = []
 
 var _paths: Array = []          # Array[PackedVector2Array] in user space
+var _convex: Array = []         # per entry of _paths: known convex (rects, full ellipses)
+var _closed: Array = []         # per entry of _paths: closed with closePath()
+var _sub_convex := false
+static var _fans := {}
 var _sub := PackedVector2Array()
 var _pen := Vector2.ZERO
 
@@ -168,6 +172,14 @@ func fillRect(x: float, y: float, w: float, h: float) -> void:
 		if not plain: RenderingServer.canvas_item_add_set_transform(it, Transform2D.IDENTITY)
 		_cur_kind = ""
 		return
+	# fast path: solid colour, no rotation, no clip shape -> one rect command
+	if _fill is Color and _clip_poly.is_empty() and _xf.x.y == 0.0 and _xf.y.x == 0.0:
+		var col: Color = _fill
+		if alpha != 1.0: col.a *= alpha
+		if col.a <= 0.0: return
+		var r := Rect2(_xf * Vector2(x, y), Vector2(w * _xf.x.x, h * _xf.y.y)).abs()
+		RenderingServer.canvas_item_add_rect(_item("solid:mix" if comp == "source-over" else "solid:" + _blend_key()), r, col)
+		return
 	_fill_poly(PackedVector2Array([Vector2(x, y), Vector2(x + w, y), Vector2(x + w, y + h), Vector2(x, y + h)]), true)
 
 func clearRect(x: float, y: float, w: float, h: float) -> void:
@@ -190,20 +202,21 @@ func strokeRect(x: float, y: float, w: float, h: float) -> void:
 	beginPath(); rect(x, y, w, h); stroke()
 
 # ---------------- paths ----------------
-func beginPath() -> void: _paths.clear(); _sub = PackedVector2Array()
+func beginPath() -> void: _paths.clear(); _convex.clear(); _closed.clear(); _sub = PackedVector2Array(); _sub_convex = false
+func _push_sub(closed := false) -> void: _paths.append(_sub); _convex.append(_sub_convex); _closed.append(closed)
 func moveTo(x: float, y: float) -> void:
-	if _sub.size() > 1: _paths.append(_sub)
-	_sub = PackedVector2Array([Vector2(x, y)]); _pen = Vector2(x, y)
+	if _sub.size() > 1: _push_sub()
+	_sub = PackedVector2Array([Vector2(x, y)]); _pen = Vector2(x, y); _sub_convex = false
 func lineTo(x: float, y: float) -> void:
-	if _sub.is_empty(): _sub.append(Vector2(x, y))
-	else: _sub.append(Vector2(x, y))
+	_sub.append(Vector2(x, y)); _sub_convex = false
 	_pen = Vector2(x, y)
 func closePath() -> void:
 	if _sub.size() > 1:
-		_paths.append(_sub)
-		var st := _sub[0]; _sub = PackedVector2Array([st]); _pen = st
+		_push_sub(true)
+		var st := _sub[0]; _sub = PackedVector2Array([st]); _pen = st; _sub_convex = false
 func quadraticCurveTo(cx: float, cy: float, x: float, y: float) -> void:
 	if _sub.is_empty(): _sub.append(_pen)
+	_sub_convex = false
 	var p0 := _pen; var c := Vector2(cx, cy); var p1 := Vector2(x, y)
 	var n := clampi(int((p0.distance_to(c) + c.distance_to(p1)) / 3.0), 3, 16)
 	for i in range(1, n + 1):
@@ -212,6 +225,7 @@ func quadraticCurveTo(cx: float, cy: float, x: float, y: float) -> void:
 	_pen = p1
 func bezierCurveTo(c1x: float, c1y: float, c2x: float, c2y: float, x: float, y: float) -> void:
 	if _sub.is_empty(): _sub.append(_pen)
+	_sub_convex = false
 	var p0 := _pen; var c1 := Vector2(c1x, c1y); var c2 := Vector2(c2x, c2y); var p1 := Vector2(x, y)
 	var n := clampi(int((p0.distance_to(c1) + c1.distance_to(c2) + c2.distance_to(p1)) / 3.0), 4, 24)
 	for i in range(1, n + 1):
@@ -226,17 +240,18 @@ func ellipse(x: float, y: float, rx: float, ry: float, rot: float, a0: float, a1
 	if ccw and sweep > 0: sweep = fmod(sweep, TAU) - TAU
 	if absf(a1 - a0) >= TAU - 0.0001: sweep = TAU if not ccw else -TAU
 	var n := clampi(int(absf(sweep) * maxf(rx, ry) / 2.0), 6, 64)
+	var fresh := _sub.size() <= 1 and absf(sweep) >= TAU - 0.0001
+	if fresh: _sub = PackedVector2Array()
 	var cr := cos(rot); var sr := sin(rot)
 	for i in n + 1:
 		var a := a0 + sweep * float(i) / n
 		var px := cos(a) * rx; var py := sin(a) * ry
 		var p := Vector2(x + px * cr - py * sr, y + px * sr + py * cr)
-		if i == 0 and not _sub.is_empty(): _sub.append(p)
-		elif i == 0: _sub.append(p)
-		else: _sub.append(p)
+		_sub.append(p)
 	_pen = _sub[_sub.size() - 1]
+	_sub_convex = fresh
 func rect(x: float, y: float, w: float, h: float) -> void:
-	moveTo(x, y); lineTo(x + w, y); lineTo(x + w, y + h); lineTo(x, y + h); closePath()
+	moveTo(x, y); lineTo(x + w, y); lineTo(x + w, y + h); lineTo(x, y + h); _sub_convex = true; closePath()
 
 ## Clipping: fills and strokes are cut to the path's shape (polygon intersection);
 ## images and text are cut to its bounding box.
@@ -250,6 +265,8 @@ func clip() -> void:
 			r = Rect2(d, Vector2.ZERO) if r == null else (r as Rect2).expand(d)
 			if all.size() == 1: poly.append(d)
 	if r == null: return
+	# an axis-aligned rectangle is clipped exactly by the canvas item's clip rect alone
+	if poly.size() == 4 and _is_axis_rect(poly) and _clip_poly.is_empty(): poly = PackedVector2Array()
 	if poly.size() > 2:
 		if _clip_poly.is_empty(): _clip_poly = poly
 		else:
@@ -258,24 +275,41 @@ func clip() -> void:
 	_clip = r if _clip == null else (_clip as Rect2).intersection(r)
 	_cur_kind = ""
 
+static func _is_axis_rect(p: PackedVector2Array) -> bool:
+	for i in 4:
+		var a := p[i]; var b := p[(i + 1) % 4]
+		if not (is_equal_approx(a.x, b.x) or is_equal_approx(a.y, b.y)): return false
+	return true
+
 func fill() -> void:
-	if _sub.size() > 2: _paths.append(_sub); _sub = PackedVector2Array([_sub[0]])
-	for p in _paths:
-		if p.size() > 2: _fill_poly(p, false)
+	if _sub.size() > 2: _push_sub(); _sub = PackedVector2Array([_sub[0]]); _sub_convex = false
+	for i in _paths.size():
+		var p: PackedVector2Array = _paths[i]
+		if p.size() > 2: _fill_poly(p, _convex[i])
 	# canvas keeps the path after fill; re-filling the same path is rare in the game
-	_paths.clear()
+	_paths.clear(); _convex.clear(); _closed.clear()
 
 func stroke() -> void:
-	var all := _paths.duplicate(); if _sub.size() > 1: all.append(_sub)
+	var all: Array = []
+	for i in _paths.size():
+		var pp: PackedVector2Array = _paths[i]
+		if _closed[i]: pp = pp.duplicate(); pp.append(pp[0])
+		all.append(pp)
+	if _sub.size() > 1: all.append(_sub)
 	var col: Color = _stroke if _stroke is Color else (_stroke as Grad).sample(0.5)
 	col.a *= alpha
 	var it := _item("solid:" + _blend_key())
 	for p in all:
-		var dp := PackedVector2Array(); dp.resize(p.size())
-		for i in p.size(): dp[i] = _xf * p[i]
+		var dp: PackedVector2Array = _xf * p
 		var lines: Array = [dp] if _clip_poly.is_empty() else Geometry2D.intersect_polyline_with_polygon(dp, _clip_poly)
 		for l in lines:
 			if l.size() > 1: RenderingServer.canvas_item_add_polyline(it, l, PackedColorArray([col]), line_width * _xf.get_scale().x, false)
+
+## Many independent line segments (pairs of points, user space) in one draw command.
+func multiline(pts: PackedVector2Array, col: Color, width := 1.0) -> void:
+	if pts.size() < 2: return
+	col.a *= alpha
+	RenderingServer.canvas_item_add_multiline(_item("solid:" + _blend_key()), _xf * pts, PackedColorArray([col]), width * _xf.get_scale().x)
 
 # ---------------- images ----------------
 ## drawImage(tex, dx, dy) / (tex, dx, dy, dw, dh) / (tex, sx, sy, sw, sh, dx, dy, dw, dh)
@@ -318,19 +352,16 @@ func measureText(s: String) -> float:
 func _fill_poly(pts: PackedVector2Array, convex: bool) -> void:
 	var idx: PackedInt32Array
 	if convex or pts.size() == 3:
-		idx = PackedInt32Array()
-		for i in range(1, pts.size() - 1): idx.append_array([0, i, i + 1])
+		idx = _fan(pts.size())
 	else:
 		idx = Geometry2D.triangulate_polygon(pts)
 		if idx.is_empty(): # self-intersecting: fall back to a fan (close enough for the art's shapes)
 			for i in range(1, pts.size() - 1): idx.append_array([0, i, i + 1])
-	var dp := PackedVector2Array(); dp.resize(pts.size())
-	for i in pts.size(): dp[i] = _xf * pts[i]
+	var dp: PackedVector2Array = _xf * pts
 	if not _clip_poly.is_empty():
 		var inv := _xf.affine_inverse()
 		for piece in Geometry2D.intersect_polygons(dp, _clip_poly):
-			var up := PackedVector2Array(); up.resize(piece.size())
-			for i in piece.size(): up[i] = inv * piece[i]
+			var up: PackedVector2Array = inv * piece
 			var save_clip := _clip_poly; _clip_poly = PackedVector2Array()
 			_fill_poly(up, false)
 			_clip_poly = save_clip
@@ -345,12 +376,18 @@ func _fill_poly(pts: PackedVector2Array, convex: bool) -> void:
 		var gr: Grad = _fill
 		var it := _item("grad:" + _blend_key())
 		RenderingServer.canvas_item_set_modulate(it, Color(1, 1, 1, alpha))
-		var uvs := PackedVector2Array(); uvs.resize(pts.size())
+		var uvs: PackedVector2Array = gr.uv_xf() * pts
 		var cols := PackedColorArray(); cols.resize(pts.size())
-		var enc := gr.encode()
-		cols.fill(enc)
-		for i in pts.size(): uvs[i] = gr.uv(pts[i])
+		cols.fill(gr.encode())
 		RenderingServer.canvas_item_add_triangle_array(it, idx, dp, cols, uvs, PackedInt32Array(), PackedFloat32Array(), gr.texture().get_rid())
+
+static func _fan(n: int) -> PackedInt32Array:
+	var f = _fans.get(n)
+	if f == null:
+		f = PackedInt32Array()
+		for i in range(1, n - 1): f.append_array([0, i, i + 1])
+		_fans[n] = f
+	return f
 
 const GRAD_SHADER := """
 shader_type canvas_item;

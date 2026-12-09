@@ -47,6 +47,15 @@ func encode() -> Color:
 	var rr := maxf(r1, 0.0001); var cd := (p1 - p0) / rr
 	return Color(cd.x * 0.25 + 0.5, cd.y * 0.25 + 0.5, r0 / rr, 1.0)
 
+## The same mapping as uv() as an affine transform, so whole point arrays map natively.
+func uv_xf() -> Transform2D:
+	if radial:
+		var k := 1.0 / maxf(r1, 0.0001)
+		return Transform2D(Vector2(k, 0), Vector2(0, k), -p0 * k)
+	var d := p1 - p0; var dd := d.dot(d)
+	if dd == 0.0: return Transform2D(Vector2.ZERO, Vector2.ZERO, Vector2(0, 1e6))
+	return Transform2D(Vector2(d.x / dd, 0), Vector2(d.y / dd, 0), Vector2(-p0.dot(d) / dd, 1e6))
+
 func uv(p: Vector2) -> Vector2:
 	if radial: return (p - p0) / maxf(r1, 0.0001)
 	var d := p1 - p0; var dd := d.dot(d)

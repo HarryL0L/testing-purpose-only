@@ -114,6 +114,7 @@ func _ready() -> void:
 ## Dev capture: godot -- cap=/tmp/x.png frames=30 [ch=0 room=apt x=60] [keys=r:10-40,a:50]
 var dbg := {}
 var dbg_off := {}
+var _perf: Array = []
 var _frame := 0
 func _debug_tick() -> void:
 	_frame += 1
@@ -909,7 +910,12 @@ func update(dt: float) -> void:
 func _process(delta: float) -> void:
 	var dt := minf(0.05, delta)
 	if not dbg.is_empty(): _debug_tick(); dt = 1.0 / 60.0
+	var t0 := Time.get_ticks_usec()
 	update(dt); render(); _flush()
+	if dbg.has("perf"):
+		_perf.append(Time.get_ticks_usec() - t0)
+		if _perf.size() == 120:
+			_perf.sort(); print("PERF cpu ms median=%.2f p90=%.2f max=%.2f" % [_perf[60] / 1000.0, _perf[108] / 1000.0, _perf[119] / 1000.0]); _perf.clear()
 
 # ---------------- render ----------------
 const LCOL := {"warm": Color8(255, 190, 110), "cool": Color8(140, 170, 220), "red": Color8(255, 40, 30), "green": Color8(120, 220, 150), "fire": Color8(255, 120, 40), "sodium": Color8(255, 170, 70)}

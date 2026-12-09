@@ -3412,7 +3412,10 @@ static func _n(v):
 	if v == null: return NAN
 	return v
 static func _at(o, k):
-	if o is Dictionary: return o.get(k)
+	if o is Dictionary:
+		# JS object keys are strings, so 10 and 10.0 are the same key; writes go through _ix
+		if typeof(k) == TYPE_FLOAT and k == floorf(k): return o.get(int(k))
+		return o.get(k)
 	if o == null: return null
 	if o is String:
 		var i := int(k); return o[i] if i >= 0 and i < o.length() else null
