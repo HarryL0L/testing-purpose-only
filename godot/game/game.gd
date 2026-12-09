@@ -124,6 +124,7 @@ func _ready() -> void:
 	touch.on_touch = func() -> void: Sound.init()
 	add_child(touch)
 	load_save()
+	touch.apply(sv.get("ctl", {})); touch.on_edit_done = _save_ctl
 	apply_sound()
 	to_title()
 	for a in OS.get_cmdline_user_args():
@@ -174,8 +175,13 @@ func _debug_tick() -> void:
 	if dbg.has("tch"):   # simulated finger: tch=WX:WY:from-to (window pixels)
 		for spec in dbg.tch.split(","):
 			var kv: PackedStringArray = spec.split(":"); var rg: PackedStringArray = kv[2].split("-")
+			if kv.size() >= 5 and fr0 > int(rg[0]) and fr0 < int(rg[1]):   # x:y:a-b:x2:y2 drags there
+				var f := float(fr0 - int(rg[0])) / (int(rg[1]) - int(rg[0]))
+				var dv := InputEventScreenDrag.new(); dv.index = 0
+				dv.position = Vector2(float(kv[0]), float(kv[1])).lerp(Vector2(float(kv[3]), float(kv[4])), f); Input.parse_input_event(dv)
 			if fr0 == int(rg[0]) or fr0 == int(rg[1]):
-				var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = Vector2(float(kv[0]), float(kv[1])); ev.pressed = fr0 == int(rg[0])
+				var ev := InputEventScreenTouch.new(); ev.index = 0; ev.pressed = fr0 == int(rg[0])
+				ev.position = Vector2(float(kv[3]), float(kv[4])) if kv.size() >= 5 and not ev.pressed else Vector2(float(kv[0]), float(kv[1]))
 				Input.parse_input_event(ev)
 	if dbg.has("shots"):   # extra captures: shots=120,240 -> cap_120.png ...
 		for f in dbg.shots.split(","):
@@ -257,32 +263,64 @@ func apply_fullscreen() -> void:
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if sv.get("full", true) else DisplayServer.WINDOW_MODE_WINDOWED)
 func apply_sound() -> void: Sound.set_vol(0.55 if sv.music else 0.0, 0.8 if sv.get("sfx", true) else 0.0)
 func _onoff(k: String) -> String: return "ON" if sv.get(k, true) else "OFF"
-func settings_opts() -> Array:
-	return ["FULLSCREEN: " + _onoff("full"), "SCREEN: " + ("4:3  CLASSIC" if narrow() else "16:9  WIDE"), "MUSIC: " + _onoff("music"),
-		"SOUND EFFECTS: " + _onoff("sfx"), "VHS FILTER: " + _onoff("fx"), "BACK"]
-## Changes setting i; returns true for BACK.
-func settings_pick(i: int) -> bool:
-	match i:
-		0: sv.full = not sv.get("full", true); apply_fullscreen()
-		1: sv.screen = "wide" if narrow() else "4:3"; _layout(); vm = -1
-		2: sv.music = not sv.music; apply_sound()
-		3: sv.sfx = not sv.get("sfx", true); apply_sound()
-		4: sv.fx = not sv.get("fx", true)
-		_: return true
+const CTL_SIZES := [0.8, 1.0, 1.2, 1.45]
+const CTL_SIZE_N := ["SMALL", "MEDIUM", "LARGE", "HUGE"]
+const CTL_ALPHAS := [0.3, 0.55, 0.85, 1.0]
+const CTL_ALPHA_N := ["FAINT", "LOW", "NORMAL", "SOLID"]
+func _nearest(arr: Array, v: float) -> int:
+	var bi := 0
+	for i in arr.size():
+		if absf(float(arr[i]) - v) < absf(float(arr[bi]) - v): bi = i
+	return bi
+## Rows of a settings list: [label, id]. sub "" is the main list, "ctl" the controls list.
+func settings_opts(sub: String) -> Array:
+	if sub == "ctl":
+		var c: Dictionary = touch.cfg
+		var o := [["BUTTON SIZE: " + CTL_SIZE_N[_nearest(CTL_SIZES, c.size)], "size"], ["BUTTON OPACITY: " + CTL_ALPHA_N[_nearest(CTL_ALPHAS, c.alpha)], "alpha"],
+			["LAYOUT: " + ("LEFT-HANDED" if c.swap else "RIGHT-HANDED"), "swap"], ["VIBRATION: " + ("ON" if c.haptic else "OFF"), "haptic"]]
+		if touch.visible or dbg.has("touch"): o.append(["MOVE BUTTONS…", "move"])
+		o.append_array([["RESET CONTROLS", "reset"], ["BACK", "back"]])
+		return o
+	return [["FULLSCREEN: " + _onoff("full"), "full"], ["SCREEN: " + ("4:3  CLASSIC" if narrow() else "16:9  WIDE"), "screen"], ["MUSIC: " + _onoff("music"), "music"],
+		["SOUND EFFECTS: " + _onoff("sfx"), "sfx"], ["VHS FILTER: " + _onoff("fx"), "fx"], ["CONTROLS ›", "ctl"], ["BACK", "back"]]
+func _save_ctl() -> void: sv.ctl = touch.cfg.duplicate(true); write_save()
+## Acts on row id (dir: +1 for A / right, -1 for left). Returns true when backing out of settings.
+func settings_pick(st: Dictionary, k: String, id: String, dir: int) -> bool:
+	var c: Dictionary = touch.cfg
+	match id:
+		"full": sv.full = not sv.get("full", true); apply_fullscreen()
+		"screen": sv.screen = "wide" if narrow() else "4:3"; _layout(); vm = -1
+		"music": sv.music = not sv.music; apply_sound()
+		"sfx": sv.sfx = not sv.get("sfx", true); apply_sound()
+		"fx": sv.fx = not sv.get("fx", true)
+		"size": c.size = CTL_SIZES[posmod(_nearest(CTL_SIZES, c.size) + dir, CTL_SIZES.size())]; touch.queue_redraw(); _save_ctl()
+		"alpha": c.alpha = CTL_ALPHAS[posmod(_nearest(CTL_ALPHAS, c.alpha) + dir, CTL_ALPHAS.size())]; touch.queue_redraw(); _save_ctl()
+		"swap": c.swap = not c.swap; c.pos = {}; touch.queue_redraw(); _save_ctl()
+		"haptic": c.haptic = not c.haptic; _save_ctl()
+		"move": touch.start_edit()
+		"reset": touch.apply({}); _save_ctl()
+		"ctl": st.sub = "ctl"; st[k] = 0; Sound.sfx("confirm"); return false
+		"back":
+			if st.get("sub", "") == "": return true
+			st.sub = ""; st[k] = 5; Sound.sfx("select"); return false
 	write_save(); Sound.sfx("confirm"); return false
 ## Shared settings list (title and pause menu). Returns true when the player backs out.
 func update_settings(st: Dictionary, k: String, dt: float) -> bool:
-	var n := settings_opts().size()
+	var sub: String = st.get("sub", ""); var o := settings_opts(sub); var n := o.size()
+	st[k] = clampi(int(st[k]), 0, n - 1)
 	if repeat("u", dt): st[k] = (int(st[k]) + n - 1) % n; Sound.sfx("select")
 	if repeat("d", dt): st[k] = (int(st[k]) + 1) % n; Sound.sfx("select")
-	if pressed("b"): Sound.sfx("select"); return true
-	if pressed("a") or ((pressed("l") or pressed("r")) and int(st[k]) < n - 1):
-		if settings_pick(int(st[k])): Sound.sfx("select"); return true
-	return false
+	var id: String = o[int(st[k])][1]
+	if pressed("b"): id = "back"
+	elif pressed("a"): pass
+	elif (pressed("l") or pressed("r")) and not id in ["move", "reset", "ctl", "back"]: pass
+	else: return false
+	return settings_pick(st, k, id, -1 if pressed("l") else 1)
 func draw_settings(x: float, y: float, st: Dictionary, k: String, sp: float) -> void:
-	var o := settings_opts(); var sel: int = st[k]
+	var o := settings_opts(st.get("sub", "")); var sel: int = st[k]
 	for i in o.size(): _hit(x, y + i * sp, 220, sp, func() -> void: st[k] = i)
-	for i in o.size(): T(("▶ " if i == sel else "  ") + o[i], x, y + i * sp, 7, "#e8d8c8" if i == sel else "#7a6a62", "left", i == sel)
+	for i in o.size(): T(("▶ " if i == sel else "  ") + o[i][0], x, y + i * sp, 7, "#e8d8c8" if i == sel else "#7a6a62", "left", i == sel)
+func settings_title(st: Dictionary) -> String: return "SETTINGS · CONTROLS" if st.get("sub", "") == "ctl" else "SETTINGS"
 
 # ---------------- save ----------------
 func load_save() -> void:
@@ -1063,7 +1101,7 @@ func update_menu(dt: float) -> void:
 				"RESUME": menu = null
 				"EVIDENCE": m.page = "inv"; m.sel = 0
 				"OBJECTIVE": m.page = "obj"
-				"SETTINGS": m.page = "set"; m.sel = 0
+				"SETTINGS": m.page = "set"; m.sel = 0; m.sub = ""
 				"RESTART ROOM": menu = null; restore_checkpoint()
 				"QUIT TO TITLE", "LEAVE GAME": gen += 1; reset_overlays(); leave_coop(); to_title()
 	elif m.page == "set":
@@ -1099,7 +1137,7 @@ func draw_menu() -> void:
 			var dl := wrapt(str(it.desc), 130, 5.5)
 			for i in dl.size(): T(dl[i], 166, 56 + i * 8, 5.5, "#b8a898")
 	if m.page == "set":
-		T("SETTINGS", 30, 36, 8, "#c8b8a8", "left", true); draw_settings(40, 56, m, "sel", 15)
+		T(settings_title(m), 30, 36, 8, "#c8b8a8", "left", true); draw_settings(40, 52, m, "sel", 14)
 		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, "#6a5a52", "center")
 	if m.page == "obj":
 		T("OBJECTIVE", 30, 36, 8, "#c8b8a8", "left", true)
@@ -1161,7 +1199,7 @@ func update_title(dt: float) -> void:
 					"NEW GAME": start_chapter(0)
 					"CO-OP (LAN)": _go_page("coop"); lobby_msg = ""
 					"CHAPTERS": ti.page = "chap"; ti.sel = 0; ti.coop = false
-					"SETTINGS": ti.page = "set"; ti.sel = 0
+					"SETTINGS": ti.page = "set"; ti.sel = 0; ti.sub = ""
 					"HOW TO PLAY": ti.page = "help"
 		"chap":
 			var n := mini(int(sv.unlocked), CHAPTERS.size())
@@ -1245,8 +1283,8 @@ func draw_title() -> void:
 			_hit(60, 78 + (i - st) * 13, 200, 13, func() -> void: ti.sel = i)
 			T(("▶ " if i == ti.sel else "  ") + "%02d  %s" % [i + 1, str(CHAPTERS[i].title).to_upper()], 60, 78 + (i - st) * 13, 7, "#e8d8c8" if i == ti.sel else "#7a6a62")
 	if pg == "set":
-		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a"); T("SETTINGS", 40, 72, 7, "#c03030", "left", true)
-		draw_settings(44, 86, ti, "sel", 12)
+		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a"); T(settings_title(ti), 40, 72, 7, "#c03030", "left", true)
+		draw_settings(44, 84, ti, "sel", 10.5)
 		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, "#6a5a52", "center")
 	if pg == "help":
 		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a")
@@ -1400,6 +1438,9 @@ func update(dt: float) -> void:
 		fade = minf(fade_target, fade + sp) if fade < fade_target else maxf(fade_target, fade - sp)
 		if fade == fade_target and fade_res: var fr2 := fade_res; fade_res = null; resolve(fr2)
 	if Net.active: net_tick(dt)
+	if touch.editing:   # moving the on-screen buttons: the game waits
+		if pressed("b") or pressed("p"): touch.finish_edit()
+		return
 	if mode == "title": update_title(dt); return
 	if mode == "dead":
 		deadT += dt
