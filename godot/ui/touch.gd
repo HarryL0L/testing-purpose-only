@@ -4,7 +4,7 @@ extends Node2D
 ## "CSS pixels" and scaled so the controls keep a comfortable physical size on any phone.
 
 var state := {"l": 0, "r": 0, "u": 0, "d": 0, "a": 0, "b": 0, "p": 0, "tap": 0}
-var tap_allowed: Callable = func() -> bool: return false
+var tap_allowed: Callable = func(_pos: Vector2) -> bool: return false
 var on_touch: Callable = func() -> void: pass
 
 var iron: Texture2D
@@ -45,7 +45,7 @@ func _p_rect() -> Rect2: return Rect2(sw - 12 - 40, 10, 40, 30)
 func _input(e: InputEvent) -> void:
 	if not visible: return
 	if e is InputEventScreenTouch:
-		var p: Vector2 = e.position / _screen_scale()
+		var p: Vector2 = to_local(e.position)
 		if e.pressed:
 			on_touch.call()
 			var on := "screen"
@@ -54,17 +54,16 @@ func _input(e: InputEvent) -> void:
 			elif p.distance_to(_b_center()) <= 36: on = "b"
 			elif _p_rect().grow(6).has_point(p): on = "p"
 			fingers[e.index] = {"on": on, "pos": p}
-			if on == "screen" and tap_allowed.call(): state.tap = 1
+			if on == "screen" and tap_allowed.call(e.position): state.tap = 1
 		else:
 			fingers.erase(e.index)
 		_refresh()
 	elif e is InputEventScreenDrag and fingers.has(e.index):
-		fingers[e.index].pos = e.position / _screen_scale()
+		fingers[e.index].pos = to_local(e.position)
 		_refresh()
 
-func _screen_scale() -> float:
-	# event positions arrive in window pixels; convert to this node's CSS-pixel space
-	return get_viewport().get_final_transform().get_scale().x * k
+# Event positions reach _input already in viewport units (the stretch transform is undone by
+# Godot), so only this node's own CSS-pixel scale needs removing: to_local does exactly that.
 
 func _refresh() -> void:
 	for key in ["l", "r", "u", "d", "a", "b", "p"]: state[key] = 0

@@ -91,6 +91,7 @@ var clipper: Control   # the visible picture: full 320x180, or a 240x180 window 
 var post: ColorRect
 var over: ColorRect
 var uinode: Node2D
+var hits: Array = []   # tappable menu rows drawn this frame: [Rect2 in UI space, Callable that selects the row]
 var vm := 0            # view: 0 wide, 1 4:3 cropped world, 2 4:3 whole frame scaled to fit (title, cutscenes)
 var post_mat: ShaderMaterial
 var over_mat: ShaderMaterial
@@ -119,7 +120,7 @@ func _ready() -> void:
 	fr = load("res://fonts/LiberationMono-Regular.ttf"); fb = load("res://fonts/LiberationMono-Bold.ttf")
 	_build_display()
 	touch = preload("res://ui/touch.gd").new()
-	touch.tap_allowed = func() -> bool: return mode == "title" or dlg != null or paper != null or card != null
+	touch.tap_allowed = _tap
 	touch.on_touch = func() -> void: Sound.init()
 	add_child(touch)
 	load_save()
@@ -170,6 +171,12 @@ func _debug_tick() -> void:
 			var kv: PackedStringArray = spec.split(":"); var rg: PackedStringArray = kv[1].split("-")
 			var a := int(rg[0]); var b := int(rg[1]) if rg.size() > 1 else a
 			if fr0 >= a and fr0 <= b: KEYS[kv[0]] = 1
+	if dbg.has("tch"):   # simulated finger: tch=WX:WY:from-to (window pixels)
+		for spec in dbg.tch.split(","):
+			var kv: PackedStringArray = spec.split(":"); var rg: PackedStringArray = kv[2].split("-")
+			if fr0 == int(rg[0]) or fr0 == int(rg[1]):
+				var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = Vector2(float(kv[0]), float(kv[1])); ev.pressed = fr0 == int(rg[0])
+				Input.parse_input_event(ev)
 	if dbg.has("shots"):   # extra captures: shots=120,240 -> cap_120.png ...
 		for f in dbg.shots.split(","):
 			if fr0 == int(f):
@@ -218,6 +225,17 @@ func _layout() -> void:
 	q = maxf(1.0, get_viewport().get_final_transform().get_scale().y * (0.75 if narrow() else 1.0))
 	wrap_cache.clear()
 
+# ---------------- tapping menu rows ----------------
+## A finger landed on the screen (viewport units). Tapping a menu row selects it and presses A;
+## tapping elsewhere presses A only where that has always meant "continue".
+func _tap(pos: Vector2) -> bool:
+	var p := (pos - screen.position - uinode.position) / uinode.scale   # pos is in viewport units
+	for h in hits:
+		if (h[0] as Rect2).has_point(p): var r = (h[1] as Callable).call(); Sound.sfx("select"); return r != false   # a row can just select
+	if mode == "game" and menu and menu.page in ["inv", "obj"]: return true   # evidence / objective: tap to go back
+	return dlg != null or paper != null or card != null or (mode == "title" and hits.is_empty() and ti.get("edit", "") == "")
+func _hit(x: float, y: float, w: float, h: float, f: Callable) -> void: hits.append([Rect2(x - 4, y - 2, w + 8, h), f])
+
 # ---------------- settings ----------------
 func narrow() -> bool: return sv.get("screen", "wide") == "4:3"
 ## Picks how the 320x180 frame reaches the screen this frame (see vm).
@@ -261,8 +279,9 @@ func update_settings(st: Dictionary, k: String, dt: float) -> bool:
 	if pressed("a") or ((pressed("l") or pressed("r")) and int(st[k]) < n - 1):
 		if settings_pick(int(st[k])): Sound.sfx("select"); return true
 	return false
-func draw_settings(x: float, y: float, sel: int, sp: float) -> void:
-	var o := settings_opts()
+func draw_settings(x: float, y: float, st: Dictionary, k: String, sp: float) -> void:
+	var o := settings_opts(); var sel: int = st[k]
+	for i in o.size(): _hit(x, y + i * sp, 220, sp, func() -> void: st[k] = i)
 	for i in o.size(): T(("▶ " if i == sel else "  ") + o[i], x, y + i * sp, 7, "#e8d8c8" if i == sel else "#7a6a62", "left", i == sel)
 
 # ---------------- save ----------------
@@ -1059,6 +1078,7 @@ func draw_menu() -> void:
 	T("|| PAUSE", 20, 14, 9, "#b03030", "left", true)
 	T("CH.%d  %s" % [chIdx + 1, str(ch.title).to_upper()], 300, 16, 6, "#7a6a62", "right")
 	if m.page == "main":
+		for i in m.opts.size(): _hit(40, 44 + i * 16, 130, 16, func() -> void: m.idx = i)
 		for i in m.opts.size(): T(("> " if i == m.idx else "  ") + m.opts[i], 40, 44 + i * 16, 8, "#e0d0c0" if i == m.idx else "#7a6a62", "left", i == m.idx)
 		if coop:
 			T("TEAM", 190, 44, 7, "#c8b8a8", "left", true)
@@ -1071,6 +1091,7 @@ func draw_menu() -> void:
 	if m.page == "inv":
 		T("EVIDENCE", 30, 36, 8, "#c8b8a8", "left", true)
 		if inv.is_empty(): T("Nothing collected yet.", 30, 56, 6, "#7a6a62")
+		for i in inv.size(): _hit(30, 52 + i * 11, 120, 11, func() -> bool: m.sel = i; return false)
 		for i in inv.size(): T(("> " if i == m.sel else "  ") + str(inv[i].name), 30, 52 + i * 11, 6, "#e0d0c0" if i == m.sel else "#8a7a70")
 		var it = inv[m.sel] if m.sel < inv.size() else null
 		if it and _t(it.get("desc")):
@@ -1078,7 +1099,7 @@ func draw_menu() -> void:
 			var dl := wrapt(str(it.desc), 130, 5.5)
 			for i in dl.size(): T(dl[i], 166, 56 + i * 8, 5.5, "#b8a898")
 	if m.page == "set":
-		T("SETTINGS", 30, 36, 8, "#c8b8a8", "left", true); draw_settings(40, 56, m.sel, 15)
+		T("SETTINGS", 30, 36, 8, "#c8b8a8", "left", true); draw_settings(40, 56, m, "sel", 15)
 		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, "#6a5a52", "center")
 	if m.page == "obj":
 		T("OBJECTIVE", 30, 36, 8, "#c8b8a8", "left", true)
@@ -1215,15 +1236,17 @@ func draw_title() -> void:
 	T("THE GREYWATER TAPES", 160, 56, 7, "#a89888", "center")
 	var pg: String = ti.page
 	if pg == "main":
+		for i in ti.opts.size(): _hit(120, 80 + i * 13, 120, 13, func() -> void: ti.idx = i)
 		for i in ti.opts.size(): T(("▶ " if i == ti.idx else "  ") + ti.opts[i], 120, 80 + i * 13, 8, "#e8d8c8" if i == ti.idx else "#6a5a52", "left", i == ti.idx)
 	if pg == "chap":
 		box(50, 72, 220, 100, "rgba(0,0,0,0.75)", "#3a2a2a")
 		var n := mini(int(sv.unlocked), CHAPTERS.size()); var st := maxi(0, mini(ti.sel - 3, n - 7))
 		for i in range(st, mini(n, st + 7)):
+			_hit(60, 78 + (i - st) * 13, 200, 13, func() -> void: ti.sel = i)
 			T(("▶ " if i == ti.sel else "  ") + "%02d  %s" % [i + 1, str(CHAPTERS[i].title).to_upper()], 60, 78 + (i - st) * 13, 7, "#e8d8c8" if i == ti.sel else "#7a6a62")
 	if pg == "set":
 		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a"); T("SETTINGS", 40, 72, 7, "#c03030", "left", true)
-		draw_settings(44, 86, ti.sel, 12)
+		draw_settings(44, 86, ti, "sel", 12)
 		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, "#6a5a52", "center")
 	if pg == "help":
 		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a")
@@ -1242,6 +1265,7 @@ func draw_title() -> void:
 					if not Net.found.has(lbl): continue
 					var f: Dictionary = Net.found[lbl]
 					lbl = "%s'S GAME  (%d/3)%s" % [str(f.name), int(f.n), "  · IN PROGRESS" if f.busy else ""]
+				_hit(44, oy + i * 11, 220, 11, func() -> void: ti.sel = i)
 				T(("▶ " if i == ti.sel else "  ") + lbl, 44, oy + i * 11, 7, "#e8d8c8" if i == ti.sel else "#7a6a62", "left", i == ti.sel)
 		if pg == "coop": T("Up to 3 players, each on their own phone.", 40, 140, 5.5, "#8a7a70"); T("Everyone must be on the same Wi-Fi or hotspot.", 40, 148, 5.5, "#8a7a70")
 		if pg == "host":
@@ -1755,6 +1779,8 @@ func draw_ui() -> void:
 	if choice:
 		var c: Dictionary = choice; box(40, 60, 240, 20 + c.opts.size() * 16, "rgba(6,4,4,0.92)", "#6a2a2a")
 		if _t(c.get("q")): T(str(c.q), 160, 64, 6, "#a89888", "center")
+		if not c.get("watch"):
+			for i in c.opts.size(): _hit(56, 74 + i * 16, 210, 16, func() -> void: c.idx = i)
 		for i in c.opts.size(): T(("▶ " if i == c.idx else "  ") + str(c.opts[i]), 56, 74 + i * 16, 7, "#f0d0c0" if i == c.idx else "#7a6a62", "left", i == c.idx)
 	if paper:
 		var pp: Dictionary = paper
@@ -1782,7 +1808,7 @@ func draw_ui() -> void:
 	if menu: draw_menu()
 
 func render() -> void:
-	apply_view(); g.begin(); ui.begin()
+	apply_view(); hits.clear(); g.begin(); ui.begin()
 	if mode == "title": draw_title(); return
 	if mode == "dead":
 		g.fillStyle = "#000"; g.fillRect(0, 0, W, H); Art.staticNoise(g, maxf(0.0, 0.9 - deadT * 0.3))
