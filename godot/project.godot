@@ -27,3 +27,4 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 [autoload]
 Art="*res://art/art_fast.gd"
 Sound="*res://audio/sound.gd"
+Net="*res://net/net.gd"

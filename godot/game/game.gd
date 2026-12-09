@@ -61,6 +61,24 @@ var credEnding := ""
 var CHAPTERS: Array = []
 var _pending: Array = []   # resolved waiters, delivered after the frame (like JS microtasks)
 
+# ---------------- co-op (see net/net.gd; host-authoritative) ----------------
+var coop := false          # a co-op chapter is running on this device
+var peers := {}            # pid -> {"room","x","rx","dir","moving","frame","hidden","run"} for the other players
+var busy := {}             # host: pid -> scripts locking that player
+var ovl := {}              # host: pid -> overlays open on that player's screen
+var reqs := {}             # host: req -> {"w", "pid", "kind"} waiting for a player's answer
+var next_req := 1
+var net_lock := false      # client: host says a script is running for me
+var _net_t := 0.0
+var _world_last := ""
+var _act_cd := 0.0
+var clue: Variant = null   # split puzzle: the hint shown to the partner
+var waiting_msg := ""
+var lobby_msg := ""
+var name_edit: LineEdit = null
+var active_puz := {}      # puzzle key -> pid of the player who has it open
+var shared_runs := 0      # story moments in progress: everyone watches, nobody walks
+
 # ---------------- display ----------------
 var g: Ctx      # the 320x180 game image
 var lg: Ctx     # light mask
@@ -108,8 +126,23 @@ func _ready() -> void:
 	if dbg.has("off"):
 		for o in dbg.off.split(","): dbg_off[o] = true
 	if dbg.has("touch"): touch.visible = true
-	if dbg.has("ch"): debug_goto(int(dbg.ch), dbg.get("room", ""), float(dbg.get("x", "60")))
-	if dbg.has("run"): run_safe(JSON.parse_string(FileAccess.get_file_as_string(dbg.run)))
+	if dbg.has("ch") and not dbg.has("host"): debug_goto(int(dbg.ch), dbg.get("room", ""), float(dbg.get("x", "60")))
+	if dbg.has("run") and not dbg.has("host"): run_safe(JSON.parse_string(FileAccess.get_file_as_string(dbg.run)))
+	_coop_ready()
+
+## Test host (godot -- host=NAME wait=3 [ch=6 room=freezer x=60 | story=0]): starts once everyone joined.
+func _host_start_debug() -> void:
+	coop = true; peers = {}
+	for pid in Net.pids():
+		if pid != me(): place_peer(pid, "", 0.0, 1.0, false)
+	if dbg.has("story"): start_chapter(int(dbg.story))
+	else: debug_goto(int(dbg.get("ch", "0")), dbg.get("room", ""), float(dbg.get("x", "60")))
+	if dbg.has("run"):
+		var pid := me()
+		for q2 in Net.pids():
+			if Net.name_of(q2) == str(dbg.get("runas", "")): pid = q2
+		await sleep(float(dbg.get("runat", "0.5")))
+		run_safe(JSON.parse_string(FileAccess.get_file_as_string(dbg.run)), {"pid": pid, "shared": false})
 
 ## Dev capture: godot -- cap=/tmp/x.png frames=30 [ch=0 room=apt x=60] [keys=r:10-40,a:50]
 var dbg := {}
@@ -118,13 +151,27 @@ var _perf: Array = []
 var _frame := 0
 func _debug_tick() -> void:
 	_frame += 1
+	if dbg.has("host") and not dbg.has("_started") and Net.roster.size() >= int(dbg.get("wait", "1")):
+		dbg._started = true; _host_start_debug()
+	if dbg.has("rel") and not dbg.has("_f0"):   # co-op tests: count frames from entering the game
+		if mode != "game": return
+		dbg._f0 = _frame
+	var fr0: int = _frame - int(dbg.get("_f0", 0))
 	if dbg.has("keys"):
 		for k in IN: KEYS[k] = 0
 		for spec in dbg.keys.split(","):
 			var kv: PackedStringArray = spec.split(":"); var rg: PackedStringArray = kv[1].split("-")
 			var a := int(rg[0]); var b := int(rg[1]) if rg.size() > 1 else a
-			if _frame >= a and _frame <= b: KEYS[kv[0]] = 1
-	if dbg.has("cap") and _frame == int(dbg.get("frames", "30")):
+			if fr0 >= a and fr0 <= b: KEYS[kv[0]] = 1
+	if dbg.has("shots"):   # extra captures: shots=120,240 -> cap_120.png ...
+		for f in dbg.shots.split(","):
+			if fr0 == int(f):
+				await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_png(str(dbg.cap).replace(".png", "_%s.png" % f))
+	if dbg.has("cap") and fr0 == int(dbg.get("frames", "30")):
+		var pv := {}
+		for pid in peers: pv[pid] = [peers[pid].room, snappedf(float(peers[pid].x), 0.1), peers[pid].hidden]
+		print("STATE me=%d room=%s x=%.1f mode=%s peers=%s killer=%s" % [me(), roomId, pl.x, mode, pv, killer])
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(dbg.cap); get_tree().quit()
 
@@ -280,46 +327,110 @@ func has(f) -> bool:
 	for i in inv:
 		if _eq(i.get("id"), s): return true
 	return false
-func say(who, text) -> void:
-	var w := Waiter.new(); dlg = {"who": who, "text": str(text), "shown": 0.0, "res": w}
-	await w.done
+func say(who, text, ctx = null) -> void:
+	await show(ctx, "say", {"who": who, "text": str(text)})
 func fade_to(v: float, dur = null) -> void:
 	var w := Waiter.new(); fade_target = v; fade_spd = 1.0 / _num(dur, 0.6)
 	if fade_res: resolve(fade_res)
 	fade_res = w
 	await w.done
 
-func run(cmds) -> Variant:
+## Script context: which player triggered it (pid) and whether it is a story moment everyone sees (shared).
+func me() -> int: return Net.my_id if coop else 1
+func host_side() -> bool: return not coop or Net.is_host
+func _ctx(ctx) -> Dictionary: return ctx if ctx is Dictionary else {"pid": me(), "shared": true}
+func aff(ctx) -> Array:
+	if not coop: return [1]
+	var c := _ctx(ctx)
+	return Net.pids() if c.shared else [int(c.pid)]
+## A script stays on its player's screen until it reaches a story moment (cutscene, title card,
+## chapter end, scripted room change); from there on everyone sees it.
+func _escalates(c: Dictionary, ctx: Dictionary) -> bool:
+	return (c.has("shot") and c.shot != null) or _t(c.get("card")) or _t(c.get("end")) or (_t(c.get("goto")) and not ctx.get("door", false))
+func sub_ctx(pid: int, _cmds = null, parent = null) -> Dictionary:
+	return {"pid": pid, "shared": parent != null and bool(_ctx(parent).shared)}
+func locked_all() -> bool: return shared_runs > 0
+
+func run(cmds, ctx = null) -> Variant:
 	if not _t(cmds): return null
-	var g0 := gen; running += 1
+	ctx = _ctx(ctx)
+	var root: bool = not ctx.has("_active")
+	if root: ctx._active = true
+	var g0 := gen; var A := aff(ctx); var loc := me() in A
+	if loc: running += 1
+	for p in A:
+		if p != me(): busy[p] = busy.get(p, 0) + 1
 	var aborted := false
 	for c in cmds:
 		if g0 != gen: aborted = true; break
-		var r = await exec(c, g0)
+		var r = await exec(c, g0, ctx)
 		if is_same(r, ABORT) or g0 != gen: aborted = true; break
-	if g0 == gen: running = maxi(0, running - 1)
+	if g0 == gen:
+		if loc: running = maxi(0, running - 1)
+		for p in A:
+			if p != me(): busy[p] = maxi(0, busy.get(p, 1) - 1)
+		if root and ctx.get("_esc", false): shared_runs = maxi(0, shared_runs - 1); ctx._esc = false
 	return ABORT if aborted else null
-func run_safe(cmds) -> void: await run(cmds)
+func run_safe(cmds, ctx = null) -> void: await run(cmds, ctx)
 
-func exec(c, g0: int) -> Variant:
-	if c is String: await say(null, c); return null
-	if c is Array: await say(c[0], c[1]); return null
+## Apply a screen effect for everyone the context affects (locally and/or on clients).
+func effect(ctx, kind: String, v: Variant = null) -> void:
+	var A := aff(ctx)
+	if me() in A: apply_fx(kind, v)
+	if coop: Net.fx(A, kind, v)
+func apply_fx(kind: String, v: Variant) -> void:
+	match kind:
+		"sfx": Sound.sfx(str(v))
+		"music": Sound.mood(v)
+		"shake": shake = float(v)
+		"flicker": flick = float(v)
+		"glitch": glitch = float(v); Sound.sfx("static")
+		"lightning": Art.lightning = 0.25; Sound.sfx("thunder")
+		"dark": darkOv = v
+		"objT": objT = float(v)
+		"toast": toast(str(v))
+		"pickup": Sound.sfx("pickup"); toast(str(v))
+		"shot": shot = v.shot if v is Dictionary else null; shotP = v; shotT = 0.0
+		"card": card = {"lines": v.lines, "t": 0.0, "dur": float(v.dur)}; Sound.sfx("static")
+		"card_off": card = null
+		"fade": fade_to(float(v.v), v.get("dur"))
+		"fadeset": fade = float(v); fade_target = float(v)
+		"pl":
+			if v.has("x"): pl.x = float(v.x)
+			if _t(v.get("dir")): pl.dir = float(v.dir)
+		"clue": clue = v
+		"clue_off": clue = null
+		"wait": waiting_msg = str(v)
+		"killer_warn": toast(str(v)); Sound.sfx("stinger")
+
+func exec(c, g0: int, ctx = null) -> Variant:
+	ctx = _ctx(ctx)
+	if c is String: await say(null, c, ctx); return null
+	if c is Array: await say(c[0], c[1], ctx); return null
 	if c is Callable: return await c.call()
 	if not c is Dictionary: return null
-	if c.has("say"): await say(c.say, c.get("m")); return null
+	if coop and not ctx.shared and _escalates(c, ctx):
+		ctx.shared = true
+		if not ctx.get("_esc", false): ctx._esc = true; shared_runs += 1
+	if c.has("say"): await say(c.say, c.get("m"), ctx); return null
 	if _t(c.get("wait")): await sleep(float(c.wait)); return null
-	if _t(c.get("fade")): await fade_to(1.0 if c.fade == "out" else 0.0, c.get("dur")); return null
-	if c.has("shot"): shot = c.shot; shotP = c; shotT = 0.0; return null
+	if _t(c.get("fade")):
+		var fv := 1.0 if c.fade == "out" else 0.0
+		if me() in aff(ctx):
+			if coop: Net.fx(aff(ctx), "fade", {"v": fv, "dur": c.get("dur")})
+			await fade_to(fv, c.get("dur"))
+		else: await show(ctx, "fade", {"v": fv, "dur": c.get("dur")})
+		return null
+	if c.has("shot"): effect(ctx, "shot", c if c.shot != null else null); return null
 	if _t(c.get("card")):
 		var dur := _num(c.get("dur"), 3.2)
-		card = {"lines": c.card, "t": 0.0, "dur": dur}; Sound.sfx("static"); await sleep(dur); card = null; return null
+		effect(ctx, "card", {"lines": c.card, "dur": dur}); await sleep(dur); effect(ctx, "card_off"); return null
 	if _t(c.get("note")) or _t(c.get("tape")):
 		var tape := _t(c.get("tape"))
-		Sound.sfx("tape" if tape else "pickup")
-		var w := Waiter.new()
-		paper = {"kind": "tape" if tape else "note", "text": str(c.get("tape") if tape else c.get("note")), "title": str(c.title) if _t(c.get("title")) else ("TAPE" if tape else ""), "t": 0.0, "res": w}
-		await w.done; return null
-	if _t(c.get("item")): inv.append(c.item); Sound.sfx("pickup"); toast("Obtained: " + str(c.item.name)); return null
+		effect(ctx, "sfx", "tape" if tape else "pickup")
+		await show(ctx, "paper", {"kind": "tape" if tape else "note", "text": str(c.get("tape") if tape else c.get("note")), "title": str(c.title) if _t(c.get("title")) else ("TAPE" if tape else "")})
+		return null
+	if _t(c.get("item")): inv.append(c.item); effect(ctx, "pickup", "Obtained: " + str(c.item.name)); return null
 	if _t(c.get("take")): inv = inv.filter(func(i): return not _eq(i.get("id"), c.take)); return null
 	if _t(c.get("set")):
 		for f in _arr(c.set): flags[f] = true
@@ -327,20 +438,23 @@ func exec(c, g0: int) -> Variant:
 	if _t(c.get("unset")):
 		for f in _arr(c.unset): flags.erase(f)
 		return null
-	if c.has("if"): return await run(c.get("then") if has(c.get("if")) else c.get("else"))
-	if _t(c.get("obj")): obj = str(c.obj); objT = 5.0; return null
-	if c.has("music"): Sound.mood(c.music); return null
-	if _t(c.get("sfx")): Sound.sfx(c.sfx); return null
-	if _t(c.get("shake")): shake = float(c.shake); return null
-	if _t(c.get("flicker")): flick = float(c.flicker); return null
-	if _t(c.get("glitch")): glitch = float(c.glitch); Sound.sfx("static"); return null
-	if _t(c.get("lightning")): Art.lightning = 0.25; Sound.sfx("thunder"); return null
-	if c.has("dark"): darkOv = c.dark; return null
+	if c.has("if"): return await run(c.get("then") if has(c.get("if")) else c.get("else"), ctx)
+	if _t(c.get("obj")): obj = str(c.obj); effect({"pid": me(), "shared": true}, "objT", 5.0); return null
+	if c.has("music"): effect(ctx, "music", c.music); return null
+	if _t(c.get("sfx")): effect(ctx, "sfx", c.sfx); return null
+	if _t(c.get("shake")): effect(ctx, "shake", float(c.shake)); return null
+	if _t(c.get("flicker")): effect(ctx, "flicker", float(c.flicker)); return null
+	if _t(c.get("glitch")): effect(ctx, "glitch", float(c.glitch)); return null
+	if _t(c.get("lightning")): effect(ctx, "lightning"); return null
+	if c.has("dark"): effect(ctx, "dark", c.dark); return null
 	if _t(c.get("pl")):
-		if c.pl.has("x"): pl.x = float(c.pl.x)
-		if _t(c.pl.get("dir")): pl.dir = float(c.pl.dir)
+		if int(ctx.pid) == me():
+			if c.pl.has("x"): pl.x = float(c.pl.x)
+			if _t(c.pl.get("dir")): pl.dir = float(c.pl.dir)
+		else: Net.fx([int(ctx.pid)], "pl", c.pl)
 		return null
 	if c.has("walk"):
+		if int(ctx.pid) != me(): await show({"pid": ctx.pid, "shared": false}, "walk", float(c.walk)); return null
 		var tx := float(c.walk); pl.dir = 1.0 if tx > pl.x else -1.0
 		while absf(pl.x - tx) > 1:
 			if g0 != gen: return ABORT
@@ -348,27 +462,109 @@ func exec(c, g0: int) -> Variant:
 			await sleep(1.0 / 60.0)
 		pl.moving = false; return null
 	if _t(c.get("prop")): find_thing(c.prop.id, func(o): o.merge(c.prop, true)); return null
-	if _t(c.get("goto")): return await goto_room(c.goto, c.get("x"), c.get("dir"))
+	if _t(c.get("goto")):
+		if coop and ctx.shared:   # story moment: everyone goes
+			var k := 0
+			for p in Net.pids():
+				if p != me(): k += 1; goto_for(p, c.goto, _num(c.get("x"), 40.0) - 14.0 * k, c.get("dir"), false, null)
+		return await goto_for(int(ctx.pid), c.goto, c.get("x"), c.get("dir"), false, ctx)
 	if c.has("killer"):
 		if _t(c.killer):
 			killer = {"dir": -1.0, "speed": 40.0, "mode": "stand"}; killer.merge(c.killer.duplicate(true), true)
+			killer.room = pid_room(int(ctx.pid))
 		else: killer = null
 		return null
-	if _t(c.get("chase")): await start_chase(c.chase); return null
+	if _t(c.get("chase")): await start_chase(c.chase, ctx); return null
 	if _t(c.get("puzzle")):
-		var r = await open_puzzle(c.puzzle)
-		if r is bool and r: return await run(c.get("ok"))
-		if _eq(r, "timeout"): return await run(c.get("timeout") if _t(c.get("timeout")) else c.get("fail"))
-		return await run(c.get("fail"))
+		var pk := "%s|%s|%s" % [c.puzzle.get("type"), c.puzzle.get("title"), c.puzzle.get("code", "")]
+		if coop and active_puz.has(pk):   # one puzzle, one solver: it is solved for everyone
+			await say(null, "%s is already working on this." % Net.name_of(int(active_puz[pk])), {"pid": ctx.pid, "shared": false}); return null
+		active_puz[pk] = int(ctx.pid)
+		var r = await show(ctx, "puzzle", c.puzzle)
+		active_puz.erase(pk)
+		if r is bool and r: return await run(c.get("ok"), ctx)
+		if _eq(r, "timeout"): return await run(c.get("timeout") if _t(c.get("timeout")) else c.get("fail"), ctx)
+		return await run(c.get("fail"), ctx)
 	if _t(c.get("choice")):
-		var w := Waiter.new(); choice = {"opts": c.choice, "idx": 0, "res": w, "q": c.get("q")}
-		var idx = await w.done
-		return await run(c.then[int(idx)])
-	if _t(c.get("run")): return await run(ch.scripts[c.run])
-	if _t(c.get("end")): return await end_chapter()
+		var idx = await show(ctx, "choice", {"opts": c.choice, "q": c.get("q")})
+		return await run(c.then[int(idx)], ctx)
+	if _t(c.get("run")): return await run(ch.scripts[c.run], ctx)
+	if _t(c.get("end")):
+		if not await wait_all_in(pid_room(int(ctx.pid)), g0): return ABORT
+		return await end_chapter()
 	if _t(c.get("credits")): roll_credits(str(c.credits)); return null
 	if _t(c.get("die")): die(str(c.die)); return ABORT
 	return null
+
+## Open an overlay (dialogue, note/tape, choice, puzzle, walk, fade, room change) for the context's
+## players and wait for the acting player's answer. Watchers see it but cannot advance it.
+func show(ctx, kind: String, data: Variant) -> Variant:
+	ctx = _ctx(ctx)
+	if not coop:
+		var w0 := Waiter.new(); open_local(kind, data, w0, 0, false)
+		return await w0.done
+	var A := aff(ctx); var actor := int(ctx.pid)
+	if not Net.roster.has(actor): actor = me()
+	var req := next_req; next_req += 1
+	var w := Waiter.new(); reqs[req] = {"w": w, "pid": actor, "kind": kind}
+	var partner := -1
+	if kind == "puzzle" and _t(data.get("hint")) and Net.pids().size() > 1:   # split puzzle: someone else holds the clue
+		for p in Net.pids():
+			if p != actor: partner = p; break
+		data = data.duplicate(); data["_partner"] = Net.name_of(partner)
+	for p in A:
+		if p != me(): ovl[p] = ovl.get(p, 0) + 1; Net.cmd(p, req, kind, data, p != actor)
+	if partner >= 0:
+		var cl := {"title": str(data.get("title", "PUZZLE")), "hint": str(data.hint), "who": Net.name_of(actor)}
+		if partner == me(): clue = cl
+		else: Net.fx([partner], "clue", cl)
+	if me() in A:
+		var lw: Waiter = null
+		if actor == me():
+			lw = Waiter.new(); lw.done.connect(func(v): if reqs.has(req): resolve(reqs[req].w, v))
+		open_local(kind, data, lw, req, actor != me())
+	elif actor != me() and not Net.roster.has(actor): resolve(w, _req_default(kind))
+	var v = await w.done
+	reqs.erase(req)
+	for p in A:
+		if p != me():
+			ovl[p] = maxi(0, ovl.get(p, 1) - 1)
+			if p != actor: Net.close(p, req)
+	if partner >= 0:
+		if partner == me(): clue = null
+		else: Net.fx([partner], "clue_off")
+	if me() in A and actor != me(): close_local(req)
+	return v
+func _req_default(kind: String) -> Variant:
+	return false if kind == "puzzle" else (0 if kind == "choice" else null)
+
+## Show an overlay on this screen. res gets the answer (null for watchers).
+func open_local(kind: String, data: Variant, res: Waiter, req: int, watch: bool) -> void:
+	match kind:
+		"say": dlg = {"who": data.who, "text": str(data.text), "shown": 0.0, "res": res, "req": req, "watch": watch}
+		"paper": paper = {"kind": data.kind, "text": str(data.text), "title": str(data.title), "t": 0.0, "res": res, "req": req, "watch": watch}
+		"choice": choice = {"opts": data.opts, "idx": 0, "res": res, "q": data.get("q"), "req": req, "watch": watch}
+		"puzzle":
+			puz = {"res": res, "t": 0.0, "cur": 0, "input": "", "seq": [], "msgT": 0.0, "msg": "", "req": req, "watch": watch}
+			puz.merge(data.duplicate(true), true); init_puzzle(puz)
+		"fade": fade_to(float(data.v), data.get("dur")); _after(fade_res, res)
+		"walk": _walk_local(float(data), res)
+		"goto": _goto_local(data, res)
+func _after(w: Waiter, res: Waiter) -> void:
+	if w: await w.done
+	if res: resolve(res)
+func _walk_local(tx: float, res: Waiter) -> void:
+	var g0 := gen; pl.dir = 1.0 if tx > pl.x else -1.0
+	while absf(pl.x - tx) > 1 and g0 == gen:
+		var st := minf(absf(tx - pl.x), 40.0 / 60.0); pl.x += pl.dir * st; pl.moving = true; anim_player(1.0 / 60.0)
+		await get_tree().process_frame
+	pl.moving = false
+	if res: resolve(res)
+func close_local(req: int) -> void:
+	if dlg and dlg.get("req") == req: dlg = null
+	if paper and paper.get("req") == req: paper = null
+	if choice and choice.get("req") == req: choice = null
+	if puz and puz.get("req") == req: puz = null
 
 func _things() -> Array:
 	var out: Array = []
@@ -384,7 +580,9 @@ func toast(s: String) -> void: toast_msg = s; toastT = 3.0
 
 # ---------------- rooms & chapters ----------------
 func snapshot(rid: String, x: float, dir) -> Dictionary:
-	return {"roomId": rid, "x": x, "dir": _num(dir, 1.0), "flags": flags.duplicate(true), "inv": inv.duplicate(true), "obj": obj, "props": prop_state()}
+	var pp := {}
+	for pid in peers: pp[pid] = [peers[pid].room, peers[pid].x, peers[pid].dir]
+	return {"roomId": rid, "x": x, "dir": _num(dir, 1.0), "flags": flags.duplicate(true), "inv": inv.duplicate(true), "obj": obj, "props": prop_state(), "pp": pp}
 func prop_state() -> Dictionary:
 	var st := {}
 	for p in _things():
@@ -398,32 +596,86 @@ func restore_props(st: Dictionary) -> void:
 				if not (o[key] is Dictionary or o[key] is Array) or o[key] == null: o.erase(key)
 			o.merge(st[k].duplicate(true), true)
 
-func goto_room(id, x = null, dir = null, nofade := false) -> Variant:
+func goto_room(id, x = null, dir = null, nofade := false, ctx = null) -> Variant:
 	var rm = ch.rooms.get(id)
 	if rm == null: push_error("no room %s" % id); return null
 	var g0 := gen
 	if not nofade:
 		Sound.sfx("door"); await fade_to(1.0, 0.35)
 		if g0 != gen: return ABORT
-	if chase:
-		var chs = chase; chase = null; killer = null; resolve(chs.res, "escaped")
-	if room and not _eq(room.get("id"), id): killer = null; darkOv = null
+	var from := roomId if room else ""
+	if room and not _eq(room.get("id"), id): darkOv = null
 	room = rm; rm.id = id; roomId = str(id); pl.x = float(x) if x != null else 40.0
 	if _t(dir): pl.dir = float(dir)
 	pl.hidden = false
+	if from != "" and host_side(): left_room(from)
 	cam = clamp_cam(pl.x - W / 2.0); roomTitle = 3.0
-	cp = snapshot(roomId, pl.x, pl.dir)
+	if host_side(): cp = snapshot(roomId, pl.x, pl.dir)
 	if _t(rm.get("music")): Sound.mood(rm.music)
 	Sound.ambient(room_ambience(rm))
 	if not nofade:
 		await fade_to(0.0, 0.35)
 		if g0 != gen: return ABORT
+	if not host_side(): return null
+	return await room_scripts(me(), str(id), ctx)
+
+## first/enter scripts of a room, for the player who just walked in.
+func room_scripts(pid: int, id: String, ctx) -> Variant:
+	var rm: Dictionary = ch.rooms[id]
 	var fk := "%d:first:%s" % [chIdx, id]
 	if _t(rm.get("first")) and not _t(flags.get(fk)):
 		flags[fk] = true
-		if is_same(await run(rm.first), ABORT): return ABORT
-	if _t(rm.get("enter")): return await run(rm.enter)
+		if is_same(await run(rm.first, sub_ctx(pid, rm.first, ctx)), ABORT): return ABORT
+	if _t(rm.get("enter")): return await run(rm.enter, sub_ctx(pid, rm.enter, ctx))
 	return null
+
+## Host: move any player (local or remote) to a room.
+func goto_for(pid: int, id, x = null, dir = null, nofade := false, ctx = null) -> Variant:
+	if pid == me(): return await goto_room(id, x, dir, nofade, ctx)
+	if not peers.has(pid) or not ch.rooms.has(id): return null
+	var g0 := gen; var from: String = peers[pid].room
+	await show({"pid": pid, "shared": false}, "goto", {"id": id, "x": x, "dir": dir, "nofade": nofade})
+	if g0 != gen or not peers.has(pid): return ABORT
+	var p: Dictionary = peers[pid]; p.room = str(id); p.x = float(x) if x != null else 40.0; p.rx = p.x; p.hidden = false
+	left_room(from)
+	cp = snapshot(roomId, pl.x, pl.dir)
+	return await room_scripts(pid, str(id), ctx)
+
+## A player left a room: the killer goes away once nobody is left in his room.
+func left_room(rid: String) -> void:
+	if killer and str(killer.get("room", rid)) == rid and players_in(rid).is_empty():
+		if chase: var chs = chase; chase = null; killer = null; resolve(chs.res, "escaped")
+		else: killer = null
+
+func pid_room(pid: int) -> String:
+	if pid == me() or not peers.has(pid): return roomId
+	return str(peers[pid].room)
+## Everyone standing in a room: [{pid, x, hidden}]
+func players_in(rid: String) -> Array:
+	var out: Array = []
+	if room and roomId == rid: out.append({"pid": me(), "x": pl.x, "hidden": pl.hidden})
+	for pid in peers:
+		var p: Dictionary = peers[pid]
+		if str(p.room) == rid: out.append({"pid": pid, "x": float(p.x), "hidden": bool(p.hidden)})
+	return out
+func all_in(rid: String) -> bool:
+	if room == null or roomId != rid: return false
+	for pid in peers:
+		if str(peers[pid].room) != rid: return false
+	return true
+## End of chapter in co-op: everyone has to reach the exit first.
+func wait_all_in(rid: String, g0: int) -> bool:
+	if not coop or all_in(rid): return true
+	var saved_run := running; var saved_busy := busy.duplicate(); var saved_sh := shared_runs
+	running = 0; busy = {}; shared_runs = 0
+	var where: String = str(ch.rooms[rid].get("name", rid)).to_upper()
+	effect(null, "wait", "WAITING FOR EVERYONE: " + where)
+	while not all_in(rid):
+		await sleep(0.3)
+		if g0 != gen: return false
+	effect(null, "wait", "")
+	running = saved_run; busy = saved_busy; shared_runs = saved_sh
+	return true
 
 const SURF := {"apartment": "wood", "tower": "wood", "memory": "wood", "office": "soft", "radio": "soft", "cinema": "soft", "bath": "tile", "freezer": "tile", "clinic": "tile", "asylum": "tile", "mirror": "tile", "void": "tile",
 	"warehouse": "concrete", "archive": "concrete", "water": "concrete", "street": "wet", "forest": "grass", "lake": "grass", "lakeside": "grass", "dawn": "grass", "fair": "gravel"}
@@ -455,6 +707,10 @@ func start_chapter(i: int) -> void:
 	chIdx = i; ch = CHAPTERS[i]; mode = "game"; flags = {}; inv = ch.get("inv", []).duplicate(); obj = ""; killer = null; room = null; running = 0
 	if not ch.has("roomsDef"): ch.roomsDef = ch.rooms.duplicate(true)
 	ch.rooms = ch.roomsDef.duplicate(true)
+	busy = {}; ovl = {}; _world_last = ""; clue = null; waiting_msg = ""
+	if coop:
+		Net.in_game = true; Net.fx(Net.pids(), "chapter", i)
+		for pid in peers: peers[pid].room = ""
 	sv.unlocked = maxi(sv.unlocked, i + 1); sv.last = i; write_save()
 	fade = 0.0; fade_target = 0.0; Sound.mood(ch.get("music", "drone")); Sound.ambient(null)
 	running += 1
@@ -464,14 +720,21 @@ func start_chapter(i: int) -> void:
 		await fade_to(1.0, 0.6)
 		if g0 != gen: return
 	fade = 1.0; shot = null
+	if coop:
+		Net.fx(Net.pids(), "shot", null); Net.fx(Net.pids(), "fadeset", 1.0)
+		var k := 0
+		for pid in Net.pids():
+			if pid != me(): k += 1; place_peer(pid, str(ch.start.room), _num(ch.start.get("x"), 40.0) - 16.0 * k, _num(ch.start.get("dir"), 1.0))
 	if is_same(await goto_room(ch.start.room, ch.start.get("x"), _num(ch.start.get("dir"), 1.0), true), ABORT): return
+	if coop: Net.fx(Net.pids(), "fade", {"v": 0.0, "dur": 0.8})
 	await fade_to(0.0, 0.8)
 	if g0 != gen: return
-	if _t(ch.get("obj")): obj = str(ch.obj); objT = 6.0
+	if _t(ch.get("obj")): obj = str(ch.obj); effect(null, "objT", 6.0)
 	running = maxi(0, running - 1)
 
 func end_chapter() -> Variant:
 	var g0 := gen
+	if coop: Net.fx(Net.pids(), "fade", {"v": 1.0, "dur": 1.0})
 	await fade_to(1.0, 1.0)
 	if g0 != gen: return ABORT
 	shot = null
@@ -481,11 +744,20 @@ func end_chapter() -> Variant:
 	return ABORT
 
 func reset_overlays() -> void:
-	dlg = null; choice = null; puz = null; card = null; paper = null; chase = null; timers = []; shot = null
+	shared_runs = 0; active_puz = {}; dlg = null; choice = null; puz = null; card = null; paper = null; chase = null; timers = []; shot = null
 	flick = 0.0; shake = 0.0; glitch = 0.0; darkOv = null; menu = null
 func restore_checkpoint() -> void:
 	var c: Dictionary = cp; gen += 1; reset_overlays(); running = 0; killer = null
 	flags = c.flags.duplicate(true); inv = c.inv.duplicate(true); obj = c.obj; restore_props(c.props); mode = "game"; fade = 1.0
+	if coop:
+		busy = {}; ovl = {}; _world_last = ""; sync_world(true)
+		var k := 0
+		for pid in Net.pids():
+			if pid == me(): continue
+			k += 1; var pp = c.get("pp", {}).get(pid)
+			if pp == null or str(pp[0]) == "": pp = [c.roomId, float(c.x) - 14.0 * k, c.dir]
+			Net.fx([pid], "restore", {"room": str(pp[0]), "x": float(pp[1]), "dir": float(pp[2])})
+			place_peer(pid, str(pp[0]), float(pp[1]), float(pp[2]), false)
 	var rm: Dictionary = ch.rooms[c.roomId]
 	Sound.mood(rm.get("music") if _t(rm.get("music")) else ch.get("music", "drone"))
 	_restore_go(c)
@@ -495,19 +767,37 @@ func _restore_go(c: Dictionary) -> void:
 	await fade_to(0.0)
 	if g0 == gen: running = maxi(0, running - 1)
 func die(msg: String) -> void:
+	if coop and Net.is_host: Net.fx(Net.pids(), "die", msg)
 	gen += 1; reset_overlays(); mode = "dead"; deadT = 0.0; deadMsg = msg if msg != "" and msg != "true" else "THE ARCHIVIST FOUND YOU"
 	Sound.mood("silence"); Sound.ambient(null); Sound.sfx("death")
 func roll_credits(ending: String) -> void:
+	if coop and Net.is_host: Net.fx(Net.pids(), "credits", ending)
 	gen += 1; reset_overlays(); mode = "credits"; credT = 0.0; credEnding = ending; Sound.mood("finale"); Sound.ambient(null)
 	sv.done = true; sv.unlocked = CHAPTERS.size(); write_save()
-func start_chase(c: Dictionary) -> Variant:
-	var w := Waiter.new()
-	killer = {"x": float(c.x), "dir": 1.0 if c.x < pl.x else -1.0, "speed": _num(c.get("speed"), 50.0), "mode": "chase", "passing": false}
+func start_chase(c: Dictionary, ctx = null) -> Variant:
+	var w := Waiter.new(); var pid := int(_ctx(ctx).pid); var rid := pid_room(pid)
+	var px: float = pl.x if pid == me() else float(peers[pid].x)
+	killer = {"x": float(c.x), "dir": 1.0 if c.x < px else -1.0, "speed": _num(c.get("speed"), 50.0), "mode": "chase", "passing": false}
 	for k in c:
 		if k != "speed" or _t(c.speed): killer[k] = c[k]
-	chase = {"res": w, "t": 0.0}; Sound.mood("chase"); Sound.sfx("stinger"); shake = 0.4
+	killer.room = rid
+	chase = {"res": w, "t": 0.0}
+	var inside: Array = []; var outside: Array = []
+	for p in (Net.pids() if coop else [1]):
+		if pid_room(p) == rid: inside.append(p)
+		else: outside.append(p)
+	for p in inside:
+		if p == me(): Sound.mood("chase"); Sound.sfx("stinger"); shake = 0.4
+		else: Net.fx([p], "music", "chase"); Net.fx([p], "sfx", "stinger"); Net.fx([p], "shake", 0.4)
+	if coop and outside.size():
+		var msg := "%s: HE'S HERE! (%s)" % [Net.name_of(pid), str(ch.rooms[rid].get("name", rid)).to_upper()]
+		for p in outside:
+			if p == me(): apply_fx("killer_warn", msg)
+			else: Net.fx([p], "killer_warn", msg)
 	var r = await w.done
-	Sound.mood(room.music if room and _t(room.get("music")) else ch.get("music", "drone"))
+	var calm = room.music if room and _t(room.get("music")) else ch.get("music", "drone")
+	Sound.mood(calm)
+	if coop: Net.fx(inside, "music", calm)
 	return r
 
 # ---------------- puzzles ----------------
@@ -533,6 +823,7 @@ func close_puzzle(r) -> void:
 const KEYPAD := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "<"]
 func update_puzzle(dt: float) -> void:
 	var p: Dictionary = puz; p.t += dt
+	if p.get("watch"): return
 	if p.msgT > 0: p.msgT -= dt
 	if p.has("solvedT"):
 		p.solvedT -= dt
@@ -615,7 +906,9 @@ func draw_puzzle() -> void:
 	var p: Dictionary = puz; box(0, 0, W, H, "rgba(0,0,0,0.72)")
 	box(40, 14, 240, 152, "#0d0b0b", "#3a2a2a"); box(42, 16, 236, 148, "#141011")
 	T(str(p.get("title", "PUZZLE")), 160, 20, 7, "#b8a898", "center", true)
-	if _t(p.get("hint")):
+	if _t(p.get("_partner")):
+		T("THE CLUE IS ON %s'S SCREEN — ASK THEM" % str(p._partner).to_upper(), 160, 30, 5, "#c8a060", "center")
+	elif _t(p.get("hint")):
 		var hl := wrapt(str(p.hint), 220, 5)
 		for i in hl.size(): T(hl[i], 160, 30 + i * 7, 5, "#7a6a62", "center")
 	var Y := 50.0
@@ -679,20 +972,23 @@ func open_menu() -> void: menu = {"idx": 0, "page": "main", "opts": [], "sel": 0
 func update_menu(dt: float) -> void:
 	var m: Dictionary = menu
 	if m.page == "main":
-		var opts := ["RESUME", "EVIDENCE", "OBJECTIVE", "MUSIC: " + ("ON" if sv.music else "OFF"), "RESTART ROOM", "QUIT TO TITLE"]
+		var opts := ["RESUME", "EVIDENCE", "OBJECTIVE", "MUSIC: " + ("ON" if sv.music else "OFF")]
+		if host_side(): opts.append("RESTART ROOM")
+		opts.append("LEAVE GAME" if coop else "QUIT TO TITLE")
 		m.opts = opts
 		if repeat("u", dt): m.idx = (m.idx + opts.size() - 1) % opts.size(); Sound.sfx("select")
 		if repeat("d", dt): m.idx = (m.idx + 1) % opts.size(); Sound.sfx("select")
+		m.idx = clampi(m.idx, 0, opts.size() - 1)
 		if pressed("b") or pressed("p"): menu = null; return
 		if pressed("a"):
 			Sound.sfx("confirm")
-			match m.idx:
-				0: menu = null
-				1: m.page = "inv"; m.sel = 0
-				2: m.page = "obj"
-				3: sv.music = not sv.music; Sound.set_vol(0.55 if sv.music else 0.0, Sound.vol.sfx); write_save()
-				4: menu = null; restore_checkpoint()
-				5: gen += 1; reset_overlays(); to_title()
+			match opts[m.idx]:
+				"RESUME": menu = null
+				"EVIDENCE": m.page = "inv"; m.sel = 0
+				"OBJECTIVE": m.page = "obj"
+				"RESTART ROOM": menu = null; restore_checkpoint()
+				"QUIT TO TITLE", "LEAVE GAME": gen += 1; reset_overlays(); leave_coop(); to_title()
+				_: sv.music = not sv.music; Sound.set_vol(0.55 if sv.music else 0.0, Sound.vol.sfx); write_save()
 	else:
 		if m.page == "inv" and inv.size():
 			if repeat("u", dt): m.sel = (m.sel + inv.size() - 1) % inv.size()
@@ -704,6 +1000,14 @@ func draw_menu() -> void:
 	T("CH.%d  %s" % [chIdx + 1, str(ch.title).to_upper()], 300, 16, 6, "#7a6a62", "right")
 	if m.page == "main":
 		for i in m.opts.size(): T(("> " if i == m.idx else "  ") + m.opts[i], 40, 44 + i * 16, 8, "#e0d0c0" if i == m.idx else "#7a6a62", "left", i == m.idx)
+		if coop:
+			T("TEAM", 190, 44, 7, "#c8b8a8", "left", true)
+			var i := 0
+			for pid in Net.pids():
+				var rid := pid_room(pid); var rn: String = str(ch.rooms[rid].get("name", rid)).to_upper() if ch.rooms.has(rid) else "—"
+				T(Net.name_of(pid) + ("  (YOU)" if pid == me() else ""), 190, 58 + i * 22, 6.5, "#e0d0c0" if pid == me() else "#b8a898", "left", true)
+				T(rn, 196, 66 + i * 22, 5.5, "#8a7a70")
+				i += 1
 	if m.page == "inv":
 		T("EVIDENCE", 30, 36, 8, "#c8b8a8", "left", true)
 		if inv.is_empty(): T("Nothing collected yet.", 30, 56, 6, "#7a6a62")
@@ -720,30 +1024,122 @@ func draw_menu() -> void:
 
 # ---------------- title ----------------
 func to_title() -> void:
+	if name_edit: _edit_close()
 	Sound.ambient(null); mode = "title"; ti = {"idx": 0, "page": "main", "sel": 0, "opts": []}; fade = 0.0; fade_target = 0.0
 	Sound.mood("title"); shot = null; killer = null
+func _menu_nav(n: int, dt: float) -> void:
+	if n <= 0: return
+	if repeat("u", dt): ti.sel = (ti.sel + n - 1) % n; Sound.sfx("select")
+	if repeat("d", dt): ti.sel = (ti.sel + 1) % n; Sound.sfx("select")
+	ti.sel = clampi(ti.sel, 0, n - 1)
+func _go_page(pg: String) -> void: ti.page = pg; ti.sel = 0; Sound.sfx("select")
+
+func _edit_open(kind: String) -> void:
+	ti.edit = kind; name_edit.text = pname() if kind == "name" else str(sv.get("ip", "192.168."))
+	name_edit.placeholder_text = "YOUR NAME" if kind == "name" else "HOST IP, e.g. 192.168.1.20"
+	name_edit.visible = true; name_edit.grab_focus(); name_edit.caret_column = name_edit.text.length()
+func _edit_commit() -> void:
+	if not ti.has("edit") or ti.edit == "": return
+	var txt := name_edit.text.strip_edges()
+	if ti.edit == "name" and txt != "": sv.name = txt.to_upper().substr(0, 12); write_save()
+	if ti.edit == "ip" and txt != "":
+		sv.ip = txt; write_save()
+		if Net.join(txt, pname()) == OK: ti.page = "joining"; ti.wait = 0.0; lobby_msg = ""
+		else: lobby_msg = "BAD ADDRESS"
+	_edit_close()
+func _edit_close() -> void:
+	ti.edit = ""; name_edit.visible = false; name_edit.release_focus(); DisplayServer.virtual_keyboard_hide()
+
+func _host_start(i: int) -> void:
+	Net.stop_listen(); coop = true; peers = {}
+	for pid in Net.pids():
+		if pid != me(): place_peer(pid, "", 0.0, 1.0, false)
+	start_chapter(i)
+
 func update_title(dt: float) -> void:
-	if ti.page == "main":
-		var opts := []
-		if sv.has("last"): opts.append("CONTINUE")
-		opts.append_array(["NEW GAME", "CHAPTERS", "HOW TO PLAY"])
-		ti.opts = opts
-		if repeat("u", dt): ti.idx = (ti.idx + opts.size() - 1) % opts.size(); Sound.sfx("select")
-		if repeat("d", dt): ti.idx = (ti.idx + 1) % opts.size(); Sound.sfx("select")
-		if pressed("a"):
-			Sound.init(); Sound.sfx("confirm")
-			match opts[ti.idx]:
-				"CONTINUE": start_chapter(mini(int(sv.last), CHAPTERS.size() - 1))
-				"NEW GAME": start_chapter(0)
-				"CHAPTERS": ti.page = "chap"; ti.sel = 0
-				"HOW TO PLAY": ti.page = "help"
-	elif ti.page == "chap":
-		var n := mini(int(sv.unlocked), CHAPTERS.size())
-		if repeat("u", dt): ti.sel = (ti.sel + n - 1) % n; Sound.sfx("select")
-		if repeat("d", dt): ti.sel = (ti.sel + 1) % n; Sound.sfx("select")
-		if pressed("a"): Sound.sfx("confirm"); start_chapter(ti.sel)
-		elif pressed("b"): ti.page = "main"
-	elif pressed("b") or pressed("a"): ti.page = "main"; Sound.sfx("select")
+	if ti.get("edit", "") != "":
+		if pressed("a"): _edit_commit()
+		elif pressed("b"): _edit_close()
+		return
+	match ti.page:
+		"main":
+			var opts := []
+			if sv.has("last"): opts.append("CONTINUE")
+			opts.append_array(["NEW GAME", "CO-OP (LAN)", "CHAPTERS", "HOW TO PLAY"])
+			ti.opts = opts
+			if repeat("u", dt): ti.idx = (ti.idx + opts.size() - 1) % opts.size(); Sound.sfx("select")
+			if repeat("d", dt): ti.idx = (ti.idx + 1) % opts.size(); Sound.sfx("select")
+			ti.idx = clampi(ti.idx, 0, opts.size() - 1)
+			if pressed("a"):
+				Sound.init(); Sound.sfx("confirm")
+				match opts[ti.idx]:
+					"CONTINUE": start_chapter(mini(int(sv.last), CHAPTERS.size() - 1))
+					"NEW GAME": start_chapter(0)
+					"CO-OP (LAN)": _go_page("coop"); lobby_msg = ""
+					"CHAPTERS": ti.page = "chap"; ti.sel = 0; ti.coop = false
+					"HOW TO PLAY": ti.page = "help"
+		"chap":
+			var n := mini(int(sv.unlocked), CHAPTERS.size())
+			if repeat("u", dt): ti.sel = (ti.sel + n - 1) % n; Sound.sfx("select")
+			if repeat("d", dt): ti.sel = (ti.sel + 1) % n; Sound.sfx("select")
+			if pressed("a"):
+				Sound.sfx("confirm")
+				if ti.get("coop", false): _host_start(ti.sel)
+				else: start_chapter(ti.sel)
+			elif pressed("b"): ti.page = "host" if ti.get("coop", false) else "main"; ti.sel = 0
+		"coop":
+			ti.opts = ["HOST A GAME", "JOIN A GAME", "YOUR NAME: " + pname(), "BACK"]
+			_menu_nav(4, dt)
+			if pressed("b"): ti.page = "main"; return
+			if pressed("a"):
+				Sound.sfx("confirm")
+				match ti.sel:
+					0:
+						if Net.host(pname()) == OK: _go_page("host"); lobby_msg = ""
+						else: lobby_msg = "COULD NOT START HOSTING ON THIS NETWORK"
+					1: Net.listen(); _go_page("join"); lobby_msg = ""
+					2: _edit_open("name")
+					3: ti.page = "main"
+		"host":
+			var opts := ["START NEW GAME"]
+			if sv.has("last"): opts.append("CONTINUE  (CH.%d)" % (int(sv.last) + 1))
+			opts.append_array(["CHOOSE CHAPTER", "CANCEL"])
+			ti.opts = opts; _menu_nav(opts.size(), dt)
+			if pressed("b"): Net.leave(); _go_page("coop"); return
+			if pressed("a"):
+				var o: String = opts[ti.sel]; Sound.sfx("confirm")
+				if o == "START NEW GAME": _host_start(0)
+				elif o.begins_with("CONTINUE"): _host_start(mini(int(sv.last), CHAPTERS.size() - 1))
+				elif o == "CHOOSE CHAPTER": ti.page = "chap"; ti.sel = 0; ti.coop = true
+				else: Net.leave(); _go_page("coop")
+		"join":
+			var ips: Array = Net.found.keys(); ips.sort()
+			ti.opts = ips + ["ENTER IP ADDRESS", "BACK"]
+			_menu_nav(ti.opts.size(), dt)
+			if pressed("b"): Net.stop_listen(); _go_page("coop"); return
+			if pressed("a"):
+				Sound.sfx("confirm")
+				if ti.sel < ips.size():
+					if Net.join(ips[ti.sel], pname()) == OK: ti.page = "joining"; ti.wait = 0.0; lobby_msg = ""
+				elif ti.opts[ti.sel] == "ENTER IP ADDRESS": _edit_open("ip")
+				else: Net.stop_listen(); _go_page("coop")
+		"joining":
+			ti.wait = float(ti.get("wait", 0.0)) + dt
+			if pressed("b") or ti.wait > 8.0:
+				Net.leave(); ti.page = "join"; ti.sel = 0; lobby_msg = "COULD NOT CONNECT" if ti.wait > 8.0 else ""
+		"lobby_c":
+			if pressed("b"): Net.leave(); Net.stop_listen(); _go_page("coop")
+		_:
+			if pressed("b") or pressed("a"): ti.page = "main"; Sound.sfx("select")
+
+func _roster_lines(x: float, y: float) -> void:
+	var i := 0
+	for pid in Net.pids():
+		var r: Dictionary = Net.roster[pid]
+		T("%s  —  %s%s" % [str(r.name), ["ELIAS MARR", "DANA REYES", "OFFICER"][int(r.role)], "  (HOST)" if pid == 1 else ""], x, y + i * 10, 6, "#e8d8c8" if pid == Net.my_id else "#a89888")
+		i += 1
+	for j in range(i, Net.MAX_PLAYERS): T("· waiting for a player ·", x, y + j * 10, 6, "#4a3a32")
+
 func draw_title() -> void:
 	Art.drawShot(g, "rain_city", t, null); g.fillStyle = "rgba(0,0,0,0.55)"; g.fillRect(0, 0, W, H)
 	if sin(t * 0.37) > 0.97: Art.killer(g, 250.0, 150.0, t, {"jitter": true, "dir": -1.0, "glow": true})
@@ -751,18 +1147,49 @@ func draw_title() -> void:
 	var fl := 0.3 if randf() < 0.04 else 1.0
 	T("DEAD AIR", 160 + (3 if randf() < 0.05 else 0), 24, 26, Color(200 / 255.0, 30 / 255.0, 30 / 255.0, fl), "center", true)
 	T("THE GREYWATER TAPES", 160, 56, 7, "#a89888", "center")
-	if ti.page == "main":
-		for i in ti.opts.size(): T(("▶ " if i == ti.idx else "  ") + ti.opts[i], 120, 84 + i * 14, 8, "#e8d8c8" if i == ti.idx else "#6a5a52", "left", i == ti.idx)
-	if ti.page == "chap":
+	var pg: String = ti.page
+	if pg == "main":
+		for i in ti.opts.size(): T(("▶ " if i == ti.idx else "  ") + ti.opts[i], 120, 80 + i * 13, 8, "#e8d8c8" if i == ti.idx else "#6a5a52", "left", i == ti.idx)
+	if pg == "chap":
 		box(50, 72, 220, 100, "rgba(0,0,0,0.75)", "#3a2a2a")
 		var n := mini(int(sv.unlocked), CHAPTERS.size()); var st := maxi(0, mini(ti.sel - 3, n - 7))
 		for i in range(st, mini(n, st + 7)):
 			T(("▶ " if i == ti.sel else "  ") + "%02d  %s" % [i + 1, str(CHAPTERS[i].title).to_upper()], 60, 78 + (i - st) * 13, 7, "#e8d8c8" if i == ti.sel else "#7a6a62")
-	if ti.page == "help":
+	if pg == "help":
 		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a")
 		var lines := ["D-PAD ◀ ▶ : walk      ▲ : enter doors / hide", "A : examine, talk, use, advance text", "B : hold to run  /  back out of puzzles", "II : pause, evidence, objective",
 			"When HE comes: run for a door, or hide", "in a wardrobe before he sees you.", "Read everything. The tapes remember."]
 		for i in lines.size(): T(lines[i], 40, 76 + i * 13, 6, "#c8b8a8")
+	if pg in ["coop", "host", "join", "joining", "lobby_c"]:
+		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a")
+		var head: String = {"coop": "CO-OP · SAME WI-FI", "host": "HOSTING", "join": "JOIN A GAME", "joining": "CONNECTING…", "lobby_c": "IN LOBBY"}[pg]
+		T(head, 40, 72, 7, "#c03030", "left", true)
+		if pg in ["coop", "host", "join"]:
+			var oy := 84.0 if pg != "host" else 124.0
+			for i in ti.opts.size():
+				var lbl: String = ti.opts[i]
+				if pg == "join" and i < ti.opts.size() - 2:
+					if not Net.found.has(lbl): continue
+					var f: Dictionary = Net.found[lbl]
+					lbl = "%s'S GAME  (%d/3)%s" % [str(f.name), int(f.n), "  · IN PROGRESS" if f.busy else ""]
+				T(("▶ " if i == ti.sel else "  ") + lbl, 44, oy + i * 11, 7, "#e8d8c8" if i == ti.sel else "#7a6a62", "left", i == ti.sel)
+		if pg == "coop": T("Up to 3 players, each on their own phone.", 40, 140, 5.5, "#8a7a70"); T("Everyone must be on the same Wi-Fi or hotspot.", 40, 148, 5.5, "#8a7a70")
+		if pg == "host":
+			var ips := Net.local_ips()
+			T("YOUR IP: " + (", ".join(ips) if ips.size() else "not on Wi-Fi?"), 280, 73, 5.5, "#c8a060", "right")
+			_roster_lines(44, 86)
+		if pg == "join":
+			if Net.found.is_empty(): T("Searching for games on this Wi-Fi…" if floori(t * 2) % 2 else "Searching for games on this Wi-Fi", 44, 150, 5.5, "#8a7a70")
+		if pg == "joining": T("Press B to cancel", 44, 90, 6, "#8a7a70")
+		if pg == "lobby_c":
+			_roster_lines(44, 86)
+			T("Waiting for the host to start…", 44, 124, 6, "#c8a060" if floori(t * 2) % 2 else "#8a7a70")
+			T("B: leave", 44, 160, 5.5, "#6a5a52")
+		if lobby_msg != "": T(lobby_msg, 160, 160, 6, "#e03030", "center", true)
+	if ti.get("edit", "") != "":
+		box(60, 100, 200, 44, "rgba(10,6,6,0.96)", "#6a3a2a")
+		T("ENTER YOUR NAME" if ti.edit == "name" else "ENTER THE HOST'S IP ADDRESS", 160, 104, 6, "#e0c890", "center", true)
+		T("A / ENTER: OK     B: CANCEL", 160, 137, 5, "#8a7a70", "center")
 	T("2026 · NO VOICES. ONLY STATIC.", 160, 170, 5, "#4a3a32", "center")
 
 # ---------------- update ----------------
@@ -784,81 +1211,76 @@ func near_obj() -> Variant:
 			var d := absf(px - (o.x + w / 2.0))
 			if d < bd: bd = d; best = o
 	return best
-func visible(o: Dictionary) -> bool:
+func visible(o: Dictionary, rid := "") -> bool:
 	if _t(o.get("if")) and not has(o.get("if")): return false
 	if _t(o.get("ifnot")) and has(o.ifnot): return false
-	if _t(o.get("once")) and _t(flags.get(once_key(o))): return false
+	if _t(o.get("once")) and _t(flags.get(once_key(o, rid))): return false
 	return true
-func once_key(o: Dictionary) -> String: return "o:%s:%d" % [roomId, int(o.get("_i", 0))]
-func interact(o: Dictionary) -> void:
-	var g0 := gen
-	if _t(o.get("hide")): pl.hidden = true; pl.x = o.x + _num(o.get("w"), 22.0) / 2.0; Sound.sfx("door"); return
+func once_key(o: Dictionary, rid := "") -> String: return "o:%s:%d" % [rid if rid != "" else roomId, int(o.get("_i", 0))]
+## pid: who used it; rid: the room it is in (remote players can be elsewhere).
+func interact(o: Dictionary, pid := -1, rid := "") -> void:
+	if pid < 0: pid = me()
+	if rid == "": rid = roomId
+	var g0 := gen; var solo := {"pid": pid, "shared": false, "door": true}
+	if _t(o.get("hide")):
+		if pid == me(): pl.hidden = true; pl.x = o.x + _num(o.get("w"), 22.0) / 2.0; Sound.sfx("door")
+		return
 	if _t(o.get("lock")) and not has(o.lock):
-		Sound.sfx("locked")
+		effect(solo, "sfx", "locked")
 		var lm = o.get("lockMsg")
-		await run(([lm] if lm is String else lm) if _t(lm) else ["It won't open."]); return
+		await run(([lm] if lm is String else lm) if _t(lm) else ["It won't open."], solo); return
 	if _t(o.get("to")):
 		if _t(o.get("use")):
-			if is_same(await run(o.use), ABORT): return
+			if is_same(await run(o.use, sub_ctx(pid, o.use)), ABORT): return
 		if g0 != gen: return
-		await run([{"goto": o.to, "x": o.get("tx"), "dir": o.get("tdir")}]); return
-	if _t(o.get("once")): flags[once_key(o)] = true
+		await run([{"goto": o.to, "x": o.get("tx"), "dir": o.get("tdir")}], solo); return
+	if _t(o.get("once")): flags[once_key(o, rid)] = true
 	if _t(o.get("set")):
 		for f in _arr(o.set): flags[f] = true
-	await run(o.use if _t(o.get("use")) else ["Nothing of interest."])
+	var use = o.use if _t(o.get("use")) else ["Nothing of interest."]
+	await run(use, sub_ctx(pid, use))
 
-func update(dt: float) -> void:
-	t += dt; poll_input()
-	if Art.lightning > 0: Art.lightning -= dt
-	if fade != fade_target:
-		var sp := fade_spd * dt
-		fade = minf(fade_target, fade + sp) if fade < fade_target else maxf(fade_target, fade - sp)
-		if fade == fade_target and fade_res: var fr2 := fade_res; fade_res = null; resolve(fr2)
-	if mode == "title": update_title(dt); return
-	if mode == "dead":
-		deadT += dt
-		if deadT > 1.5 and pressed("a"): restore_checkpoint()
-		return
-	if mode == "credits":
-		credT += dt
-		if credT > 8 and pressed("a"): to_title()
-		return
-	if mode != "game": return
-	if menu: update_menu(dt); return
-	if pressed("p") and puz == null: open_menu(); return
-	var ts := timers
-	for i in range(ts.size() - 1, -1, -1):
-		var tm: Dictionary = ts[i]; tm.t -= dt
-		if tm.t <= 0:
-			ts.remove_at(i)
-			if tm.gen == gen: resolve(tm.w)
-	if flick > 0: flick -= dt
-	if shake > 0: shake -= dt
-	if glitch > 0: glitch -= dt
-	if objT > 0: objT -= dt
-	if toastT > 0: toastT -= dt
-	if roomTitle > 0: roomTitle -= dt
-	shotT += dt
-	if puz: update_puzzle(dt); return
+## Room triggers (walk-over areas), for any player.
+func check_trigs(pid: int, rid: String, x: float) -> void:
+	var rm = ch.rooms.get(rid)
+	if rm == null: return
+	var trig: Array = rm.get("trig", [])
+	for i in trig.size():
+		var tr: Dictionary = trig[i]; var key := "t:%s:%d" % [rid, i]
+		if _t(flags.get(key)) and not _eq(tr.get("once"), false): continue
+		if _t(tr.get("if")) and not has(tr.get("if")): continue
+		if _t(tr.get("ifnot")) and has(tr.ifnot): continue
+		if x >= tr.x and x <= tr.x + _num(tr.get("w"), 10.0): flags[key] = true; run_safe(tr.run, sub_ctx(pid, tr.run))
+
+func _block_input() -> void:
+	for k in IN: IN[k] = 0; PREV[k] = 0
+
+## Overlays on this screen (puzzle, note, choice, dialogue, title card). True if one is open.
+func update_overlays(dt: float) -> bool:
+	if puz: update_puzzle(dt); return true
 	if paper:
 		paper.t += dt
-		if paper.t > 0.4 and pressed("a"): var pr: Dictionary = paper; paper = null; Sound.sfx("select"); resolve(pr.res)
-		return
+		if paper.t > 0.4 and pressed("a") and not paper.get("watch"): var pr: Dictionary = paper; paper = null; Sound.sfx("select"); resolve(pr.res)
+		return true
 	if choice:
 		var c: Dictionary = choice; var n: int = c.opts.size()
-		if repeat("u", dt) or repeat("l", dt): c.idx = (c.idx + n - 1) % n; Sound.sfx("select")
-		if repeat("d", dt) or repeat("r", dt): c.idx = (c.idx + 1) % n; Sound.sfx("select")
-		if pressed("a"): choice = null; Sound.sfx("confirm"); resolve(c.res, c.idx)
-		return
+		if not c.get("watch"):
+			if repeat("u", dt) or repeat("l", dt): c.idx = (c.idx + n - 1) % n; Sound.sfx("select")
+			if repeat("d", dt) or repeat("r", dt): c.idx = (c.idx + 1) % n; Sound.sfx("select")
+			if pressed("a"): choice = null; Sound.sfx("confirm"); resolve(c.res, c.idx)
+		return true
 	if dlg:
 		var d: Dictionary = dlg; var before := floori(d.shown); d.shown += dt * (120.0 if IN.b else 48.0)
 		if floori(d.shown) != before and floori(d.shown) % 3 == 0 and d.shown < d.text.length(): Sound.sfx("blip")
-		if pressed("a"):
+		if pressed("a") and not d.get("watch"):
 			if d.shown < d.text.length(): d.shown = float(d.text.length())
 			else: dlg = null; resolve(d.res)
-		return
-	if card: card.t += dt; return
-	var locked: bool = (running > 0 and chase == null) or fade > 0.5 or shot != null
+		return true
+	if card: card.t += dt; return true
+	return false
+
+func update_player(dt: float) -> void:
+	var locked: bool = ((running > 0 or shared_runs > 0) and chase == null) or fade > 0.5 or shot != null
 	if room == null: return
 	pl.moving = false; pl.run = false
 	if not locked:
@@ -870,42 +1292,119 @@ func update(dt: float) -> void:
 				pl.dir = float(mv); pl.run = IN.b == 1; pl.moving = true
 				pl.x += mv * (74.0 if pl.run else 42.0) * dt; pl.x = maxf(8.0, minf(_rw() - 8.0, pl.x))
 			var o = near_obj()
-			if o and (pressed("a") or (pressed("u") and (_t(o.get("to")) or _t(o.get("hide"))))): interact(o)
-			var trig: Array = room.get("trig", [])
-			for i in trig.size():
-				var tr: Dictionary = trig[i]; var key := "t:%s:%d" % [roomId, i]
-				if _t(flags.get(key)) and not _eq(tr.get("once"), false): continue
-				if _t(tr.get("if")) and not has(tr.get("if")): continue
-				if _t(tr.get("ifnot")) and has(tr.ifnot): continue
-				if pl.x >= tr.x and pl.x <= tr.x + _num(tr.get("w"), 10.0): flags[key] = true; run_safe(tr.run)
+			if o and (pressed("a") or (pressed("u") and (_t(o.get("to")) or _t(o.get("hide"))))):
+				if Net.is_client() and coop and not _t(o.get("hide")):
+					if _act_cd <= 0: _act_cd = 0.6; Net.act("interact", {"room": roomId, "i": int(o._i)})
+				else: interact(o)
+			if host_side(): check_trigs(me(), roomId, pl.x)
+
+func update(dt: float) -> void:
+	t += dt; poll_input()
+	if Art.lightning > 0: Art.lightning -= dt
+	if fade != fade_target:
+		var sp := fade_spd * dt
+		fade = minf(fade_target, fade + sp) if fade < fade_target else maxf(fade_target, fade - sp)
+		if fade == fade_target and fade_res: var fr2 := fade_res; fade_res = null; resolve(fr2)
+	if Net.active: net_tick(dt)
+	if mode == "title": update_title(dt); return
+	if mode == "dead":
+		deadT += dt
+		if deadT > 1.5 and pressed("a"):
+			if Net.is_client() and coop: Net.act("rewind")
+			else: restore_checkpoint()
+		return
+	if mode == "credits":
+		credT += dt
+		if credT > 8 and pressed("a"): leave_coop(); to_title()
+		return
+	if mode != "game": return
+	var solo := not coop
+	if menu:
+		update_menu(dt)
+		if solo: return
+		_block_input()
+	elif pressed("p") and puz == null:
+		open_menu()
+		if solo: return
+		_block_input()
+	if host_side():
+		var ts := timers
+		for i in range(ts.size() - 1, -1, -1):
+			var tm: Dictionary = ts[i]; tm.t -= dt
+			if tm.t <= 0:
+				ts.remove_at(i)
+				if tm.gen == gen: resolve(tm.w)
+	if flick > 0: flick -= dt
+	if shake > 0: shake -= dt
+	if glitch > 0: glitch -= dt
+	if objT > 0: objT -= dt
+	if toastT > 0: toastT -= dt
+	if roomTitle > 0: roomTitle -= dt
+	if _act_cd > 0: _act_cd -= dt
+	shotT += dt
+	var ui_open := update_overlays(dt)
+	if solo and ui_open: return
+	if not ui_open: update_player(dt)
 	anim_player(dt)
-	var k = killer
-	if k:
-		if k.mode == "chase" and chase:
-			chase.t += dt; var dx: float = pl.x - k.x
-			if pl.hidden:
-				if not k.passing:
-					if absf(dx) < 16: die("HE SAW YOU HIDE"); return
-					k.passing = true
-				k.x += k.dir * k.speed * 0.7 * dt; k.moving = true
-				if k.x < -40 or k.x > _rw() + 40: var cr: Dictionary = chase; chase = null; killer = null; resolve(cr.res, "hid")
-			else:
-				k.passing = false; k.dir = 1.0 if dx > 0 else -1.0; k.x += k.dir * k.speed * dt; k.moving = true
-				if absf(dx) < 7: die(""); return
-				if absf(dx) < 50 and randf() < dt * 2: glitch = 0.2
-			if floori(t * 1.6) != floori((t - dt) * 1.6): Sound.sfx("heartbeat")
-		elif k.mode == "patrol":
-			k.x += k.dir * k.speed * dt; k.moving = true
-			if k.x < k.a: k.x = float(k.a); k.dir = 1.0
-			if k.x > k.b: k.x = float(k.b); k.dir = -1.0
-			var ddx: float = pl.x - k.x
-			if not pl.hidden and signf(ddx) == k.dir and absf(ddx) < _num(k.get("sight"), 70.0): die("THE GUARD SPOTTED YOU" if _t(k.get("guard")) else "HE SAW YOU"); return
-			if not pl.hidden and absf(ddx) < 8: die("THE GUARD CAUGHT YOU" if _t(k.get("guard")) else ""); return
-		elif k.mode == "walk":
-			k.x += k.dir * k.speed * dt; k.moving = true
-			if k.x < -60 or k.x > _rw() + 60: killer = null
-		else: k.moving = false
+	if host_side():
+		if coop: remote_triggers()
+		if update_killer(dt): return
 	cam += (clamp_cam(pl.x - W / 2.0) - cam) * minf(1.0, dt * 5.0)
+
+## Host: walk-over triggers for remote players who are free to move.
+func remote_triggers() -> void:
+	for pid in peers:
+		var p: Dictionary = peers[pid]
+		if busy.get(pid, 0) > 0 or ovl.get(pid, 0) > 0 or shared_runs > 0 or str(p.room) == "" or bool(p.hidden): continue
+		check_trigs(pid, str(p.room), float(p.x))
+
+func _has_overlay(pid: int) -> bool:
+	if pid == me(): return puz != null or paper != null or choice != null or dlg != null or card != null
+	return ovl.get(pid, 0) > 0
+
+## Host: the killer hunts whoever is in his room. Returns true if someone died.
+func update_killer(dt: float) -> bool:
+	var k = killer
+	if not k: return false
+	var kr := str(k.get("room", roomId))
+	var ps := players_in(kr)
+	for p in ps:
+		if _has_overlay(int(p.pid)): return false   # frozen while someone in his room reads/talks (as in solo)
+	var rw: float = float(ch.rooms[kr].get("w", W)) if ch.rooms.has(kr) else W
+	var here := me() in ps.map(func(p): return p.pid)
+	if k.mode == "chase" and chase:
+		chase.t += dt
+		var targets := ps.filter(func(p): return not p.hidden)
+		if targets.is_empty():
+			if not k.passing:
+				for p in ps:
+					if absf(float(p.x) - k.x) < 16: die("HE SAW YOU HIDE"); return true
+				k.passing = true
+			k.x += k.dir * k.speed * 0.7 * dt; k.moving = true
+			if k.x < -40 or k.x > rw + 40: var cr: Dictionary = chase; chase = null; killer = null; resolve(cr.res, "hid")
+		else:
+			var tgt: Dictionary = targets[0]
+			for p in targets:
+				if absf(float(p.x) - k.x) < absf(float(tgt.x) - k.x): tgt = p
+			var dx: float = float(tgt.x) - k.x
+			k.passing = false; k.dir = 1.0 if dx > 0 else -1.0; k.x += k.dir * k.speed * dt; k.moving = true
+			if absf(dx) < 7: die(""); return true
+			if absf(dx) < 50 and randf() < dt * 2 and int(tgt.pid) == me(): glitch = 0.2
+		if here and floori(t * 1.6) != floori((t - dt) * 1.6): Sound.sfx("heartbeat")
+	elif k.mode == "patrol":
+		k.x += k.dir * k.speed * dt; k.moving = true
+		if k.x < k.a: k.x = float(k.a); k.dir = 1.0
+		if k.x > k.b: k.x = float(k.b); k.dir = -1.0
+		for p in ps:
+			if p.hidden: continue
+			var ddx: float = float(p.x) - k.x
+			if signf(ddx) == k.dir and absf(ddx) < _num(k.get("sight"), 70.0): die("THE GUARD SPOTTED YOU" if _t(k.get("guard")) else "HE SAW YOU"); return true
+			if absf(ddx) < 8: die("THE GUARD CAUGHT YOU" if _t(k.get("guard")) else ""); return true
+	elif k.mode == "walk":
+		k.x += k.dir * k.speed * dt; k.moving = true
+		if k.x < -60 or k.x > rw + 60: killer = null
+	else: k.moving = false
+	return false
 
 func _process(delta: float) -> void:
 	var dt := minf(0.05, delta)
@@ -961,16 +1460,23 @@ func render_world() -> void:
 			else:
 				var base = Art.get(o.npc); var pp: Dictionary = base.duplicate() if base is Dictionary else {}
 				pp.dir = _num(o.get("dir"), -1.0); pp.lying = o.get("lying"); Art.person(g, nx, FLOOR, pp, t)
-	if killer:
+	if killer and str(killer.get("room", roomId)) == roomId:
 		var k: Dictionary = killer
 		if _t(k.get("guard")):
 			var cop: Dictionary = Art.COP.duplicate(); cop.merge({"dir": k.dir, "moving": k.get("moving", false), "frame": floori(t * 8) % 4, "light": true}, true)
 			Art.person(g, k.x, FLOOR, cop, t); lights.append({"x": k.x + k.dir * 30, "y": 128.0, "r": 46.0, "a": 0.9, "c": "warm"})
 		else: Art.killer(g, k.x, FLOOR, t, {"dir": k.dir, "moving": k.get("moving", false), "jitter": true, "weapon": k.mode == "chase", "glow": k.mode == "chase"})
 	var show_pl: bool = not p.hidden and not _t(rm.get("noPlayer"))
+	var carriers: Array = []   # [x, dir] of everyone holding a flashlight here
+	var lit := _num(rm.get("dark"), 0.0) > 0.3
+	for pid in peers:
+		var op: Dictionary = peers[pid]
+		if str(op.room) != roomId or bool(op.hidden) or _t(rm.get("noPlayer")): continue
+		var ol := look(Net.role_of(pid)); ol.merge({"dir": float(op.dir), "frame": int(op.frame), "moving": bool(op.moving), "light": lit}, true)
+		Art.person(g, float(op.rx), FLOOR, ol, t); carriers.append([float(op.rx), float(op.dir)])
 	if show_pl:
-		var el: Dictionary = Art.ELIAS.duplicate(); el.merge({"dir": p.dir, "frame": p.frame, "moving": p.moving, "light": _num(rm.get("dark"), 0.0) > 0.3}, true)
-		Art.person(g, p.x, FLOOR, el, t)
+		var el := look(my_role()); el.merge({"dir": p.dir, "frame": p.frame, "moving": p.moving, "light": lit}, true)
+		Art.person(g, p.x, FLOOR, el, t); carriers.append([p.x, p.dir])
 	for pr in rm.get("props", []):
 		if _t(pr.get("fg")) and (not _t(pr.get("if")) or has(pr.get("if"))): Art.drawProp(g, pr, t)
 	g.restore()
@@ -993,18 +1499,21 @@ func render_world() -> void:
 				var lx: float = l.x - camr + sx
 				lg.alpha = minf(1.0, a); lg.fillStyle = _rgrad(lg, lx, l.y, 0, l.r, hole); lg.fillRect(lx - l.r, l.y - l.r, l.r * 2, l.r * 2)
 		lg.alpha = 1.0
-		if show_pl and dark > 0.3:   # flashlight cone
-			var fx: float = p.x - camr + sx + p.dir * 10; var fy := FLOOR - 19
-			lg.fillStyle = _rgrad(lg, fx, fy, 2, 120, [[0.0, Color(0, 0, 0, 0.95)], [0.7, Color(0, 0, 0, 0.5)], [1.0, Color(0, 0, 0, 0)]])
-			lg.beginPath(); lg.moveTo(fx, fy); lg.lineTo(fx + p.dir * 130, fy - 46); lg.lineTo(fx + p.dir * 130, fy + 40); lg.closePath(); lg.fill()
-			lg.fillStyle = _rgrad(lg, p.x - camr, FLOOR - 16, 0, 36, [[0.0, Color(0, 0, 0, 0.65)], [1.0, Color(0, 0, 0, 0)]]); lg.fillRect(p.x - camr - 36, FLOOR - 52, 72, 72)
+		if dark > 0.3:   # flashlight cones
+			for cr in carriers:
+				var cx0: float = cr[0]; var cd: float = cr[1]
+				var fx: float = cx0 - camr + sx + cd * 10; var fy := FLOOR - 19
+				lg.fillStyle = _rgrad(lg, fx, fy, 2, 120, [[0.0, Color(0, 0, 0, 0.95)], [0.7, Color(0, 0, 0, 0.5)], [1.0, Color(0, 0, 0, 0)]])
+				lg.beginPath(); lg.moveTo(fx, fy); lg.lineTo(fx + cd * 130, fy - 46); lg.lineTo(fx + cd * 130, fy + 40); lg.closePath(); lg.fill()
+				lg.fillStyle = _rgrad(lg, cx0 - camr, FLOOR - 16, 0, 36, [[0.0, Color(0, 0, 0, 0.65)], [1.0, Color(0, 0, 0, 0)]]); lg.fillRect(cx0 - camr - 36, FLOOR - 52, 72, 72)
 		dark_mat.set_shader_parameter("dark", dark)
 		g.alpha = 1.0; g.draw_mat("dark", Rect2(0, 0, W, H), mask_vp.get_texture())
 		g.comp = "lighter"
-		if show_pl and dark > 0.3:   # warm flashlight tint
-			var wfx: float = p.x - camr + sx + p.dir * 10; var wfy := FLOOR - 19
-			g.fillStyle = _rgrad(g, wfx, wfy, 2, 125, [[0.0, Color(1, 235 / 255.0, 190 / 255.0, 0.16)], [1.0, Color(1, 235 / 255.0, 190 / 255.0, 0)]])
-			g.beginPath(); g.moveTo(wfx, wfy); g.lineTo(wfx + p.dir * 130, wfy - 46); g.lineTo(wfx + p.dir * 130, wfy + 40); g.closePath(); g.fill()
+		if dark > 0.3:   # warm flashlight tint
+			for cr in carriers:
+				var cd2: float = cr[1]; var wfx: float = float(cr[0]) - camr + sx + cd2 * 10; var wfy := FLOOR - 19
+				g.fillStyle = _rgrad(g, wfx, wfy, 2, 125, [[0.0, Color(1, 235 / 255.0, 190 / 255.0, 0.16)], [1.0, Color(1, 235 / 255.0, 190 / 255.0, 0)]])
+				g.beginPath(); g.moveTo(wfx, wfy); g.lineTo(wfx + cd2 * 130, wfy - 46); g.lineTo(wfx + cd2 * 130, wfy + 40); g.closePath(); g.fill()
 		if not flick_off:
 			for l in lights:
 				var lx: float = l.x - camr + sx; var col := _lcol(l); var la := minf(1.0, float(l.a)); var ly: float = l.y; var lr: float = l.r
@@ -1149,6 +1658,11 @@ func draw_ui() -> void:
 			var verb := "▲ " if _t(o.get("to")) else ("▲ HIDE: " if _t(o.get("hide")) else "A: ")
 			T(verb + str(o.label), maxf(40, minf(280, lx)), 78, 6, "#e8dcc8", "center", true)
 		if pl.hidden: T("HIDING — press any direction to leave", 160, 168, 5.5, "#a89888", "center")
+		for pid in peers:   # names over the other players
+			var op: Dictionary = peers[pid]
+			if str(op.room) == roomId and not bool(op.hidden):
+				T(Net.name_of(pid), clampf(float(op.rx) - cam, 12, W - 12), FLOOR - 38, 5, "#d8c8b0", "center", true)
+		if waiting_msg != "": box(30, 150, 260, 12, "rgba(0,0,0,0.75)", "#5a3a2a"); T(waiting_msg, 160, 152.5, 5.5, "#e0c890" if floori(t * 2) % 2 else "#a89070", "center", true)
 		if chase and not pl.hidden: T("RUN  (hold B)", 160, 168, 6, "#e03030" if floori(t * 4) % 2 else "#801010", "center", true)
 	if card:
 		box(0, 0, W, H, "#000"); var ca := clampf(minf(card.t * 1.5, (card.dur - card.t) * 2), 0, 1)
@@ -1189,6 +1703,12 @@ func draw_ui() -> void:
 			if randf() < 0.1: box(30, 14 + randf() * 150, 260, 2, "rgba(255,255,255,0.1)")
 		if pp.t > 0.4 and floori(t * 3) % 2: T("A ▶", 262, 156, 6, "#5a3a2a" if pp.kind == "note" else "#a03030", "center", true)
 	if puz: draw_puzzle()
+	if clue and puz == null:
+		box(176, 22, 138, 64, "rgba(12,8,6,0.92)", "#8a6a3a")
+		T("CLUE · %s NEEDS THIS" % str(clue.who).to_upper(), 245, 25, 5, "#e0b060", "center", true)
+		T(str(clue.title), 245, 33, 5.5, "#c8b8a8", "center", true)
+		var cl := wrapt(str(clue.hint), 128, 5.5)
+		for i in mini(cl.size(), 5): T(cl[i], 182, 43 + i * 8, 5.5, "#e8dcc8")
 	if menu: draw_menu()
 
 func render() -> void:
@@ -1219,10 +1739,186 @@ func draw_credits() -> void:
 		if y > -10 and y < H: T(CREDITS[i], 160, y, 9 if i < 2 else 6.5, "#d83030" if i < 2 else "#c8b8a8", "center", i < 2)
 	if credT > 8: T("A: RETURN TO TITLE", 160, 168, 6, "#e8d8c8" if floori(t * 2) % 2 else "#6a5a52", "center")
 
+# ---------------- co-op: session, sync, messages ----------------
+func _coop_ready() -> void:
+	Net.game = self
+	Net.session_ended.connect(func(reason: String) -> void:
+		gen += 1; reset_overlays(); leave_coop(); to_title(); ti.page = "coop"; ti.sel = 0; lobby_msg = reason)
+	Net.connected_ok.connect(func() -> void: if mode == "title": ti.page = "lobby_c"; lobby_msg = "")
+	Net.connect_failed.connect(func() -> void: if mode == "title": ti.page = "join"; lobby_msg = "COULD NOT CONNECT")
+	name_edit = LineEdit.new(); name_edit.visible = false; name_edit.max_length = 15
+	name_edit.position = Vector2(80, 117); name_edit.size = Vector2(160, 13)
+	name_edit.add_theme_font_override("font", fr); name_edit.add_theme_font_size_override("font_size", 7)
+	for st in ["normal", "focus", "read_only"]:
+		var sb := StyleBoxFlat.new(); sb.bg_color = Color8(20, 12, 10); sb.border_color = Color8(150, 100, 60) if st == "focus" else Color8(90, 60, 40)
+		sb.set_border_width_all(1); sb.content_margin_left = 4; sb.content_margin_right = 4; sb.content_margin_top = 1; sb.content_margin_bottom = 1
+		name_edit.add_theme_stylebox_override(st, sb)
+	name_edit.add_theme_color_override("font_color", Color8(232, 220, 200)); name_edit.add_theme_color_override("caret_color", Color8(224, 160, 80))
+	name_edit.add_theme_color_override("font_placeholder_color", Color8(110, 90, 80))
+	name_edit.text_submitted.connect(func(_s: String) -> void: _edit_commit())
+	screen.add_child(name_edit)
+	if dbg.has("host"):
+		Net.host(dbg.host)
+	elif dbg.has("join"):
+		Net.join(dbg.join, dbg.get("name", "P2"))
+
+func pname() -> String: return str(sv.get("name", "DETECTIVE"))
+func my_role() -> int: return Net.role_of(me()) if coop else 0
+func look(role: int) -> Dictionary:
+	var base = [Art.ELIAS, Art.REYES, Art.COP][clampi(role, 0, 2)]
+	return (base as Dictionary).duplicate() if base is Dictionary else {}
+
+func leave_coop() -> void:
+	if Net.active: Net.leave()
+	coop = false; peers = {}; busy = {}; ovl = {}; reqs = {}; clue = null; waiting_msg = ""; net_lock = false
+
+func place_peer(pid: int, rid: String, x: float, dir: float, send := true) -> void:
+	if not peers.has(pid): peers[pid] = {"room": "", "x": x, "rx": x, "dir": dir, "moving": false, "frame": 0, "hidden": false, "run": false}
+	var p: Dictionary = peers[pid]; p.room = rid; p.x = x; p.rx = x; p.dir = dir; p.hidden = false
+	if send: Net.fx([pid], "place", {"room": rid, "x": x, "dir": dir})
+
+func sync_world(force := false, to := -1) -> void:
+	var d := {"flags": flags, "inv": inv, "obj": obj, "props": prop_state()}
+	var js := JSON.stringify(d)
+	if to >= 0: Net.send_world_to(to, d); return
+	if force or js != _world_last: _world_last = js; Net.send_world(d)
+
+func net_tick(dt: float) -> void:
+	for pid in peers:
+		var p: Dictionary = peers[pid]; p.rx = lerpf(float(p.get("rx", p.x)), float(p.x), minf(1.0, dt * 12.0))
+		if absf(p.rx - p.x) > 60: p.rx = p.x
+	if killer is Dictionary and killer.has("tx"): killer.x = lerpf(float(killer.x), float(killer.tx), minf(1.0, dt * 12.0))
+	if not coop or mode != "game" and mode != "dead": return
+	_net_t += dt
+	if _net_t < 1.0 / 15.0: return
+	_net_t = 0.0
+	if Net.is_host:
+		var ps := {me(): {"room": roomId if room else "", "x": pl.x, "dir": pl.dir, "moving": pl.moving, "frame": pl.frame, "hidden": pl.hidden, "run": pl.run}}
+		for pid in peers:
+			var p: Dictionary = peers[pid]
+			ps[pid] = {"room": p.room, "x": p.x, "dir": p.dir, "moving": p.moving, "frame": p.frame, "hidden": p.hidden, "run": p.run}
+		var lock := {}
+		for pid in peers: lock[pid] = busy.get(pid, 0) > 0 or shared_runs > 0
+		var k = null
+		if killer is Dictionary:
+			k = {"x": killer.x, "dir": killer.dir, "mode": killer.mode, "moving": killer.get("moving", false), "guard": killer.get("guard", false), "room": killer.get("room", roomId)}
+		Net.send_players({"p": ps, "k": k, "lock": lock, "chase": chase != null})
+		sync_world()
+	elif mode == "game" and room:
+		Net.send_state({"room": roomId, "x": pl.x, "dir": pl.dir, "moving": pl.moving, "frame": pl.frame, "hidden": pl.hidden, "run": pl.run})
+
+# host side
+func net_state(pid: int, st: Dictionary) -> void:
+	if not peers.has(pid): place_peer(pid, str(st.room), float(st.x), float(st.dir), false)
+	var p: Dictionary = peers[pid]
+	if str(p.room) != "" and str(st.room) != str(p.room): return   # in transit, or a stale packet from before a room change
+	p.x = float(st.x); p.dir = float(st.dir); p.moving = bool(st.moving); p.frame = int(st.frame); p.hidden = bool(st.hidden); p.run = bool(st.run)
+func net_act(pid: int, kind: String, data: Variant) -> void:
+	if dbg.has("netlog"): print("NETACT ", Net.name_of(pid), " ", kind, " ", data, " busy=", busy.get(pid, 0), " ovl=", ovl.get(pid, 0), " sh=", shared_runs, " room=", peers.get(pid, {}).get("room"))
+	match kind:
+		"interact":
+			if mode != "game" or not peers.has(pid) or busy.get(pid, 0) > 0 or ovl.get(pid, 0) > 0 or shared_runs > 0: return
+			var rid := str(data.room)
+			if rid != str(peers[pid].room) or not ch.rooms.has(rid): return
+			var objs: Array = ch.rooms[rid].get("objs", [])
+			var i := int(data.i)
+			if i < 0 or i >= objs.size(): return
+			var o: Dictionary = objs[i]; o._i = i
+			if visible(o, rid): interact(o, pid, rid)
+		"rewind":
+			if mode == "dead" and deadT > 1.0: restore_checkpoint()
+func net_reply(pid: int, req: int, v: Variant) -> void:
+	if reqs.has(req) and int(reqs[req].pid) == pid: resolve(reqs[req].w, v)
+func net_peer_joined(pid: int) -> void:
+	if mode == "game" and coop:
+		Net.fx([pid], "chapter_join", chIdx); sync_world(true, pid)
+		place_peer(pid, roomId, maxf(8.0, pl.x - 14.0), pl.dir)
+		Net.fx([pid], "fadeset", 0.0)
+		toast("%s JOINED" % Net.name_of(pid))
+func net_peer_left(pid: int) -> void:
+	peers.erase(pid); busy.erase(pid); ovl.erase(pid)
+	for req in reqs.keys():
+		if int(reqs[req].pid) == pid: resolve(reqs[req].w, _req_default(str(reqs[req].kind)))
+	if mode == "game": toast("A PLAYER LEFT THE GAME")
+
+# client side
+func net_players(d: Dictionary) -> void:
+	if not coop: return
+	var seen := {}
+	for k in d.p:
+		var pid := int(k)
+		if pid == me(): continue
+		seen[pid] = true
+		var st: Dictionary = d.p[k]
+		if not peers.has(pid): place_peer(pid, str(st.room), float(st.x), float(st.dir), false)
+		var p: Dictionary = peers[pid]
+		if str(p.room) != str(st.room): p.rx = float(st.x)
+		p.merge(st, true)
+	for pid in peers.keys():
+		if not seen.has(pid): peers.erase(pid)
+	var k = d.k
+	if k is Dictionary:
+		if killer is Dictionary and str(killer.get("room")) == str(k.room): var kx: float = killer.x; killer = k; killer.tx = k.x; killer.x = kx
+		else: killer = k; killer.tx = k.x
+	else: killer = null
+	net_lock = bool(d.lock.get(me(), false)); running = 1 if net_lock else 0
+	chase = {"t": 0.0} if (bool(d.chase) and killer is Dictionary and str(killer.room) == roomId) else null
+func net_world(d: Dictionary) -> void:
+	if ch == null: return
+	flags = d.flags; inv = d.inv
+	if str(d.obj) != obj: obj = str(d.obj)
+	restore_props(d.props)
+func net_cmd(req: int, kind: String, data: Variant, watch: bool) -> void:
+	if req == 0: client_fx(kind, data); return
+	var res: Waiter = null
+	if not watch:
+		res = Waiter.new(); res.done.connect(func(v): Net.reply(req, v))
+	open_local(kind, data, res, req, watch)
+func net_close(req: int) -> void: close_local(req)
+func client_fx(kind: String, v: Variant) -> void:
+	match kind:
+		"chapter", "chapter_join": client_chapter(int(v))
+		"place": place_self(str(v.room), float(v.x), float(v.dir))
+		"restore":
+			gen += 1; reset_overlays(); running = 0; mode = "game"; place_self(str(v.room), float(v.x), float(v.dir)); fade = 1.0; fade_to(0.0)
+		"die": die(str(v))
+		"credits": roll_credits(str(v))
+		_: apply_fx(kind, v)
+func client_chapter(i: int) -> void:
+	gen += 1; reset_overlays(); coop = true
+	chIdx = i; ch = CHAPTERS[i]; mode = "game"; flags = {}; inv = []; obj = ""; killer = null; room = null; running = 0; chase = null
+	if not ch.has("roomsDef"): ch.roomsDef = ch.rooms.duplicate(true)
+	ch.rooms = ch.roomsDef.duplicate(true)
+	fade = 0.0; fade_target = 0.0; Sound.mood(ch.get("music", "drone")); Sound.ambient(null)
+func place_self(id: String, x: float, dir: float) -> void:
+	if ch == null or not ch.rooms.has(id): return
+	var rm: Dictionary = ch.rooms[id]
+	if room and not _eq(room.get("id"), id): darkOv = null
+	room = rm; rm.id = id; roomId = id; pl.x = x; pl.dir = dir; pl.hidden = false
+	cam = clamp_cam(pl.x - W / 2.0); roomTitle = 3.0
+	if _t(rm.get("music")): Sound.mood(rm.music)
+	Sound.ambient(room_ambience(rm))
+func _goto_local(d: Dictionary, res: Waiter) -> void:
+	var g0 := gen; var nf := bool(d.get("nofade", false))
+	if not nf:
+		Sound.sfx("door"); await fade_to(1.0, 0.35)
+		if g0 != gen: return
+	place_self(str(d.id), _num(d.get("x"), 40.0), _num(d.get("dir"), pl.dir))
+	if not nf:
+		await fade_to(0.0, 0.35)
+		if g0 != gen: return
+	if res: resolve(res)
+
 # ---------------- debug hooks (dev tools / tests) ----------------
 func debug_goto(i: int, rid: String, x: float) -> void:
 	if rid == "": rid = CHAPTERS[i].start.room
 	gen += 1; reset_overlays(); chIdx = i; ch = CHAPTERS[i]; mode = "game"; flags = {}; inv = []; running = 0; killer = null; room = null
 	if not ch.has("roomsDef"): ch.roomsDef = ch.rooms.duplicate(true)
 	ch.rooms = ch.roomsDef.duplicate(true); fade = 0.0; fade_target = 0.0
+	if coop and Net.is_host:
+		Net.in_game = true; Net.fx(Net.pids(), "chapter", i)
+		var k := 0
+		for pid in Net.pids():
+			if pid != me(): k += 1; place_peer(pid, rid, maxf(8.0, x - 16.0 * k), 1.0)
+		sync_world(true)
 	goto_room(rid, x, 1.0, true)
