@@ -271,7 +271,7 @@ CHAPTERS.push({
     },
     dock: {
       name: 'The dock', theme: 'lake', w: 420, dark: 0.55, music: 'memory', tint: 'rgba(120,80,30,0.15)',
-      props: [{ k: 'dock', x: 120, w: 300 }, { k: 'boat', x: 330 }],
+      props: [{ k: 'dock', x: 120, w: 300, y: 148, water: true }, { k: 'boat', x: 330, y: 158 }],
       objs: [
         { k: 'ribbon', x: 300, w: 10, label: 'A red ribbon', once: true, use: [
           'Clara\'s hair ribbon, wet on the boards.', { shot: 'lake' }, 'And out on the water: the boat. Someone is rowing it. Someone tall.', 'A grown-up. Not me. I am on the shore. I am on the shore.',
@@ -474,7 +474,7 @@ CHAPTERS.push({
     },
     boathouse: {
       name: 'Boathouse', theme: 'lake', w: 420, dark: 0.6, fog: true,
-      props: [{ k: 'dock', x: 220, w: 200 }, { k: 'boat', x: 330 }],
+      props: [{ k: 'dock', x: 220, w: 200, y: 148, water: true }, { k: 'boat', x: 330, y: 158 }],
       objs: [
         PATH(10, 'camp', 590, 'Back to the cabins'),
         { k: 'door', x: 120, w: 22, label: 'Boathouse padlock', use: [{ if: 'bh', then: [{ goto: 'bhin', x: 40 }], else: [{ puzzle: { type: 'sequence', title: 'PADLOCK', hint: 'A brass lock with six animal tumblers. Camp kids made it.', symbols: ['BEAR', 'WOLF', 'OWL', 'HAWK', 'FOX', 'DEER'], answer: [0, 2, 4, 5], wrongMsg: 'IT STAYS SHUT' }, ok: [{ set: 'bh' }, 'The padlock falls into the mud.', { goto: 'bhin', x: 40 }] }] }] }

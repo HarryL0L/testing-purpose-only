@@ -404,7 +404,7 @@ CHAPTERS.push({
     },
     dock: {
       name: 'The dock', theme: 'lake', w: 480, dark: 0.5, fog: true, music: 'finale',
-      props: [{ k: 'dock', x: 60, w: 420 }, { k: 'boat', x: 430 }],
+      props: [{ k: 'dock', x: 60, w: 420, y: 148, water: true }, { k: 'boat', x: 430, y: 158 }],
       objs: [
         NPC('HALLOWAY', 400, 'Dr. Halloway', [{ if: 'free', then: [{ run: 'choice' }], else: [{ if: 'tried', then: [[HW, 'Shall we try again? Close your eyes.']], else: [
           [HW, 'Right on time. You were always punctual, Elias. Even as a boy.'], [E, 'It\'s over, Doc. Dana is alive. They know.'],
