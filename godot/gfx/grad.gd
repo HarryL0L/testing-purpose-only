@@ -41,11 +41,13 @@ func texture() -> Texture2D:
 	return _tex
 
 func encode() -> Color:
-	if not radial: return Color(0, 0, 0, 0)
+	# alpha stays 1: the canvas item's modulate (Ctx.alpha) is multiplied into vertex colour,
+	# so the shader reads the draw alpha from it. Linear mode is flagged through UV.y instead.
+	if not radial: return Color(0.5, 0.5, 0, 1.0)
 	var rr := maxf(r1, 0.0001); var cd := (p1 - p0) / rr
 	return Color(cd.x * 0.25 + 0.5, cd.y * 0.25 + 0.5, r0 / rr, 1.0)
 
 func uv(p: Vector2) -> Vector2:
 	if radial: return (p - p0) / maxf(r1, 0.0001)
 	var d := p1 - p0; var dd := d.dot(d)
-	return Vector2(0.0 if dd == 0.0 else (p - p0).dot(d) / dd, 0.5)
+	return Vector2(0.0 if dd == 0.0 else (p - p0).dot(d) / dd, 1e6)

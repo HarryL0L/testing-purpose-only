@@ -36,6 +36,17 @@ var _pen := Vector2.ZERO
 static var _colors := {}
 static var _mats := {}
 static var _white: Texture2D
+static var _custom := {}
+
+## Registers a shader material that draw_mat() can use by name.
+static func register(name: String, m: Material) -> void: _custom[name] = m
+
+## Draws a texture (or a plain white quad when tex is null) through a registered material.
+func draw_mat(name: String, r: Rect2, tex: Texture2D = null) -> void:
+	_cur_kind = ""
+	var it := _item("mat:" + name)
+	RenderingServer.canvas_item_add_texture_rect(it, r, (tex if tex else _white).get_rid(), false, Color(1, 1, 1, alpha))
+	_cur_kind = ""
 
 func _init(parent_item: RID) -> void:
 	parent = parent_item
@@ -83,6 +94,7 @@ func _blend_key() -> String:
 
 func _material(kind: String) -> Material:
 	if _mats.has(kind): return _mats[kind]
+	if kind.begins_with("mat:"): return _custom[kind.substr(4)]
 	var m: Material
 	var b := kind.split(":")[1] if kind.contains(":") else "mix"
 	if kind.begins_with("grad"):
@@ -347,7 +359,7 @@ varying vec4 P;
 void vertex() { P = COLOR; }
 void fragment() {
 	float t;
-	if (P.a < 0.5) {
+	if (UV.y > 1e5) {
 		t = UV.x;
 	} else {
 		// two-circle (conical) gradient, normalised so the end circle has radius 1
@@ -366,5 +378,6 @@ void fragment() {
 		}
 	}
 	COLOR = texture(TEXTURE, vec2(clamp(t, 0.0, 1.0), 0.5));
+	COLOR.a *= P.a;
 }
 """

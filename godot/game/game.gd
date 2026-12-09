@@ -1,0 +1,1222 @@
+extends Node
+## DEAD AIR: engine (rooms, scripting, puzzles, menus, killer AI, lighting, VHS post-processing).
+## Port of the web build's engine.js. Story data comes from data/chapters.json; all art is drawn
+## by the Art autoload through Ctx. Scripts are coroutines: an aborted script returns ABORT.
+
+const W := 320.0
+const H := 180.0
+const FLOOR := 150.0
+
+class Waiter:
+	extends RefCounted
+	signal done(v)
+
+var ABORT := RefCounted.new()
+
+# ---------------- state ----------------
+var mode := "boot"
+var t := 0.0
+var gen := 0
+var flags := {}
+var inv: Array = []
+var obj := ""
+var objT := 0.0
+var pl := {"x": 60.0, "dir": 1.0, "frame": 0, "ft": 0.0, "moving": false, "hidden": false, "run": false}
+var cam := 0.0
+var room: Variant = null
+var roomId := ""
+var ch: Variant = null
+var chIdx := 0
+var killer: Variant = null
+var shot: Variant = null
+var shotP: Variant = null
+var shotT := 0.0
+var dlg: Variant = null
+var choice: Variant = null
+var puz: Variant = null
+var card: Variant = null
+var paper: Variant = null
+var fade := 0.0
+var fade_target := 0.0
+var fade_spd := 2.0
+var fade_res: Waiter = null
+var flick := 0.0
+var shake := 0.0
+var glitch := 0.0
+var running := 0
+var chase: Variant = null
+var timers: Array = []
+var roomTitle := 0.0
+var darkOv: Variant = null
+var sv := {"unlocked": 1, "music": true, "fx": true}
+var menu: Variant = null
+var toast_msg := ""
+var toastT := 0.0
+var cp: Variant = null
+var ti := {"idx": 0, "page": "main", "sel": 0, "opts": []}
+var deadT := 0.0
+var deadMsg := ""
+var credT := 0.0
+var credEnding := ""
+var CHAPTERS: Array = []
+var _pending: Array = []   # resolved waiters, delivered after the frame (like JS microtasks)
+
+# ---------------- display ----------------
+var g: Ctx      # the 320x180 game image
+var lg: Ctx     # light mask
+var ui: Ctx     # text and panels, drawn at screen resolution
+var world_vp: SubViewport
+var mask_vp: SubViewport
+var bloom_vp: SubViewport
+var screen: Node2D
+var post_mat: ShaderMaterial
+var over_mat: ShaderMaterial
+var dark_mat: ShaderMaterial
+var refl_mat: ShaderMaterial
+var touch: Node2D
+var fr: Font
+var fb: Font
+var q := 4.0    # screen pixels per game pixel, for crisp text
+var _glyph := {}
+
+# ---------------- input ----------------
+var IN := {"l": 0, "r": 0, "u": 0, "d": 0, "a": 0, "b": 0, "p": 0}
+var PREV := {}
+var KEYS := {}
+var rep := {}
+var pulse := {}
+const KM := {KEY_LEFT: "l", KEY_A: "l", KEY_RIGHT: "r", KEY_D: "r", KEY_UP: "u", KEY_W: "u", KEY_DOWN: "d", KEY_S: "d",
+	KEY_Z: "a", KEY_ENTER: "a", KEY_KP_ENTER: "a", KEY_SPACE: "a", KEY_E: "a", KEY_X: "b", KEY_SHIFT: "b", KEY_ESCAPE: "p", KEY_P: "p"}
+
+func _ready() -> void:
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/chapters.json"))
+	CHAPTERS = data.chapters
+	for k in data.people: Art.set(k, data.people[k])
+	get_tree().set_auto_accept_quit(false)
+	fr = load("res://fonts/LiberationMono-Regular.ttf"); fb = load("res://fonts/LiberationMono-Bold.ttf")
+	_build_display()
+	touch = preload("res://ui/touch.gd").new()
+	touch.tap_allowed = func() -> bool: return mode == "title" or dlg != null or paper != null or card != null
+	touch.on_touch = func() -> void: Sound.init()
+	add_child(touch)
+	load_save()
+	Sound.set_vol(0.55 if sv.music else 0.0, 0.8)
+	to_title()
+	for a in OS.get_cmdline_user_args():
+		var kv := a.split("=", true, 1)
+		if kv.size() == 2: dbg[kv[0]] = kv[1]
+	if dbg.has("off"):
+		for o in dbg.off.split(","): dbg_off[o] = true
+	if dbg.has("touch"): touch.visible = true
+	if dbg.has("ch"): debug_goto(int(dbg.ch), dbg.get("room", ""), float(dbg.get("x", "60")))
+	if dbg.has("run"): run_safe(JSON.parse_string(FileAccess.get_file_as_string(dbg.run)))
+
+## Dev capture: godot -- cap=/tmp/x.png frames=30 [ch=0 room=apt x=60] [keys=r:10-40,a:50]
+var dbg := {}
+var dbg_off := {}
+var _frame := 0
+func _debug_tick() -> void:
+	_frame += 1
+	if dbg.has("keys"):
+		for k in IN: KEYS[k] = 0
+		for spec in dbg.keys.split(","):
+			var kv: PackedStringArray = spec.split(":"); var rg: PackedStringArray = kv[1].split("-")
+			var a := int(rg[0]); var b := int(rg[1]) if rg.size() > 1 else a
+			if _frame >= a and _frame <= b: KEYS[kv[0]] = 1
+	if dbg.has("cap") and _frame == int(dbg.get("frames", "30")):
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(dbg.cap); get_tree().quit()
+
+func _build_display() -> void:
+	# viewports nest so the inner ones render first: mask -> world -> bloom -> screen
+	bloom_vp = _vp(Vector2i(80, 45)); add_child(bloom_vp)
+	world_vp = _vp(Vector2i(320, 180)); bloom_vp.add_child(world_vp)
+	mask_vp = _vp(Vector2i(320, 180)); mask_vp.transparent_bg = false; world_vp.add_child(mask_vp)
+	var wroot := Node2D.new(); world_vp.add_child(wroot); g = Ctx.new(wroot.get_canvas_item())
+	var mroot := Node2D.new(); mask_vp.add_child(mroot); lg = Ctx.new(mroot.get_canvas_item())
+	dark_mat = Shaders.material(Shaders.DARK); Ctx.register("dark", dark_mat)
+	refl_mat = Shaders.material(REFL_SHADER); Ctx.register("refl", refl_mat)
+	var bsrc := ColorRect.new(); bsrc.size = Vector2(80, 45)
+	var bm := Shaders.material(Shaders.BLOOM_SRC); bm.set_shader_parameter("src", world_vp.get_texture()); bsrc.material = bm
+	bloom_vp.add_child(bsrc)
+	screen = Node2D.new(); add_child(screen)
+	var post := ColorRect.new(); post.size = Vector2(W, H); post.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	post_mat = Shaders.material(Shaders.POST)
+	post_mat.set_shader_parameter("frame_tex", world_vp.get_texture())
+	post_mat.set_shader_parameter("bloom_tex", bloom_vp.get_texture())
+	post.material = post_mat; screen.add_child(post)
+	var uinode := Node2D.new(); screen.add_child(uinode); ui = Ctx.new(uinode.get_canvas_item())
+	var over := ColorRect.new(); over.size = Vector2(W, H); over.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	over_mat = Shaders.material(Shaders.OVERLAY); over.material = over_mat; screen.add_child(over)
+	get_viewport().size_changed.connect(_layout); _layout()
+
+func _vp(sz: Vector2i) -> SubViewport:
+	var v := SubViewport.new(); v.size = sz; v.disable_3d = true; v.transparent_bg = false
+	v.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	v.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	return v
+
+func _layout() -> void:
+	var vs := get_viewport().get_visible_rect().size
+	screen.position = ((vs - Vector2(W, H)) / 2.0).floor()
+	q = maxf(1.0, get_viewport().get_final_transform().get_scale().y)
+	wrap_cache.clear()
+
+# ---------------- save ----------------
+func load_save() -> void:
+	if FileAccess.file_exists("user://save.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("user://save.json"))
+		if d is Dictionary: sv.merge(d, true)
+	sv.unlocked = int(sv.unlocked)
+	if sv.has("last"): sv.last = int(sv.last)
+func write_save() -> void:
+	var f := FileAccess.open("user://save.json", FileAccess.WRITE)
+	if f: f.store_string(JSON.stringify(sv))
+
+# ---------------- input ----------------
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and not e.echo:
+		var k = KM.get(e.keycode)
+		if k: KEYS[k] = 1 if e.pressed else 0; Sound.init()
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_CLOSE_REQUEST: get_tree().quit()
+		NOTIFICATION_WM_GO_BACK_REQUEST:   # Android back
+			if mode == "title" and ti.page == "main": get_tree().quit()
+			elif mode == "game" and menu == null and puz == null: pulse.p = 2
+			else: pulse.b = 2
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			Sound.suspend(true)
+			if mode == "game" and menu == null: open_menu()
+		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
+			Sound.suspend(false)
+
+func poll_input() -> void:
+	for k in IN: PREV[k] = IN[k]
+	for k in IN:
+		var pz: int = pulse.get(k, 0)
+		IN[k] = 1 if (KEYS.get(k, 0) or touch.state[k] or pz > 0) else 0
+		if pz > 0: pulse[k] = pz - 1
+	if touch.state.tap: IN.a = 1
+func pressed(k: String) -> bool: return IN[k] == 1 and PREV.get(k, 0) == 0
+func repeat(k: String, dt: float) -> bool:
+	if not IN[k]: rep[k] = 0.0; return false
+	if not PREV.get(k, 0): rep[k] = 0.35; return true
+	rep[k] -= dt
+	if rep[k] <= 0: rep[k] = 0.07; return true
+	return false
+
+# ---------------- JS-like helpers ----------------
+static func _t(v) -> bool:
+	if v == null: return false
+	match typeof(v):
+		TYPE_BOOL: return v
+		TYPE_INT, TYPE_FLOAT: return v != 0
+		TYPE_STRING, TYPE_STRING_NAME: return v != ""
+	return true
+static func _eq(a, b) -> bool:
+	if typeof(a) == typeof(b): return a == b
+	if (a is float or a is int) and (b is float or b is int): return a == b
+	return false
+static func _arr(v) -> Array: return v if v is Array else [v]
+static func _num(v, d: float) -> float: return float(v) if _t(v) else d
+func _h(n) -> float: return float(Art.hash_(n))
+func _rw() -> float: return float(room.get("w", W)) if room else W
+
+func resolve(w: Waiter, v: Variant = null) -> void:
+	if w: _pending.append([w, v])
+func _flush() -> void:
+	var guard := 0
+	while not _pending.is_empty() and guard < 64:
+		var p: Array = _pending.pop_front(); (p[0] as Waiter).done.emit(p[1]); guard += 1
+
+# ---------------- text ----------------
+const SUBST := {"▶": "►", "◀": "◄"}
+func _txt(s: String) -> String:
+	for c in SUBST:
+		if s.contains(c):
+			if not _glyph.has(c): _glyph[c] = fr.has_char(c.unicode_at(0))
+			if not _glyph[c]: s = s.replace(c, SUBST[c])
+	return s
+func T(s: String, x: float, y: float, sz: float, col: Variant = "#ddd", align := "left", bold := false) -> void:
+	s = _txt(s)
+	ui.font = fb if bold else fr; ui.font_size = maxi(1, roundi(sz * q)); ui.text_align = align
+	ui.save(); ui.translate(x + 0.5, y + 0.5); ui.scale(1.0 / q, 1.0 / q); ui.fillStyle = Color(0, 0, 0, 0.8); ui.fillText(s, 0, 0); ui.restore()
+	ui.save(); ui.translate(x, y); ui.scale(1.0 / q, 1.0 / q); ui.fillStyle = col if col != null else "#ddd"; ui.fillText(s, 0, 0); ui.restore()
+func box(x: float, y: float, w: float, h: float, fill: Variant, stroke: Variant = null) -> void:
+	ui.fillStyle = fill; ui.fillRect(x, y, w, h)
+	if stroke != null:
+		ui.strokeStyle = stroke; ui.line_width = maxf(1.0 / q, 0.5); ui.strokeRect(x, y, w, h)
+var wrap_cache := {}
+func wrapt(s: String, max_w: float, sz: float) -> Array:
+	var key := "%s|%s|%s" % [s, max_w, sz]
+	if wrap_cache.has(key): return wrap_cache[key]
+	var fs := maxi(1, roundi(sz * q)); var out: Array = []
+	for para in s.split("\n"):
+		var line := ""
+		for w in para.split(" "):
+			var test := line + " " + w if line != "" else w
+			if fr.get_string_size(test, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > max_w * q and line != "": out.append(line); line = w
+			else: line = test
+		out.append(line)
+	wrap_cache[key] = out
+	return out
+
+# ---------------- scripting ----------------
+func sleep(sec: float) -> void:
+	var w := Waiter.new(); timers.append({"t": sec, "w": w, "gen": gen})
+	await w.done
+func has(f) -> bool:
+	if not _t(f): return true
+	if f is Array:
+		for x in f:
+			if not has(x): return false
+		return true
+	var s := str(f)
+	if s.begins_with("!"): return not has(s.substr(1))
+	if _t(flags.get(s)): return true
+	for i in inv:
+		if _eq(i.get("id"), s): return true
+	return false
+func say(who, text) -> void:
+	var w := Waiter.new(); dlg = {"who": who, "text": str(text), "shown": 0.0, "res": w}
+	await w.done
+func fade_to(v: float, dur = null) -> void:
+	var w := Waiter.new(); fade_target = v; fade_spd = 1.0 / _num(dur, 0.6)
+	if fade_res: resolve(fade_res)
+	fade_res = w
+	await w.done
+
+func run(cmds) -> Variant:
+	if not _t(cmds): return null
+	var g0 := gen; running += 1
+	var aborted := false
+	for c in cmds:
+		if g0 != gen: aborted = true; break
+		var r = await exec(c, g0)
+		if is_same(r, ABORT) or g0 != gen: aborted = true; break
+	if g0 == gen: running = maxi(0, running - 1)
+	return ABORT if aborted else null
+func run_safe(cmds) -> void: await run(cmds)
+
+func exec(c, g0: int) -> Variant:
+	if c is String: await say(null, c); return null
+	if c is Array: await say(c[0], c[1]); return null
+	if c is Callable: return await c.call()
+	if not c is Dictionary: return null
+	if c.has("say"): await say(c.say, c.get("m")); return null
+	if _t(c.get("wait")): await sleep(float(c.wait)); return null
+	if _t(c.get("fade")): await fade_to(1.0 if c.fade == "out" else 0.0, c.get("dur")); return null
+	if c.has("shot"): shot = c.shot; shotP = c; shotT = 0.0; return null
+	if _t(c.get("card")):
+		var dur := _num(c.get("dur"), 3.2)
+		card = {"lines": c.card, "t": 0.0, "dur": dur}; Sound.sfx("static"); await sleep(dur); card = null; return null
+	if _t(c.get("note")) or _t(c.get("tape")):
+		var tape := _t(c.get("tape"))
+		Sound.sfx("tape" if tape else "pickup")
+		var w := Waiter.new()
+		paper = {"kind": "tape" if tape else "note", "text": str(c.get("tape") if tape else c.get("note")), "title": str(c.title) if _t(c.get("title")) else ("TAPE" if tape else ""), "t": 0.0, "res": w}
+		await w.done; return null
+	if _t(c.get("item")): inv.append(c.item); Sound.sfx("pickup"); toast("Obtained: " + str(c.item.name)); return null
+	if _t(c.get("take")): inv = inv.filter(func(i): return not _eq(i.get("id"), c.take)); return null
+	if _t(c.get("set")):
+		for f in _arr(c.set): flags[f] = true
+		return null
+	if _t(c.get("unset")):
+		for f in _arr(c.unset): flags.erase(f)
+		return null
+	if c.has("if"): return await run(c.get("then") if has(c.get("if")) else c.get("else"))
+	if _t(c.get("obj")): obj = str(c.obj); objT = 5.0; return null
+	if c.has("music"): Sound.mood(c.music); return null
+	if _t(c.get("sfx")): Sound.sfx(c.sfx); return null
+	if _t(c.get("shake")): shake = float(c.shake); return null
+	if _t(c.get("flicker")): flick = float(c.flicker); return null
+	if _t(c.get("glitch")): glitch = float(c.glitch); Sound.sfx("static"); return null
+	if _t(c.get("lightning")): Art.lightning = 0.25; Sound.sfx("thunder"); return null
+	if c.has("dark"): darkOv = c.dark; return null
+	if _t(c.get("pl")):
+		if c.pl.has("x"): pl.x = float(c.pl.x)
+		if _t(c.pl.get("dir")): pl.dir = float(c.pl.dir)
+		return null
+	if c.has("walk"):
+		var tx := float(c.walk); pl.dir = 1.0 if tx > pl.x else -1.0
+		while absf(pl.x - tx) > 1:
+			if g0 != gen: return ABORT
+			var st := minf(absf(tx - pl.x), 40.0 / 60.0); pl.x += pl.dir * st; pl.moving = true; anim_player(1.0 / 60.0)
+			await sleep(1.0 / 60.0)
+		pl.moving = false; return null
+	if _t(c.get("prop")): find_thing(c.prop.id, func(o): o.merge(c.prop, true)); return null
+	if _t(c.get("goto")): return await goto_room(c.goto, c.get("x"), c.get("dir"))
+	if c.has("killer"):
+		if _t(c.killer):
+			killer = {"dir": -1.0, "speed": 40.0, "mode": "stand"}; killer.merge(c.killer.duplicate(true), true)
+		else: killer = null
+		return null
+	if _t(c.get("chase")): await start_chase(c.chase); return null
+	if _t(c.get("puzzle")):
+		var r = await open_puzzle(c.puzzle)
+		if r is bool and r: return await run(c.get("ok"))
+		if _eq(r, "timeout"): return await run(c.get("timeout") if _t(c.get("timeout")) else c.get("fail"))
+		return await run(c.get("fail"))
+	if _t(c.get("choice")):
+		var w := Waiter.new(); choice = {"opts": c.choice, "idx": 0, "res": w, "q": c.get("q")}
+		var idx = await w.done
+		return await run(c.then[int(idx)])
+	if _t(c.get("run")): return await run(ch.scripts[c.run])
+	if _t(c.get("end")): return await end_chapter()
+	if _t(c.get("credits")): roll_credits(str(c.credits)); return null
+	if _t(c.get("die")): die(str(c.die)); return ABORT
+	return null
+
+func _things() -> Array:
+	var out: Array = []
+	if ch == null or not ch.has("rooms"): return out
+	for rid in ch.rooms:
+		var rm: Dictionary = ch.rooms[rid]
+		for o in rm.get("props", []) + rm.get("objs", []): out.append([rid, o])
+	return out
+func find_thing(id, fn: Callable) -> void:
+	for p in _things():
+		if _eq(p[1].get("id"), id): fn.call(p[1])
+func toast(s: String) -> void: toast_msg = s; toastT = 3.0
+
+# ---------------- rooms & chapters ----------------
+func snapshot(rid: String, x: float, dir) -> Dictionary:
+	return {"roomId": rid, "x": x, "dir": _num(dir, 1.0), "flags": flags.duplicate(true), "inv": inv.duplicate(true), "obj": obj, "props": prop_state()}
+func prop_state() -> Dictionary:
+	var st := {}
+	for p in _things():
+		if _t(p[1].get("id")): st["%s:%s" % [p[0], p[1].id]] = p[1].duplicate(true)
+	return st
+func restore_props(st: Dictionary) -> void:
+	for p in _things():
+		var o: Dictionary = p[1]; var k := "%s:%s" % [p[0], o.get("id")]
+		if _t(o.get("id")) and st.has(k):
+			for key in o.keys():
+				if not (o[key] is Dictionary or o[key] is Array) or o[key] == null: o.erase(key)
+			o.merge(st[k].duplicate(true), true)
+
+func goto_room(id, x = null, dir = null, nofade := false) -> Variant:
+	var rm = ch.rooms.get(id)
+	if rm == null: push_error("no room %s" % id); return null
+	var g0 := gen
+	if not nofade:
+		Sound.sfx("door"); await fade_to(1.0, 0.35)
+		if g0 != gen: return ABORT
+	if chase:
+		var chs = chase; chase = null; killer = null; resolve(chs.res, "escaped")
+	if room and not _eq(room.get("id"), id): killer = null; darkOv = null
+	room = rm; rm.id = id; roomId = str(id); pl.x = float(x) if x != null else 40.0
+	if _t(dir): pl.dir = float(dir)
+	pl.hidden = false
+	cam = clamp_cam(pl.x - W / 2.0); roomTitle = 3.0
+	cp = snapshot(roomId, pl.x, pl.dir)
+	if _t(rm.get("music")): Sound.mood(rm.music)
+	Sound.ambient(room_ambience(rm))
+	if not nofade:
+		await fade_to(0.0, 0.35)
+		if g0 != gen: return ABORT
+	var fk := "%d:first:%s" % [chIdx, id]
+	if _t(rm.get("first")) and not _t(flags.get(fk)):
+		flags[fk] = true
+		if is_same(await run(rm.first), ABORT): return ABORT
+	if _t(rm.get("enter")): return await run(rm.enter)
+	return null
+
+const SURF := {"apartment": "wood", "tower": "wood", "memory": "wood", "office": "soft", "radio": "soft", "cinema": "soft", "bath": "tile", "freezer": "tile", "clinic": "tile", "asylum": "tile", "mirror": "tile", "void": "tile",
+	"warehouse": "concrete", "archive": "concrete", "water": "concrete", "street": "wet", "forest": "grass", "lake": "grass", "lakeside": "grass", "dawn": "grass", "fair": "gravel"}
+func surface_at(rm: Dictionary, x: float) -> String:
+	for p in rm.get("props", []):
+		if _eq(p.get("k"), "dock") and x >= p.x and x <= p.x + _num(p.get("w"), 80): return "wood"
+	if rm.has("shore") and x > rm.shore: return "wood"
+	var s: String = SURF.get(rm.theme, "concrete")
+	if _t(rm.get("rain")) and s == "concrete": s = "wet"
+	return s
+func room_ambience(rm: Dictionary) -> Dictionary:
+	var th: Dictionary = Art.TH.get(rm.theme, {})
+	var props: Array = rm.get("props", []) + rm.get("objs", [])
+	var has2 := func(k: String) -> bool:
+		for p in props:
+			if _eq(p.get("k"), k): return true
+		return false
+	var out := _t(th.get("out"))
+	return {
+		"rain": (1.0 if out else 0.45) if _t(rm.get("rain")) else 0.0, "wind": out,
+		"water": rm.theme in ["lake", "lakeside", "dawn"] or has2.call("dock") or has2.call("tank"),
+		"fire": has2.call("fire"), "hum": 1 if (has2.call("monitors") or rm.theme == "freezer" or has2.call("tv")) else false,
+		"drip": rm.theme in ["bath", "water", "freezer"],
+		"space": "out" if out else {"tile": "hard", "concrete": "hard", "wood": "room", "soft": "soft"}.get(SURF.get(rm.theme, ""), "room")}
+func clamp_cam(c: float) -> float: return maxf(0.0, minf(_rw() - W, c))
+
+func start_chapter(i: int) -> void:
+	gen += 1; var g0 := gen; reset_overlays()
+	chIdx = i; ch = CHAPTERS[i]; mode = "game"; flags = {}; inv = ch.get("inv", []).duplicate(); obj = ""; killer = null; room = null; running = 0
+	if not ch.has("roomsDef"): ch.roomsDef = ch.rooms.duplicate(true)
+	ch.rooms = ch.roomsDef.duplicate(true)
+	sv.unlocked = maxi(sv.unlocked, i + 1); sv.last = i; write_save()
+	fade = 0.0; fade_target = 0.0; Sound.mood(ch.get("music", "drone")); Sound.ambient(null)
+	running += 1
+	if is_same(await run([{"card": ["CHAPTER %d" % (i + 1), str(ch.title).to_upper()], "dur": 3.0}]), ABORT): return
+	if is_same(await run(ch.get("intro")), ABORT): return
+	if _t(ch.get("intro")) and ch.intro.size():
+		await fade_to(1.0, 0.6)
+		if g0 != gen: return
+	fade = 1.0; shot = null
+	if is_same(await goto_room(ch.start.room, ch.start.get("x"), _num(ch.start.get("dir"), 1.0), true), ABORT): return
+	await fade_to(0.0, 0.8)
+	if g0 != gen: return
+	if _t(ch.get("obj")): obj = str(ch.obj); objT = 6.0
+	running = maxi(0, running - 1)
+
+func end_chapter() -> Variant:
+	var g0 := gen
+	await fade_to(1.0, 1.0)
+	if g0 != gen: return ABORT
+	shot = null
+	if chIdx + 1 < CHAPTERS.size():
+		sv.unlocked = maxi(sv.unlocked, chIdx + 2); write_save(); start_chapter(chIdx + 1)
+	else: roll_credits("")
+	return ABORT
+
+func reset_overlays() -> void:
+	dlg = null; choice = null; puz = null; card = null; paper = null; chase = null; timers = []; shot = null
+	flick = 0.0; shake = 0.0; glitch = 0.0; darkOv = null; menu = null
+func restore_checkpoint() -> void:
+	var c: Dictionary = cp; gen += 1; reset_overlays(); running = 0; killer = null
+	flags = c.flags.duplicate(true); inv = c.inv.duplicate(true); obj = c.obj; restore_props(c.props); mode = "game"; fade = 1.0
+	var rm: Dictionary = ch.rooms[c.roomId]
+	Sound.mood(rm.get("music") if _t(rm.get("music")) else ch.get("music", "drone"))
+	_restore_go(c)
+func _restore_go(c: Dictionary) -> void:
+	var g0 := gen; running += 1
+	if is_same(await goto_room(c.roomId, c.x, c.dir, true), ABORT) or g0 != gen: return
+	await fade_to(0.0)
+	if g0 == gen: running = maxi(0, running - 1)
+func die(msg: String) -> void:
+	gen += 1; reset_overlays(); mode = "dead"; deadT = 0.0; deadMsg = msg if msg != "" and msg != "true" else "THE ARCHIVIST FOUND YOU"
+	Sound.mood("silence"); Sound.ambient(null); Sound.sfx("death")
+func roll_credits(ending: String) -> void:
+	gen += 1; reset_overlays(); mode = "credits"; credT = 0.0; credEnding = ending; Sound.mood("finale"); Sound.ambient(null)
+	sv.done = true; sv.unlocked = CHAPTERS.size(); write_save()
+func start_chase(c: Dictionary) -> Variant:
+	var w := Waiter.new()
+	killer = {"x": float(c.x), "dir": 1.0 if c.x < pl.x else -1.0, "speed": _num(c.get("speed"), 50.0), "mode": "chase", "passing": false}
+	for k in c:
+		if k != "speed" or _t(c.speed): killer[k] = c[k]
+	chase = {"res": w, "t": 0.0}; Sound.mood("chase"); Sound.sfx("stinger"); shake = 0.4
+	var r = await w.done
+	Sound.mood(room.music if room and _t(room.get("music")) else ch.get("music", "drone"))
+	return r
+
+# ---------------- puzzles ----------------
+func open_puzzle(p: Dictionary) -> Variant:
+	var w := Waiter.new()
+	puz = {"res": w, "t": 0.0, "cur": 0, "input": "", "seq": [], "msgT": 0.0, "msg": ""}
+	puz.merge(p.duplicate(true), true); init_puzzle(puz)
+	return await w.done
+func init_puzzle(p: Dictionary) -> void:
+	match p.type:
+		"tuner": p.f = _num(p.get("start"), 88.0); p.lockT = 0.0
+		"switches":
+			p.n = int(p.n); p.st = []
+			for v in p.get("init", []): p.st.append(int(v))
+			while p.st.size() < p.n: p.st.append(0)
+		"dial": p.v = 0; p.got = []
+		"keypad": p.cur = 4; p.code = str(p.code)
+		"sequence": p.cur = 0
+func close_puzzle(r) -> void:
+	var p: Dictionary = puz; puz = null
+	if r is bool and r: Sound.sfx("solved")
+	resolve(p.res, r)
+const KEYPAD := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "<"]
+func update_puzzle(dt: float) -> void:
+	var p: Dictionary = puz; p.t += dt
+	if p.msgT > 0: p.msgT -= dt
+	if p.has("solvedT"):
+		p.solvedT -= dt
+		if p.solvedT <= 0: close_puzzle(true)
+		return
+	if _t(p.get("time")):
+		p.time -= dt
+		if p.time <= 0:
+			Sound.sfx("wrong"); var pp: Dictionary = puz; puz = null; resolve(pp.res, "timeout"); return
+		if floori(p.time) != floori(p.time + dt): Sound.sfx("tick")
+	if pressed("b"): Sound.sfx("select"); close_puzzle(false); return
+	var solved := func() -> void: p.solvedT = 0.9; Sound.sfx("confirm")
+	match p.type:
+		"keypad":
+			if repeat("l", dt): p.cur = (p.cur + 11) % 12; Sound.sfx("select")
+			if repeat("r", dt): p.cur = (p.cur + 1) % 12; Sound.sfx("select")
+			if repeat("u", dt): p.cur = (p.cur + 9) % 12; Sound.sfx("select")
+			if repeat("d", dt): p.cur = (p.cur + 3) % 12; Sound.sfx("select")
+			if pressed("a"):
+				var k: String = KEYPAD[p.cur]; Sound.sfx("blip")
+				if k == "C": p.input = ""
+				elif k == "<": p.input = p.input.substr(0, maxi(0, p.input.length() - 1))
+				else: p.input += k
+				if p.input.length() >= p.code.length():
+					if p.input == p.code: solved.call()
+					else: Sound.sfx("wrong"); p.msg = "ACCESS DENIED"; p.msgT = 1.2; p.input = ""
+		"tuner":
+			p.hold = (p.get("hold", 0.0) + dt) if (IN.l or IN.r) else 0.0
+			var stp := 0.3 if p.hold > 0.8 else 0.1
+			if repeat("l", dt): p.f = maxf(_num(p.get("min"), 88.0), p.f - stp)
+			if repeat("r", dt): p.f = minf(_num(p.get("max"), 108.0), p.f + stp)
+			p.f = roundf(p.f * 10.0) / 10.0
+			var dist := absf(p.f - float(p.target)); p.sig = maxf(0.0, 1.0 - dist / 2.5)
+			if randf() < (1.0 - p.sig) * 0.2: Sound.sfx("static")
+			if dist < 0.05:
+				p.lockT += dt
+				if p.lockT > 1.2: solved.call()
+			else: p.lockT = 0.0
+		"switches":
+			if repeat("l", dt): p.cur = (p.cur + p.n - 1) % p.n; Sound.sfx("select")
+			if repeat("r", dt): p.cur = (p.cur + 1) % p.n; Sound.sfx("select")
+			if pressed("a"):
+				Sound.sfx("metal")
+				var tg := func(i: int) -> void:
+					if i >= 0 and i < p.n: p.st[i] = 0 if p.st[i] else 1
+				tg.call(p.cur)
+				if _eq(p.get("mode"), "lights"): tg.call(p.cur - 1); tg.call(p.cur + 1)
+				var ok := true
+				for i in p.n:
+					var want := int(p.target[i]) if _t(p.get("target")) else 1
+					if p.st[i] != want: ok = false
+				if ok: solved.call()
+		"sequence":
+			var n: int = p.symbols.size(); var cw: int = n if n <= 4 else ceili(n / 2.0)
+			if repeat("l", dt): p.cur = (p.cur + n - 1) % n; Sound.sfx("select")
+			if repeat("r", dt): p.cur = (p.cur + 1) % n; Sound.sfx("select")
+			if repeat("u", dt) and n > 4: p.cur = (p.cur + n - cw) % n; Sound.sfx("select")
+			if repeat("d", dt) and n > 4: p.cur = (p.cur + cw) % n; Sound.sfx("select")
+			if pressed("a"):
+				p.seq.append(p.cur); Sound.sfx("blip")
+				var ok := true
+				for i in p.seq.size():
+					if i >= p.answer.size() or int(p.answer[i]) != p.seq[i]: ok = false
+				if not ok: Sound.sfx("wrong"); p.seq = []; p.msg = p.get("wrongMsg", "NOTHING HAPPENS"); p.msgT = 1.2
+				elif p.seq.size() == p.answer.size(): solved.call()
+		"dial":
+			var mx := int(_num(p.get("max"), 40))
+			if repeat("l", dt): p.v = (p.v + mx - 1) % mx; Sound.sfx("tick")
+			if repeat("r", dt): p.v = (p.v + 1) % mx; Sound.sfx("tick")
+			if pressed("a"):
+				p.got.append(p.v); Sound.sfx("metal")
+				if p.got.size() == p.combo.size():
+					var ok := true
+					for i in p.got.size():
+						if p.got[i] != int(p.combo[i]): ok = false
+					if ok: solved.call()
+					else: Sound.sfx("wrong"); p.got = []; p.msg = "THE HANDLE WON'T TURN"; p.msgT = 1.4
+
+func draw_puzzle() -> void:
+	var p: Dictionary = puz; box(0, 0, W, H, "rgba(0,0,0,0.72)")
+	box(40, 14, 240, 152, "#0d0b0b", "#3a2a2a"); box(42, 16, 236, 148, "#141011")
+	T(str(p.get("title", "PUZZLE")), 160, 20, 7, "#b8a898", "center", true)
+	if _t(p.get("hint")):
+		var hl := wrapt(str(p.hint), 220, 5)
+		for i in hl.size(): T(hl[i], 160, 30 + i * 7, 5, "#7a6a62", "center")
+	var Y := 50.0
+	match p.type:
+		"keypad":
+			box(110, Y - 4, 100, 16, "#081008", "#2a3a2a")
+			var disp := ""
+			for i in p.code.length(): disp += (p.input[i] if i < p.input.length() else "_") + " "
+			T(p.msg if p.msgT > 0 else disp, 160, Y - 1, 8, "#e03030" if p.msgT > 0 else "#60e060", "center", true)
+			for i in 12:
+				var x := 124.0 + (i % 3) * 26; var y := Y + 18 + (i / 3) * 18
+				box(x, y, 22, 15, "#5a2020" if i == p.cur else "#262022", "#c04040" if i == p.cur else "#3a3032"); T(KEYPAD[i], x + 11, y + 3, 8, "#ddd", "center", true)
+		"tuner":
+			box(56, Y, 208, 28, "#1c140a", "#4a3a20")
+			for f in range(88, 109):
+				var x := 60.0 + (f - 88) * 10; box(x, Y + 4, 0.6, 4 if f % 2 else 8, "#a08a60")
+				if f % 4 == 0: T(str(f), x, Y + 14, 5, "#a08a60", "center")
+			var nx: float = 60.0 + (p.f - 88) * 10; box(nx - 0.5, Y + 2, 1.2, 24, "#e03030")
+			T("%.1f MHz" % p.f, 160, Y + 32, 7, "#d8b878", "center", true)
+			var sig: float = p.get("sig", 0.0)
+			box(100, Y + 42, 120, 5, "#111"); box(100, Y + 42, 120 * sig, 5, "#50e050" if sig > 0.97 else "#c08030")
+			var msg := str(p.get("msg0", p.get("message", ""))); var out := ""
+			for i in msg.length():
+				out += msg[i] if (msg[i] == " " or _h(i + floorf(t * 12)) < sig * sig) else "#%&@*/\\|"[randi() % 8]
+			var ml := wrapt(out, 210, 6)
+			for i in ml.size(): T(ml[i], 160, Y + 54 + i * 8, 6, "#c8c0b0", "center")
+		"switches":
+			var tw := minf(30.0, 200.0 / p.n)
+			for i in p.n:
+				var x2: float = 160 - p.n * tw / 2 + i * tw; var on: bool = p.st[i] == 1
+				box(x2 + 3, Y + 6, tw - 6, 46, "#1a1a1a", "#c04040" if i == p.cur else "#333")
+				box(x2 + tw / 2 - 4, Y + 10 if on else Y + 34, 8, 14, "#c8c0a0" if on else "#4a4440")
+				box(x2 + tw / 2 - 2, Y + 56, 4, 4, ("#f0e060" if _eq(p.get("mode"), "lights") else "#e04040") if on else "#2a1a1a")
+				if _t(p.get("labels")): T(str(p.labels[i]), x2 + tw / 2, Y + 64, 5, "#8a7a70", "center")
+		"sequence":
+			var n: int = p.symbols.size(); var cw: int = n if n <= 4 else ceili(n / 2.0); var tw2 := 46.0
+			for i in n:
+				var col := i % cw; var row := i / cw; var x := 160 - cw * tw2 / 2 + col * tw2; var y := Y + 6 + row * 34
+				var used: bool = p.seq.has(i)
+				box(x + 2, y, tw2 - 4, 28, "#3a1a1a" if used else "#201a1a", "#c04040" if i == p.cur else "#3a3032")
+				T(str(p.symbols[i]), x + tw2 / 2, y + 10, 6, "#e06060" if used else "#ccc", "center", true)
+			T(p.msg if p.msgT > 0 else "%d / %d" % [p.seq.size(), p.answer.size()], 160, Y + 76, 6, "#e03030" if p.msgT > 0 else "#8a7a70", "center")
+		"dial":
+			var cx := 160.0; var cy := Y + 36; var r := 30.0; var mx := int(_num(p.get("max"), 40))
+			ui.fillStyle = "#2a2a2c"; ui.beginPath(); ui.arc(cx, cy, r, 0, 6.283); ui.fill()
+			for i in mx:
+				var an := float(i - p.v) / mx * 6.283 - 1.5708
+				box(cx + cos(an) * (r - 4) - 0.5, cy + sin(an) * (r - 4) - 0.5, 1, 1, "#666" if i % 5 else "#ddd")
+				if i % 5 == 0: T(str(i), cx + cos(an) * (r - 11), cy + sin(an) * (r - 11) - 2, 4, "#aaa", "center")
+			box(cx - 1, cy - r - 6, 2, 6, "#e03030")
+			T(str(p.v), cx, cy - 3, 8, "#fff", "center", true)
+			var stars := PackedStringArray()
+			for _i in p.got: stars.append("*")
+			T(p.msg if p.msgT > 0 else " ".join(stars) + "  %d LEFT" % (p.combo.size() - p.got.size()), 160, Y + 72, 6, "#e03030" if p.msgT > 0 else "#8a7a70", "center")
+	if _t(p.get("time")): T("TIME %d" % ceili(p.time), 270, 20, 6, "#e03030", "right", true)
+	if p.has("solvedT"): box(42, 74, 236, 24, "rgba(0,0,0,0.8)"); T(str(p.get("okMsg", "SOLVED")), 160, 81, 9, "#60e060", "center", true)
+	T("◀ ▶ TUNE      B: BACK" if p.type == "tuner" else ("◀ ▶ TURN   A: SET   B: BACK" if p.type == "dial" else "D-PAD: MOVE   A: PRESS   B: BACK"), 160, 154, 5, "#6a5a52", "center")
+
+# ---------------- menu ----------------
+func open_menu() -> void: menu = {"idx": 0, "page": "main", "opts": [], "sel": 0}; Sound.sfx("select")
+func update_menu(dt: float) -> void:
+	var m: Dictionary = menu
+	if m.page == "main":
+		var opts := ["RESUME", "EVIDENCE", "OBJECTIVE", "MUSIC: " + ("ON" if sv.music else "OFF"), "RESTART ROOM", "QUIT TO TITLE"]
+		m.opts = opts
+		if repeat("u", dt): m.idx = (m.idx + opts.size() - 1) % opts.size(); Sound.sfx("select")
+		if repeat("d", dt): m.idx = (m.idx + 1) % opts.size(); Sound.sfx("select")
+		if pressed("b") or pressed("p"): menu = null; return
+		if pressed("a"):
+			Sound.sfx("confirm")
+			match m.idx:
+				0: menu = null
+				1: m.page = "inv"; m.sel = 0
+				2: m.page = "obj"
+				3: sv.music = not sv.music; Sound.set_vol(0.55 if sv.music else 0.0, Sound.vol.sfx); write_save()
+				4: menu = null; restore_checkpoint()
+				5: gen += 1; reset_overlays(); to_title()
+	else:
+		if m.page == "inv" and inv.size():
+			if repeat("u", dt): m.sel = (m.sel + inv.size() - 1) % inv.size()
+			if repeat("d", dt): m.sel = (m.sel + 1) % inv.size()
+		if pressed("b") or pressed("a") or pressed("p"): m.page = "main"; Sound.sfx("select")
+func draw_menu() -> void:
+	var m: Dictionary = menu; box(0, 0, W, H, "rgba(0,0,0,0.78)")
+	T("|| PAUSE", 20, 14, 9, "#b03030", "left", true)
+	T("CH.%d  %s" % [chIdx + 1, str(ch.title).to_upper()], 300, 16, 6, "#7a6a62", "right")
+	if m.page == "main":
+		for i in m.opts.size(): T(("> " if i == m.idx else "  ") + m.opts[i], 40, 44 + i * 16, 8, "#e0d0c0" if i == m.idx else "#7a6a62", "left", i == m.idx)
+	if m.page == "inv":
+		T("EVIDENCE", 30, 36, 8, "#c8b8a8", "left", true)
+		if inv.is_empty(): T("Nothing collected yet.", 30, 56, 6, "#7a6a62")
+		for i in inv.size(): T(("> " if i == m.sel else "  ") + str(inv[i].name), 30, 52 + i * 11, 6, "#e0d0c0" if i == m.sel else "#8a7a70")
+		var it = inv[m.sel] if m.sel < inv.size() else null
+		if it and _t(it.get("desc")):
+			box(160, 50, 140, 100, "#151011", "#3a2a2a")
+			var dl := wrapt(str(it.desc), 130, 5.5)
+			for i in dl.size(): T(dl[i], 166, 56 + i * 8, 5.5, "#b8a898")
+	if m.page == "obj":
+		T("OBJECTIVE", 30, 36, 8, "#c8b8a8", "left", true)
+		var ol := wrapt(obj if obj != "" else "Look around.", 260, 7)
+		for i in ol.size(): T(ol[i], 30, 56 + i * 11, 7, "#d8c8b8")
+
+# ---------------- title ----------------
+func to_title() -> void:
+	Sound.ambient(null); mode = "title"; ti = {"idx": 0, "page": "main", "sel": 0, "opts": []}; fade = 0.0; fade_target = 0.0
+	Sound.mood("title"); shot = null; killer = null
+func update_title(dt: float) -> void:
+	if ti.page == "main":
+		var opts := []
+		if sv.has("last"): opts.append("CONTINUE")
+		opts.append_array(["NEW GAME", "CHAPTERS", "HOW TO PLAY"])
+		ti.opts = opts
+		if repeat("u", dt): ti.idx = (ti.idx + opts.size() - 1) % opts.size(); Sound.sfx("select")
+		if repeat("d", dt): ti.idx = (ti.idx + 1) % opts.size(); Sound.sfx("select")
+		if pressed("a"):
+			Sound.init(); Sound.sfx("confirm")
+			match opts[ti.idx]:
+				"CONTINUE": start_chapter(mini(int(sv.last), CHAPTERS.size() - 1))
+				"NEW GAME": start_chapter(0)
+				"CHAPTERS": ti.page = "chap"; ti.sel = 0
+				"HOW TO PLAY": ti.page = "help"
+	elif ti.page == "chap":
+		var n := mini(int(sv.unlocked), CHAPTERS.size())
+		if repeat("u", dt): ti.sel = (ti.sel + n - 1) % n; Sound.sfx("select")
+		if repeat("d", dt): ti.sel = (ti.sel + 1) % n; Sound.sfx("select")
+		if pressed("a"): Sound.sfx("confirm"); start_chapter(ti.sel)
+		elif pressed("b"): ti.page = "main"
+	elif pressed("b") or pressed("a"): ti.page = "main"; Sound.sfx("select")
+func draw_title() -> void:
+	Art.drawShot(g, "rain_city", t, null); g.fillStyle = "rgba(0,0,0,0.55)"; g.fillRect(0, 0, W, H)
+	if sin(t * 0.37) > 0.97: Art.killer(g, 250.0, 150.0, t, {"jitter": true, "dir": -1.0, "glow": true})
+	present()
+	var fl := 0.3 if randf() < 0.04 else 1.0
+	T("DEAD AIR", 160 + (3 if randf() < 0.05 else 0), 24, 26, Color(200 / 255.0, 30 / 255.0, 30 / 255.0, fl), "center", true)
+	T("THE GREYWATER TAPES", 160, 56, 7, "#a89888", "center")
+	if ti.page == "main":
+		for i in ti.opts.size(): T(("▶ " if i == ti.idx else "  ") + ti.opts[i], 120, 84 + i * 14, 8, "#e8d8c8" if i == ti.idx else "#6a5a52", "left", i == ti.idx)
+	if ti.page == "chap":
+		box(50, 72, 220, 100, "rgba(0,0,0,0.75)", "#3a2a2a")
+		var n := mini(int(sv.unlocked), CHAPTERS.size()); var st := maxi(0, mini(ti.sel - 3, n - 7))
+		for i in range(st, mini(n, st + 7)):
+			T(("▶ " if i == ti.sel else "  ") + "%02d  %s" % [i + 1, str(CHAPTERS[i].title).to_upper()], 60, 78 + (i - st) * 13, 7, "#e8d8c8" if i == ti.sel else "#7a6a62")
+	if ti.page == "help":
+		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a")
+		var lines := ["D-PAD ◀ ▶ : walk      ▲ : enter doors / hide", "A : examine, talk, use, advance text", "B : hold to run  /  back out of puzzles", "II : pause, evidence, objective",
+			"When HE comes: run for a door, or hide", "in a wardrobe before he sees you.", "Read everything. The tapes remember."]
+		for i in lines.size(): T(lines[i], 40, 76 + i * 13, 6, "#c8b8a8")
+	T("2026 · NO VOICES. ONLY STATIC.", 160, 170, 5, "#4a3a32", "center")
+
+# ---------------- update ----------------
+func anim_player(dt: float) -> void:
+	if pl.moving:
+		pl.ft += dt * (10.0 if pl.run else 6.0)
+		if floori(pl.ft) != pl.frame:
+			pl.frame = floori(pl.ft) % 4
+			if pl.frame % 2 == 0 and room: Sound.sfx("run" if pl.run else "step", surface_at(room, pl.x))
+	else: pl.frame = 0
+func near_obj() -> Variant:
+	if room == null or not room.has("objs"): return null
+	var best = null; var bd := 1e9; var px: float = pl.x
+	for i in room.objs.size():
+		var o: Dictionary = room.objs[i]; o._i = i
+		if not visible(o) or not _t(o.get("label")): continue
+		var w := _num(o.get("w"), 16.0)
+		if px >= o.x - 6 and px <= o.x + w + 6:
+			var d := absf(px - (o.x + w / 2.0))
+			if d < bd: bd = d; best = o
+	return best
+func visible(o: Dictionary) -> bool:
+	if _t(o.get("if")) and not has(o.get("if")): return false
+	if _t(o.get("ifnot")) and has(o.ifnot): return false
+	if _t(o.get("once")) and _t(flags.get(once_key(o))): return false
+	return true
+func once_key(o: Dictionary) -> String: return "o:%s:%d" % [roomId, int(o.get("_i", 0))]
+func interact(o: Dictionary) -> void:
+	var g0 := gen
+	if _t(o.get("hide")): pl.hidden = true; pl.x = o.x + _num(o.get("w"), 22.0) / 2.0; Sound.sfx("door"); return
+	if _t(o.get("lock")) and not has(o.lock):
+		Sound.sfx("locked")
+		var lm = o.get("lockMsg")
+		await run(([lm] if lm is String else lm) if _t(lm) else ["It won't open."]); return
+	if _t(o.get("to")):
+		if _t(o.get("use")):
+			if is_same(await run(o.use), ABORT): return
+		if g0 != gen: return
+		await run([{"goto": o.to, "x": o.get("tx"), "dir": o.get("tdir")}]); return
+	if _t(o.get("once")): flags[once_key(o)] = true
+	if _t(o.get("set")):
+		for f in _arr(o.set): flags[f] = true
+	await run(o.use if _t(o.get("use")) else ["Nothing of interest."])
+
+func update(dt: float) -> void:
+	t += dt; poll_input()
+	if Art.lightning > 0: Art.lightning -= dt
+	if fade != fade_target:
+		var sp := fade_spd * dt
+		fade = minf(fade_target, fade + sp) if fade < fade_target else maxf(fade_target, fade - sp)
+		if fade == fade_target and fade_res: var fr2 := fade_res; fade_res = null; resolve(fr2)
+	if mode == "title": update_title(dt); return
+	if mode == "dead":
+		deadT += dt
+		if deadT > 1.5 and pressed("a"): restore_checkpoint()
+		return
+	if mode == "credits":
+		credT += dt
+		if credT > 8 and pressed("a"): to_title()
+		return
+	if mode != "game": return
+	if menu: update_menu(dt); return
+	if pressed("p") and puz == null: open_menu(); return
+	var ts := timers
+	for i in range(ts.size() - 1, -1, -1):
+		var tm: Dictionary = ts[i]; tm.t -= dt
+		if tm.t <= 0:
+			ts.remove_at(i)
+			if tm.gen == gen: resolve(tm.w)
+	if flick > 0: flick -= dt
+	if shake > 0: shake -= dt
+	if glitch > 0: glitch -= dt
+	if objT > 0: objT -= dt
+	if toastT > 0: toastT -= dt
+	if roomTitle > 0: roomTitle -= dt
+	shotT += dt
+	if puz: update_puzzle(dt); return
+	if paper:
+		paper.t += dt
+		if paper.t > 0.4 and pressed("a"): var pr: Dictionary = paper; paper = null; Sound.sfx("select"); resolve(pr.res)
+		return
+	if choice:
+		var c: Dictionary = choice; var n: int = c.opts.size()
+		if repeat("u", dt) or repeat("l", dt): c.idx = (c.idx + n - 1) % n; Sound.sfx("select")
+		if repeat("d", dt) or repeat("r", dt): c.idx = (c.idx + 1) % n; Sound.sfx("select")
+		if pressed("a"): choice = null; Sound.sfx("confirm"); resolve(c.res, c.idx)
+		return
+	if dlg:
+		var d: Dictionary = dlg; var before := floori(d.shown); d.shown += dt * (120.0 if IN.b else 48.0)
+		if floori(d.shown) != before and floori(d.shown) % 3 == 0 and d.shown < d.text.length(): Sound.sfx("blip")
+		if pressed("a"):
+			if d.shown < d.text.length(): d.shown = float(d.text.length())
+			else: dlg = null; resolve(d.res)
+		return
+	if card: card.t += dt; return
+	var locked: bool = (running > 0 and chase == null) or fade > 0.5 or shot != null
+	if room == null: return
+	pl.moving = false; pl.run = false
+	if not locked:
+		if pl.hidden:
+			if pressed("l") or pressed("r") or pressed("u") or pressed("a"): pl.hidden = false; Sound.sfx("door")
+		else:
+			var mv: int = (1 if IN.r else 0) - (1 if IN.l else 0)
+			if mv:
+				pl.dir = float(mv); pl.run = IN.b == 1; pl.moving = true
+				pl.x += mv * (74.0 if pl.run else 42.0) * dt; pl.x = maxf(8.0, minf(_rw() - 8.0, pl.x))
+			var o = near_obj()
+			if o and (pressed("a") or (pressed("u") and (_t(o.get("to")) or _t(o.get("hide"))))): interact(o)
+			var trig: Array = room.get("trig", [])
+			for i in trig.size():
+				var tr: Dictionary = trig[i]; var key := "t:%s:%d" % [roomId, i]
+				if _t(flags.get(key)) and not _eq(tr.get("once"), false): continue
+				if _t(tr.get("if")) and not has(tr.get("if")): continue
+				if _t(tr.get("ifnot")) and has(tr.ifnot): continue
+				if pl.x >= tr.x and pl.x <= tr.x + _num(tr.get("w"), 10.0): flags[key] = true; run_safe(tr.run)
+	anim_player(dt)
+	var k = killer
+	if k:
+		if k.mode == "chase" and chase:
+			chase.t += dt; var dx: float = pl.x - k.x
+			if pl.hidden:
+				if not k.passing:
+					if absf(dx) < 16: die("HE SAW YOU HIDE"); return
+					k.passing = true
+				k.x += k.dir * k.speed * 0.7 * dt; k.moving = true
+				if k.x < -40 or k.x > _rw() + 40: var cr: Dictionary = chase; chase = null; killer = null; resolve(cr.res, "hid")
+			else:
+				k.passing = false; k.dir = 1.0 if dx > 0 else -1.0; k.x += k.dir * k.speed * dt; k.moving = true
+				if absf(dx) < 7: die(""); return
+				if absf(dx) < 50 and randf() < dt * 2: glitch = 0.2
+			if floori(t * 1.6) != floori((t - dt) * 1.6): Sound.sfx("heartbeat")
+		elif k.mode == "patrol":
+			k.x += k.dir * k.speed * dt; k.moving = true
+			if k.x < k.a: k.x = float(k.a); k.dir = 1.0
+			if k.x > k.b: k.x = float(k.b); k.dir = -1.0
+			var ddx: float = pl.x - k.x
+			if not pl.hidden and signf(ddx) == k.dir and absf(ddx) < _num(k.get("sight"), 70.0): die("THE GUARD SPOTTED YOU" if _t(k.get("guard")) else "HE SAW YOU"); return
+			if not pl.hidden and absf(ddx) < 8: die("THE GUARD CAUGHT YOU" if _t(k.get("guard")) else ""); return
+		elif k.mode == "walk":
+			k.x += k.dir * k.speed * dt; k.moving = true
+			if k.x < -60 or k.x > _rw() + 60: killer = null
+		else: k.moving = false
+	cam += (clamp_cam(pl.x - W / 2.0) - cam) * minf(1.0, dt * 5.0)
+
+func _process(delta: float) -> void:
+	var dt := minf(0.05, delta)
+	if not dbg.is_empty(): _debug_tick(); dt = 1.0 / 60.0
+	update(dt); render(); _flush()
+
+# ---------------- render ----------------
+const LCOL := {"warm": Color8(255, 190, 110), "cool": Color8(140, 170, 220), "red": Color8(255, 40, 30), "green": Color8(120, 220, 150), "fire": Color8(255, 120, 40), "sodium": Color8(255, 170, 70)}
+static func _ca(c: Color, a: float) -> Color: return Color(c.r, c.g, c.b, a)
+func _lcol(l: Dictionary) -> Color: return LCOL.get(l.get("c"), LCOL.warm)
+func _rgrad(cx: Ctx, x: float, y: float, r0: float, r: float, stops: Array) -> Grad:
+	var gr := cx.createRadialGradient(x, y, r0, x, y, r)
+	for s in stops: gr.addColorStop(s[0], s[1])
+	return gr
+
+func render_world() -> void:
+	var rm: Dictionary = room; var camr := roundf(cam); var p := pl
+	var th: Dictionary = Art.TH.get(rm.theme, {}); var outdoors := _t(th.get("out"))
+	Art.player = p
+	var sx := float(int(randf() * 4 - 2)) if shake > 0 else 0.0
+	Art.drawRoomBG(g, rm, camr, t)
+	g.save(); g.translate(-camr + sx, 0)
+	var lights: Array = []
+	var fstyle = Art.FACADE.get(rm.theme)
+	var objs: Array = rm.get("objs", [])
+	if fstyle:
+		for i in objs.size():
+			var o: Dictionary = objs[i]; o._i = i
+			if _eq(o.get("k"), "door") and not _eq(o.get("facade"), false) and visible(o):
+				Art.facade(g, o, o.get("facade") if _t(o.get("facade")) else fstyle, t); lights.append(Art.facadeLight(o))
+	for pr in rm.get("props", []):
+		if _t(pr.get("if")) and not has(pr.get("if")): continue
+		if _t(pr.get("ifnot")) and has(pr.ifnot): continue
+		if not _t(pr.get("fg")): Art.propShadow(g, pr); Art.drawProp(g, pr, t)
+		var l = Art.propLight(pr, t)
+		if l: lights.append(l)
+	for i in objs.size():
+		var o: Dictionary = objs[i]; o._i = i
+		if not visible(o): continue
+		if _t(o.get("k")):
+			Art.propShadow(g, o); Art.drawProp(g, o, t)
+			var l = Art.propLight(o, t)
+			if l: lights.append(l)
+		if _t(o.get("npc")):
+			var nx: float = o.x + _num(o.get("w"), 16.0) / 2.0
+			if o.npc == "CLARA": Art.child(g, nx, FLOOR, {"drip": true}, t)
+			elif o.npc == "KILLER": Art.killer(g, nx, FLOOR, t, {"dir": _num(o.get("dir"), -1.0), "jitter": true})
+			else:
+				var base = Art.get(o.npc); var pp: Dictionary = base.duplicate() if base is Dictionary else {}
+				pp.dir = _num(o.get("dir"), -1.0); pp.lying = o.get("lying"); Art.person(g, nx, FLOOR, pp, t)
+	if killer:
+		var k: Dictionary = killer
+		if _t(k.get("guard")):
+			var cop: Dictionary = Art.COP.duplicate(); cop.merge({"dir": k.dir, "moving": k.get("moving", false), "frame": floori(t * 8) % 4, "light": true}, true)
+			Art.person(g, k.x, FLOOR, cop, t); lights.append({"x": k.x + k.dir * 30, "y": 128.0, "r": 46.0, "a": 0.9, "c": "warm"})
+		else: Art.killer(g, k.x, FLOOR, t, {"dir": k.dir, "moving": k.get("moving", false), "jitter": true, "weapon": k.mode == "chase", "glow": k.mode == "chase"})
+	var show_pl: bool = not p.hidden and not _t(rm.get("noPlayer"))
+	if show_pl:
+		var el: Dictionary = Art.ELIAS.duplicate(); el.merge({"dir": p.dir, "frame": p.frame, "moving": p.moving, "light": _num(rm.get("dark"), 0.0) > 0.3}, true)
+		Art.person(g, p.x, FLOOR, el, t)
+	for pr in rm.get("props", []):
+		if _t(pr.get("fg")) and (not _t(pr.get("if")) or has(pr.get("if"))): Art.drawProp(g, pr, t)
+	g.restore()
+	if not outdoors:   # dust motes, only visible where light falls
+		for m in 40:
+			var mx := fposmod(_h(m) * (W + 40) + sin(t * 0.3 + m) * 12 - fmod(camr * 0.6, W + 40) + W + 40, W + 40) - 20
+			var my := 22 + fmod(_h(m + 7) * 120 + t * (2 + _h(m) * 3), 120)
+			g.fillStyle = Color(230 / 255.0, 220 / 255.0, 200 / 255.0, 0.25 + _h(m * 3) * 0.35); g.fillRect(floorf(mx), floorf(my), 1, 1)
+	# lighting
+	var dark: float = float(darkOv) * 0.84 if darkOv != null else minf(0.6, _num(rm.get("dark"), 0.0) * 0.84)
+	if flick > 0 and randf() < 0.5: dark = minf(0.97, dark + 0.5)
+	if dark > 0:
+		mask_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		lg.begin(); lg.fillStyle = Color.WHITE; lg.fillRect(0, 0, W, H)
+		var flick_off := flick > 0 and randf() < 0.4
+		var hole := [[0.0, Color(0, 0, 0, 1)], [1.0, Color(0, 0, 0, 0)]]
+		if not flick_off:
+			for l in lights:
+				var a: float = l.a * ((0.7 + randf() * 0.3) if _t(l.get("flick")) else 1.0)
+				var lx: float = l.x - camr + sx
+				lg.alpha = minf(1.0, a); lg.fillStyle = _rgrad(lg, lx, l.y, 0, l.r, hole); lg.fillRect(lx - l.r, l.y - l.r, l.r * 2, l.r * 2)
+		lg.alpha = 1.0
+		if show_pl and dark > 0.3:   # flashlight cone
+			var fx: float = p.x - camr + sx + p.dir * 10; var fy := FLOOR - 19
+			lg.fillStyle = _rgrad(lg, fx, fy, 2, 120, [[0.0, Color(0, 0, 0, 0.95)], [0.7, Color(0, 0, 0, 0.5)], [1.0, Color(0, 0, 0, 0)]])
+			lg.beginPath(); lg.moveTo(fx, fy); lg.lineTo(fx + p.dir * 130, fy - 46); lg.lineTo(fx + p.dir * 130, fy + 40); lg.closePath(); lg.fill()
+			lg.fillStyle = _rgrad(lg, p.x - camr, FLOOR - 16, 0, 36, [[0.0, Color(0, 0, 0, 0.65)], [1.0, Color(0, 0, 0, 0)]]); lg.fillRect(p.x - camr - 36, FLOOR - 52, 72, 72)
+		dark_mat.set_shader_parameter("dark", dark)
+		g.alpha = 1.0; g.draw_mat("dark", Rect2(0, 0, W, H), mask_vp.get_texture())
+		g.comp = "lighter"
+		if show_pl and dark > 0.3:   # warm flashlight tint
+			var wfx: float = p.x - camr + sx + p.dir * 10; var wfy := FLOOR - 19
+			g.fillStyle = _rgrad(g, wfx, wfy, 2, 125, [[0.0, Color(1, 235 / 255.0, 190 / 255.0, 0.16)], [1.0, Color(1, 235 / 255.0, 190 / 255.0, 0)]])
+			g.beginPath(); g.moveTo(wfx, wfy); g.lineTo(wfx + p.dir * 130, wfy - 46); g.lineTo(wfx + p.dir * 130, wfy + 40); g.closePath(); g.fill()
+		if not flick_off:
+			for l in lights:
+				var lx: float = l.x - camr + sx; var col := _lcol(l); var la := minf(1.0, float(l.a)); var ly: float = l.y; var lr: float = l.r
+				g.alpha = 1.0
+				g.fillStyle = _rgrad(g, lx, ly, 0, lr, [[0.0, _ca(col, 0.10)], [1.0, Color(0, 0, 0, 0)]]); g.fillRect(lx - lr, ly - lr, lr * 2, lr * 2)
+				if _t(l.get("nohalo")): continue
+				g.alpha = la
+				var hr := 6 + lr * 0.14
+				g.fillStyle = _rgrad(g, lx, ly, 0, hr, [[0.0, _ca(col, 0.55)], [1.0, _ca(col, 0)]]); g.fillRect(lx - hr, ly - hr, hr * 2, hr * 2)
+				if sv.get("fx", true) != false and la > 0.5:
+					var sw := 10 + lr * 0.7; var sg := g.createLinearGradient(lx - sw, 0, lx + sw, 0)
+					sg.addColorStop(0, Color(120 / 255.0, 150 / 255.0, 1, 0)); sg.addColorStop(0.5, _ca(col, 0.22)); sg.addColorStop(1, Color(120 / 255.0, 150 / 255.0, 1, 0))
+					g.fillStyle = sg; g.fillRect(lx - sw, ly - 0.5, sw * 2, 1)
+				var shaft = l.get("shaft")
+				g.alpha = 1.0
+				if _eq(shaft, "down"):
+					var bw := lr * 0.55; var bg := g.createLinearGradient(0, ly, 0, FLOOR)
+					bg.addColorStop(0, _ca(col, 0.13 * la)); bg.addColorStop(1, _ca(col, 0.01))
+					g.fillStyle = bg; g.beginPath(); g.moveTo(lx - 2, ly); g.lineTo(lx + 2, ly); g.lineTo(lx + bw, FLOOR); g.lineTo(lx - bw, FLOOR); g.closePath(); g.fill()
+				elif _eq(shaft, "window"):
+					var wx: float = l.x - camr + sx - l.w / 2.0; var sk := 46.0; var bg2 := g.createLinearGradient(0, l.top, 0, FLOOR + 6)
+					bg2.addColorStop(0, _ca(col, 0.09 * la)); bg2.addColorStop(1, _ca(col, 0))
+					g.fillStyle = bg2; g.beginPath(); g.moveTo(wx, l.top); g.lineTo(wx + l.w, l.top); g.lineTo(wx + l.w + sk, FLOOR + 6); g.lineTo(wx + sk, FLOOR + 6); g.closePath(); g.fill()
+				if ly < 132 and _t(shaft):   # reflection on the floor
+					var prr := lr * 0.55
+					g.save(); g.translate(lx, FLOOR - 2); g.scale(1, 0.16); g.translate(-lx, -(FLOOR - 2))
+					g.fillStyle = _rgrad(g, lx, FLOOR - 2, 0, prr, [[0.0, _ca(col, 0.2 * la)], [1.0, _ca(col, 0)]]); g.fillRect(lx - prr, FLOOR - 2 - prr, prr * 2, prr * 2); g.restore()
+					if _t(rm.get("rain")) or outdoors:
+						for ri in 4:
+							var rw := 4 + ri * 2 + sin(t * 3 + ri * 1.7) * 2
+							g.fillStyle = _ca(col, 0.07 * la * (1 - ri / 4.0)); g.fillRect(lx - rw + sin(t * 2 + ri) * 2, FLOOR + 3 + ri * 5, rw * 2, 1)
+		g.alpha = 1.0; g.comp = "source-over"
+	else:
+		mask_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	reflect_floor(rm, lights, camr, sx, dark, outdoors)
+	if _t(rm.get("rain")):
+		Art.rain(g, t, 90.0, 0.22); Art.rain(g, t * 1.7 + 50, 40.0, 0.12)
+		g.fillStyle = Color(170 / 255.0, 180 / 255.0, 210 / 255.0, 0.45)
+		for rs in 14:
+			var ph := fmod(t * 3 + _h(rs) * 7, 1.0); var rx := floorf(_h(rs + floorf(t * 3 + _h(rs) * 7)) * W); var ry := 144 + floorf(_h(rs * 5) * 32)
+			if ph < 0.3: g.fillRect(rx - 1, ry - 1, 1, 1); g.fillRect(rx + 1, ry - 1, 1, 1); g.fillRect(rx, ry, 1, 1)
+	if _t(rm.get("fog")): g.fillStyle = Color(120 / 255.0, 130 / 255.0, 140 / 255.0, 0.05 + sin(t * 0.3) * 0.02); g.fillRect(0, 100, W, 80)
+	if _t(rm.get("tint")): g.fillStyle = str(rm.tint); g.fillRect(0, 0, W, H)
+
+# ---- mirror reflections on the floor (wet streets, tiles, polished boards) ----
+const REFL := {"lakeside": [0.42, 1.6], "street": [0.5, 1.4], "forest": [0.18, 1.0], "fair": [0.38, 1.2], "lake": [0.5, 1.6], "dawn": [0.45, 1.4],
+	"bath": [0.42, 0], "freezer": [0.4, 0], "asylum": [0.3, 0], "mirror": [0.6, 0], "clinic": [0.26, 0], "water": [0.4, 1.0], "void": [0.45, 0.5],
+	"apartment": [0.16, 0], "office": [0.2, 0], "tower": [0.12, 0], "radio": [0.12, 0], "cinema": [0.16, 0], "warehouse": [0.16, 0], "archive": [0.12, 0], "memory": [0.16, 0]}
+const RSRC := 58.0
+const RDST := 30.0
+## Each floor row shows a mirrored source row from just above the floor line, with a ripple offset.
+const REFL_SHADER := """
+shader_type canvas_item;
+render_mode unshaded, blend_mix;
+uniform sampler2D st : hint_screen_texture, filter_nearest;
+uniform float base = 0.0;
+uniform float amp = 0.0;
+uniform float t = 0.0;
+uniform float rain = 0.0;
+uniform float rx0 = 0.0;
+void fragment() {
+	vec2 p = floor(UV * vec2(320.0, 180.0));
+	float i = p.y - 150.0;
+	if (i < 0.0 || p.x < rx0) { discard; }
+	float k = i / 30.0, step = 58.0 / 30.0;
+	float sy = 58.0 - 1.0 - i * step;
+	float a = min(0.75, base * (1.0 - k * 0.85));
+	float dx = amp > 0.0 ? sin(t * 1.7 + i * 0.85) * amp * (0.3 + k) + (rain > 0.5 ? sin(t * 9.0 + i * 2.3) * 0.6 : 0.0) : 0.0;
+	float srcx = p.x - floor(dx + 0.5);
+	if (srcx < rx0) { discard; }
+	float srcy = 150.0 - 58.0 + max(0.0, sy - step + 1.0) + step * 0.5;
+	vec3 c = texture(st, vec2(srcx + 0.5, floor(srcy) + 0.5) / vec2(320.0, 180.0)).rgb;
+	COLOR = vec4(c, a);
+}
+"""
+func reflect_floor(rm: Dictionary, lights: Array, camr: float, sx: float, dark: float, outdoors: bool) -> void:
+	if sv.get("fx", true) == false: return
+	var r: Array = REFL.get(rm.theme, [0.08, 0]); var base: float = r[0]; var amp: float = r[1]
+	var wet := _t(rm.get("rain")) or outdoors
+	if _t(rm.get("rain")): base += 0.12; amp = maxf(amp, 1.2)
+	if rm.has("reflect"): base = float(rm.reflect)
+	if base <= 0: return
+	var rx0 := clampf(roundf(rm.shore - camr), 0, W) if rm.has("shore") else 0.0
+	if rx0 >= W: return
+	for kv in [["base", base], ["amp", amp], ["t", t], ["rain", 1.0 if _t(rm.get("rain")) else 0.0], ["rx0", rx0]]: refl_mat.set_shader_parameter(kv[0], kv[1])
+	if not dbg_off.has("refl"): g.draw_mat("refl", Rect2(0, 0, W, H))
+	if wet and dark > 0:   # long broken light streaks on wet ground
+		g.comp = "lighter"
+		for l in lights:
+			if l.y > 140 or l.a < 0.4 or _t(l.get("nohalo")) or l.x - camr + sx < rx0: continue
+			var col := _lcol(l); var lx: float = l.x - camr + sx; var w0: float = 1.5 + l.r * 0.05
+			for j in int(RDST):
+				var kk := j / RDST; var aa := 0.26 * minf(1.0, l.a) * (1 - kk) * (0.75 + 0.25 * sin(j * 0.7 + t * 3 + l.x))
+				if aa <= 0.02: continue
+				var ww := w0 * (1 + kk * 1.5) + sin(t * 3 + j) * 0.8; var ox2 := sin(t * 1.7 + j * 0.85) * amp * (0.3 + kk)
+				g.fillStyle = _ca(col, aa); g.fillRect(roundf(lx - ww + ox2), FLOOR + j, maxf(1, roundf(ww * 2)), 1)
+		g.comp = "source-over"
+	g.fillStyle = Color(200 / 255.0, 210 / 255.0, 230 / 255.0, 0.05 + base * 0.12); g.fillRect(rx0, FLOOR, W - rx0, 1)
+	if (outdoors or _t(rm.get("fog"))) and not dbg_off.has("mist"):   # ground mist
+		for m in 6:
+			var mw := 70 + _h(m * 11) * 60; var span := W + mw * 2
+			var mx := fposmod(_h(m) * span + t * (3 + m) - camr * 0.3, span) - mw; var my := 140 + _h(m + 3) * 18
+			var a := 0.06 + 0.03 * sin(t * 0.5 + m)
+			g.save(); g.translate(mx, my); g.scale(1, 0.18); g.translate(-mx, -my)
+			g.fillStyle = _rgrad(g, mx, my, 0, mw, [[0.0, Color(140 / 255.0, 150 / 255.0, 170 / 255.0, 1)], [1.0, Color(140 / 255.0, 150 / 255.0, 170 / 255.0, 0)]])
+			g.alpha = a; g.fillRect(mx - mw, my - mw, mw * 2, mw * 2); g.alpha = 1.0; g.restore()
+
+## Per-frame post-processing parameters (bloom, ghosting and grain live in the post shader).
+func present() -> void:
+	var fx_on: bool = sv.get("fx", true) != false
+	var gl := glitch > 0 or randf() < 0.004
+	post_mat.set_shader_parameter("fx", 1.0 if fx_on else 0.0)
+	over_mat.set_shader_parameter("fx", 1.0 if fx_on else 0.0)
+	over_mat.set_shader_parameter("t", t)
+	if randf() < 0.5: post_mat.set_shader_parameter("noise_seed", randf() * 1000.0)
+	post_mat.set_shader_parameter("noise_a", 0.05 + (0.12 if glitch > 0 else 0.0))
+	if gl:
+		var sl: Array = []
+		for i in 4: sl.append(Vector4(floorf(randf() * H) / H, (2 + floorf(randf() * 10)) / H, (randf() * 16 - 8) / W, 0))
+		post_mat.set_shader_parameter("slices", sl); post_mat.set_shader_parameter("glitch", 1.0)
+		post_mat.set_shader_parameter("band_y", fmod(t * 90, H))
+	else:
+		post_mat.set_shader_parameter("glitch", 0.0); post_mat.set_shader_parameter("band_y", -1.0)
+
+func timecode() -> String:
+	var tt := floori(t * 30); return "00:%02d:%02d:%02d" % [(tt / 1800) % 60, (tt / 30) % 60, tt % 30]
+
+func draw_ui() -> void:
+	if shot != null:
+		box(0, 0, W, 14, "#000"); box(0, H - 14, W, 14, "#000")
+		if floori(t * 1.5) % 2: T("PLAY ▶", 10, 18, 7, "#e8e8e8", "left", true)
+		T(timecode(), 310, 18, 6, "#e8e8e8", "right")
+	if mode == "game" and room and shot == null:
+		if roomTitle > 0 and _t(room.get("name")) and dlg == null:
+			T(str(room.name).to_upper(), 160, 22, 7, Color(200 / 255.0, 180 / 255.0, 170 / 255.0, minf(1.0, roomTitle)), "center", true)
+		if objT > 0 and obj != "" and dlg == null:
+			box(6, 6, minf(260, obj.length() * 3.7 + 14), 11, "rgba(0,0,0,0.6)"); T("» " + obj, 10, 8, 5.5, "#c8a888")
+		if toastT > 0: box(80, 34, 160, 13, "rgba(10,6,6,0.85)", "#5a3a2a"); T(toast_msg, 160, 37, 6, "#e0c890", "center")
+		var o = near_obj() if ((dlg == null and puz == null and paper == null and running == 0 and not pl.hidden) or (chase and not pl.hidden)) else null
+		if o and fade < 0.3:
+			var lx: float = o.x + _num(o.get("w"), 16.0) / 2.0 - cam
+			var verb := "▲ " if _t(o.get("to")) else ("▲ HIDE: " if _t(o.get("hide")) else "A: ")
+			T(verb + str(o.label), maxf(40, minf(280, lx)), 78, 6, "#e8dcc8", "center", true)
+		if pl.hidden: T("HIDING — press any direction to leave", 160, 168, 5.5, "#a89888", "center")
+		if chase and not pl.hidden: T("RUN  (hold B)", 160, 168, 6, "#e03030" if floori(t * 4) % 2 else "#801010", "center", true)
+	if card:
+		box(0, 0, W, H, "#000"); var ca := clampf(minf(card.t * 1.5, (card.dur - card.t) * 2), 0, 1)
+		var lines: Array = card.lines
+		for i in lines.size():
+			T(str(lines[i]), 160 + (2 if randf() < 0.03 else 0), 70 + i * 18 - (lines.size() - 1) * 6, 7 if i == 0 else 12,
+				Color(160 / 255.0, 140 / 255.0, 130 / 255.0, ca) if i == 0 else Color(200 / 255.0, 40 / 255.0, 40 / 255.0, ca), "center", i > 0)
+	if dlg:
+		var d: Dictionary = dlg; var nar := not _t(d.who); var cut := shot != null
+		var y0 := 124.0 if cut else 12.0; var bx := 34.0 if cut else 6.0; var bw := 252.0 if cut else 308.0; var bh := 42.0 if cut else 50.0
+		box(bx, y0, bw, bh, "rgba(0,0,0,0.6)" if cut else ("rgba(0,0,0,0.82)" if nar else "rgba(8,5,6,0.9)"), "#2a2a2a" if nar else "#4a2a2a")
+		if not nar:
+			var who := str(d.who); var ny := y0 - 8 if cut else y0 + 49
+			box(bx + 4, ny, who.length() * 4.6 + 10, 10, "#2a0e0e", "#5a2a2a"); T(who, bx + 9, ny + 1.5, 6, "#e8b8a0", "left", true)
+		var lines := wrapt(d.text, bw - 16, 6.5); var shown := floori(d.shown); var cnt := 0
+		for i in lines.size():
+			var l: String = lines[i]; var vis := l.substr(0, maxi(0, shown - cnt)); cnt += l.length() + 1
+			T(vis, bx + 8, y0 + 5 + i * 8.6, 6.5, "#b8b0c0" if nar else "#e8e0d8")
+		if d.shown >= d.text.length() and floori(t * 3) % 2: T("▼", bx + bw - 8, y0 + bh - 10, 6, "#a05050", "center")
+	if choice:
+		var c: Dictionary = choice; box(40, 60, 240, 20 + c.opts.size() * 16, "rgba(6,4,4,0.92)", "#6a2a2a")
+		if _t(c.get("q")): T(str(c.q), 160, 64, 6, "#a89888", "center")
+		for i in c.opts.size(): T(("▶ " if i == c.idx else "  ") + str(c.opts[i]), 56, 74 + i * 16, 7, "#f0d0c0" if i == c.idx else "#7a6a62", "left", i == c.idx)
+	if paper:
+		var pp: Dictionary = paper
+		if pp.kind == "note":
+			box(50, 14, 220, 152, "#cfc6b0", "#6a5a40"); box(50, 14, 220, 3, "#b8ae98")
+			if pp.title != "": T(pp.title, 160, 20, 7, "#3a2a1a", "center", true)
+			var nl := wrapt(pp.text, 200, 6)
+			for i in nl.size(): T(nl[i], 60, 32 + i * 8.5, 6, "#2a2018")
+		else:
+			box(30, 14, 260, 152, "#050505", "#3a0a0a")
+			T("▶ PLAY   " + pp.title, 38, 19, 6, "#e03030", "left", true); T(timecode(), 282, 19, 5, "#888", "right")
+			var tl := wrapt(pp.text, 240, 6); var rev := floori(pp.t * 60); var cc := 0
+			for i in tl.size():
+				var l: String = tl[i]; var v := l.substr(0, maxi(0, rev - cc)); cc += l.length() + 1
+				T(v, 40, 32 + i * 8.5, 6, "#d8d0c8" if i % 2 else "#e8e0d8")
+			if randf() < 0.1: box(30, 14 + randf() * 150, 260, 2, "rgba(255,255,255,0.1)")
+		if pp.t > 0.4 and floori(t * 3) % 2: T("A ▶", 262, 156, 6, "#5a3a2a" if pp.kind == "note" else "#a03030", "center", true)
+	if puz: draw_puzzle()
+	if menu: draw_menu()
+
+func render() -> void:
+	g.begin(); ui.begin()
+	if mode == "title": draw_title(); return
+	if mode == "dead":
+		g.fillStyle = "#000"; g.fillRect(0, 0, W, H); Art.staticNoise(g, maxf(0.0, 0.9 - deadT * 0.3))
+		if deadT > 0.6: Art.drawShot(g, "killer_close", t, null)
+		g.fillStyle = Color(0, 0, 0, minf(0.75, deadT * 0.3)); g.fillRect(0, 0, W, H)
+		present(); T("SIGNAL LOST", 160, 50, 18, "#c02020", "center", true); T(deadMsg, 160, 80, 7, "#a89888", "center")
+		if deadT > 1.5: T("A: REWIND TAPE", 160, 140, 7, "#e8d8c8" if floori(t * 2) % 2 else "#7a6a62", "center", true)
+		return
+	if mode == "credits": draw_credits(); return
+	if mode != "game": g.fillStyle = "#000"; g.fillRect(0, 0, W, H); return
+	if shot != null: Art.drawShot(g, shot, shotT, shotP)
+	elif room: render_world()
+	else: g.fillStyle = "#000"; g.fillRect(0, 0, W, H)
+	if fade > 0: g.fillStyle = Color(0, 0, 0, fade); g.fillRect(0, 0, W, H)
+	present(); draw_ui()
+
+const CREDITS := ["DEAD AIR", "THE GREYWATER TAPES", "", "A psychological horror in twenty chapters", "", "STORY · ART · CODE · MUSIC", "procedurally generated, frame by frame", "", "DETECTIVE ELIAS MARR", "DET. DANA REYES", "DR. VICTOR HALLOWAY", "CAPTAIN ROY HOLLIS", "DR. MIRIAM AMES", "LOU PENNER, WGRY 1340 AM", "", "IN MEMORY OF", "CLARA MARR · 1964 – 1971", "", "No voices were recorded.", "Only static.", "", "THANK YOU FOR LISTENING"]
+func draw_credits() -> void:
+	Art.drawShot(g, "static" if credEnding == "B" else "dawn", t, null); g.fillStyle = "rgba(0,0,0,0.6)"; g.fillRect(0, 0, W, H); present()
+	var y0 := H + 10 - credT * 14
+	if credEnding != "": T("ENDING A — STOP" if credEnding == "A" else "ENDING B — PLAY", 160, maxf(10, y0 - 30), 7, "#c03030", "center", true)
+	for i in CREDITS.size():
+		var y := y0 + i * 14
+		if y > -10 and y < H: T(CREDITS[i], 160, y, 9 if i < 2 else 6.5, "#d83030" if i < 2 else "#c8b8a8", "center", i < 2)
+	if credT > 8: T("A: RETURN TO TITLE", 160, 168, 6, "#e8d8c8" if floori(t * 2) % 2 else "#6a5a52", "center")
+
+# ---------------- debug hooks (dev tools / tests) ----------------
+func debug_goto(i: int, rid: String, x: float) -> void:
+	if rid == "": rid = CHAPTERS[i].start.room
+	gen += 1; reset_overlays(); chIdx = i; ch = CHAPTERS[i]; mode = "game"; flags = {}; inv = []; running = 0; killer = null; room = null
+	if not ch.has("roomsDef"): ch.roomsDef = ch.rooms.duplicate(true)
+	ch.rooms = ch.roomsDef.duplicate(true); fade = 0.0; fade_target = 0.0
+	goto_room(rid, x, 1.0, true)
