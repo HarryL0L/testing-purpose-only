@@ -9,6 +9,10 @@ extends RefCounted
 ## change starts a new canvas item; items are pooled and reused frame to frame.
 
 var parent: RID
+var canvas: Canvas   # owner when drawing offscreen
+var _frame := -1
+var _clip: Variant = null   # Rect2 in device space while a clip is active (bounds)
+var _clip_poly := PackedVector2Array()   # exact clip shape in device space
 var _items: Array[RID] = []
 var _n := 0
 var _cur: RID
@@ -42,16 +46,29 @@ func _init(parent_item: RID) -> void:
 
 # ---------------- frame ----------------
 func begin() -> void:
+	_clear_items(); _frame = Engine.get_process_frames()
+	alpha = 1.0; comp = "source-over"; _xf = Transform2D.IDENTITY; _stack.clear()
+
+func _clear_items() -> void:
 	for i in _n: RenderingServer.canvas_item_clear(_items[i])
-	_n = 0; _cur_kind = ""; alpha = 1.0; comp = "source-over"; _xf = Transform2D.IDENTITY; _stack.clear()
+	_n = 0; _cur_kind = ""
 
 func _item(kind: String) -> RID:
+	# a canvas redrawn on a later frame starts empty, like a cleared HTML canvas being repainted
+	var f := Engine.get_process_frames()
+	if f != _frame:
+		_frame = f; _clear_items()
+		if canvas: canvas.touched()
 	if kind == _cur_kind and not kind.begins_with("grad"): return _cur
 	var it: RID
 	if _n < _items.size(): it = _items[_n]
 	else:
 		it = RenderingServer.canvas_item_create(); RenderingServer.canvas_item_set_parent(it, parent); _items.append(it)
 	RenderingServer.canvas_item_set_draw_index(it, _n)
+	if _clip != null:
+		RenderingServer.canvas_item_set_custom_rect(it, true, _clip); RenderingServer.canvas_item_set_clip(it, true)
+	else:
+		RenderingServer.canvas_item_set_clip(it, false); RenderingServer.canvas_item_set_custom_rect(it, false)
 	_n += 1; _cur = it; _cur_kind = kind
 	RenderingServer.canvas_item_set_material(it, _material(kind).get_rid())
 	RenderingServer.canvas_item_set_modulate(it, Color.WHITE)
@@ -61,6 +78,7 @@ func _blend_key() -> String:
 	match comp:
 		"lighter": return "add"
 		"multiply": return "mul"
+		"source-atop": return "atop"
 		_: return "mix"
 
 func _material(kind: String) -> Material:
@@ -69,7 +87,12 @@ func _material(kind: String) -> Material:
 	var b := kind.split(":")[1] if kind.contains(":") else "mix"
 	if kind.begins_with("grad"):
 		var sm := ShaderMaterial.new(); var sh := Shader.new()
-		sh.code = GRAD_SHADER.replace("BLEND", {"mix": "blend_mix", "add": "blend_add", "mul": "blend_mul"}[b])
+		sh.code = GRAD_SHADER.replace("BLEND", {"mix": "blend_mix", "add": "blend_add", "mul": "blend_mul", "atop": "blend_mix"}[b])
+		if b == "atop": sh.code = sh.code.replace("varying vec4 P;", "varying vec4 P;\nuniform sampler2D st : hint_screen_texture, filter_nearest;").replace("COLOR = texture(TEXTURE, vec2(clamp(t, 0.0, 1.0), 0.5));", "COLOR = texture(TEXTURE, vec2(clamp(t, 0.0, 1.0), 0.5)); COLOR.a *= texture(st, SCREEN_UV).a;")
+		sm.shader = sh; m = sm
+	elif b == "atop":
+		var sm := ShaderMaterial.new(); var sh := Shader.new()
+		sh.code = "shader_type canvas_item;\nrender_mode blend_mix, unshaded;\nuniform sampler2D st : hint_screen_texture, filter_nearest;\nvoid fragment() { COLOR.a *= texture(st, SCREEN_UV).a; }\n"
 		sm.shader = sh; m = sm
 	else:
 		var cm := CanvasItemMaterial.new()
@@ -79,11 +102,13 @@ func _material(kind: String) -> Material:
 	return m
 
 # ---------------- state ----------------
-func save() -> void: _stack.append([alpha, comp, _fill, _stroke, line_width, _xf, font_size, text_align])
+func save() -> void: _stack.append([alpha, comp, _fill, _stroke, line_width, _xf, font_size, text_align, _clip, _clip_poly])
 func restore() -> void:
 	if _stack.is_empty(): return
 	var s: Array = _stack.pop_back()
 	alpha = s[0]; comp = s[1]; _fill = s[2]; _stroke = s[3]; line_width = s[4]; _xf = s[5]; font_size = s[6]; text_align = s[7]
+	if s[8] != _clip: _clip = s[8]; _cur_kind = ""
+	_clip_poly = s[9]
 func translate(x: float, y: float) -> void: _xf = _xf * Transform2D(0.0, Vector2(x, y))
 func rotate(a: float) -> void: _xf = _xf * Transform2D(a, Vector2.ZERO)
 func scale(x: float, y: float) -> void: _xf = _xf * Transform2D(Vector2(x, 0), Vector2(0, y), Vector2.ZERO)
@@ -122,10 +147,32 @@ func createRadialGradient(x0: float, y0: float, r0: float, x1: float, y1: float,
 # ---------------- rects ----------------
 func fillRect(x: float, y: float, w: float, h: float) -> void:
 	if w == 0 or h == 0: return
+	if _fill is Canvas.Pattern:
+		var it := _item("solid:" + _blend_key())
+		RenderingServer.canvas_item_set_default_texture_repeat(it, RenderingServer.CANVAS_ITEM_TEXTURE_REPEAT_ENABLED)
+		var plain := _xf == Transform2D.IDENTITY
+		if not plain: RenderingServer.canvas_item_add_set_transform(it, _xf)
+		RenderingServer.canvas_item_add_texture_rect(it, Rect2(x, y, w, h), (_fill as Canvas.Pattern).tex.get_rid(), true, Color(1, 1, 1, alpha))
+		if not plain: RenderingServer.canvas_item_add_set_transform(it, Transform2D.IDENTITY)
+		_cur_kind = ""
+		return
 	_fill_poly(PackedVector2Array([Vector2(x, y), Vector2(x + w, y), Vector2(x + w, y + h), Vector2(x, y + h)]), true)
 
 func clearRect(x: float, y: float, w: float, h: float) -> void:
-	pass # offscreen targets are cleared by begin(); kept for API parity
+	# only whole-canvas clears are used by the art; they drop everything drawn so far
+	if canvas == null or (x <= 0 and y <= 0 and x + w >= canvas.width and y + h >= canvas.height):
+		_clear_items(); _frame = Engine.get_process_frames()
+		if canvas: canvas.touched()
+
+func set_font(css: String) -> void:
+	var m := RegEx.create_from_string("([0-9.]+)px").search(css)
+	if m: font_size = int(float(m.get_string(1)))
+
+func createImageData(w: float, h: float) -> Canvas.ImgData: return Canvas.ImgData.new(int(w), int(h))
+func putImageData(id: Canvas.ImgData, _x := 0.0, _y := 0.0) -> void:
+	if canvas: canvas.set_image(id.to_image())
+func createPattern(src: Variant, _rep := "repeat") -> Canvas.Pattern:
+	return Canvas.Pattern.new(src.get_texture() if src is Canvas else src)
 
 func strokeRect(x: float, y: float, w: float, h: float) -> void:
 	beginPath(); rect(x, y, w, h); stroke()
@@ -179,6 +226,26 @@ func ellipse(x: float, y: float, rx: float, ry: float, rot: float, a0: float, a1
 func rect(x: float, y: float, w: float, h: float) -> void:
 	moveTo(x, y); lineTo(x + w, y); lineTo(x + w, y + h); lineTo(x, y + h); closePath()
 
+## Clipping: fills and strokes are cut to the path's shape (polygon intersection);
+## images and text are cut to its bounding box.
+func clip() -> void:
+	var all := _paths.duplicate(); if _sub.size() > 1: all.append(_sub)
+	var r: Variant = null
+	var poly := PackedVector2Array()
+	for p in all:
+		for v in p:
+			var d: Vector2 = _xf * v
+			r = Rect2(d, Vector2.ZERO) if r == null else (r as Rect2).expand(d)
+			if all.size() == 1: poly.append(d)
+	if r == null: return
+	if poly.size() > 2:
+		if _clip_poly.is_empty(): _clip_poly = poly
+		else:
+			var ix := Geometry2D.intersect_polygons(_clip_poly, poly)
+			_clip_poly = ix[0] if ix.size() > 0 else PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+	_clip = r if _clip == null else (_clip as Rect2).intersection(r)
+	_cur_kind = ""
+
 func fill() -> void:
 	if _sub.size() > 2: _paths.append(_sub); _sub = PackedVector2Array([_sub[0]])
 	for p in _paths:
@@ -194,13 +261,16 @@ func stroke() -> void:
 	for p in all:
 		var dp := PackedVector2Array(); dp.resize(p.size())
 		for i in p.size(): dp[i] = _xf * p[i]
-		RenderingServer.canvas_item_add_polyline(it, dp, PackedColorArray([col]), line_width * _xf.get_scale().x, false)
+		var lines: Array = [dp] if _clip_poly.is_empty() else Geometry2D.intersect_polyline_with_polygon(dp, _clip_poly)
+		for l in lines:
+			if l.size() > 1: RenderingServer.canvas_item_add_polyline(it, l, PackedColorArray([col]), line_width * _xf.get_scale().x, false)
 
 # ---------------- images ----------------
 ## drawImage(tex, dx, dy) / (tex, dx, dy, dw, dh) / (tex, sx, sy, sw, sh, dx, dy, dw, dh)
-func drawImage(tex: Texture2D, a: float, b: float, c := NAN, d := NAN, e := NAN, f := NAN, gg := NAN, h := NAN) -> void:
+func drawImage(img: Variant, a: float, b: float, c := NAN, d := NAN, e := NAN, f := NAN, gg := NAN, h := NAN) -> void:
+	var tex: Texture2D = img.get_texture() if img is Canvas else img
 	if tex == null: return
-	var src := Rect2(0, 0, tex.get_width(), tex.get_height())
+	var src := Rect2(0, 0, img.width if img is Canvas else tex.get_width(), img.height if img is Canvas else tex.get_height())
 	var dst: Rect2
 	if is_nan(c): dst = Rect2(a, b, src.size.x, src.size.y)
 	elif is_nan(e): dst = Rect2(a, b, c, d)
@@ -244,6 +314,15 @@ func _fill_poly(pts: PackedVector2Array, convex: bool) -> void:
 			for i in range(1, pts.size() - 1): idx.append_array([0, i, i + 1])
 	var dp := PackedVector2Array(); dp.resize(pts.size())
 	for i in pts.size(): dp[i] = _xf * pts[i]
+	if not _clip_poly.is_empty():
+		var inv := _xf.affine_inverse()
+		for piece in Geometry2D.intersect_polygons(dp, _clip_poly):
+			var up := PackedVector2Array(); up.resize(piece.size())
+			for i in piece.size(): up[i] = inv * piece[i]
+			var save_clip := _clip_poly; _clip_poly = PackedVector2Array()
+			_fill_poly(up, false)
+			_clip_poly = save_clip
+		return
 	if _fill is Color:
 		var col: Color = _fill; col.a *= alpha
 		if col.a <= 0.0: return
