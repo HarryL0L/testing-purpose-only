@@ -735,18 +735,94 @@ var Art = (function () {
     A.person(g, 230, 140, { coat: '#6a5a40', skin: '#c8a888', hair: '#4a3a2a' }, t);
     g.fillStyle = 'rgba(120,90,50,0.25)'; g.fillRect(0, 0, W, H);
   };
-  S.mud_hands = function (g, t) {
-    R(g, 0, 0, W, H, '#0c0a08'); R(g, 0, 0, W, 60, '#0a0c12'); for (var y = 60; y < 150; y += 6) R(g, 0, y, W, 1, 'rgba(40,30,20,0.4)');
-    for (var h = 0; h < 2; h++) {
-      var x = 112 + h * 96, sk = '#8a6a54', hi = '#a8866c', dk = '#5a4434', m = h ? -1 : 1;
-      R(g, x - 12, 118, 24, 36, dk); R(g, x - 11, 118, 22, 36, sk);
-      E(g, x, 108, 18, 16, sk); R(g, x - 16, 102, 4, 10, hi);
-      for (var f = 0; f < 4; f++) { var fx = x - 13 + f * 8.5, fh = 22 - Math.abs(f - 1.5) * 4; R(g, fx, 92 - fh, 7, fh + 6, sk); E(g, fx + 3.5, 92 - fh, 3.5, 3, sk); R(g, fx + 1, 92 - fh + 1, 1, fh, hi); R(g, fx, 82, 7, 1, dk); }
-      g.save(); g.translate(x + m * 16, 106); g.rotate(m * -0.6); R(g, -3, -16, 7, 18, sk); E(g, 0.5, -16, 3.5, 3, sk); g.restore();
-      for (var i = 0; i < 26; i++) { var mx = x - 18 + hash(i + h * 31) * 36, my = 70 + hash(i * 2 + h * 7) * 80; R(g, mx, my, 2 + hash(i) * 7, 2 + hash(i + 1) * 3, i % 3 ? '#2a1e12' : '#3a2a1a'); }
-      for (i = 0; i < 4; i++) { var dx = x - 10 + hash(i * 5 + h) * 20, dl = 4 + ((t * 8 + i * 5) % 14); R(g, dx, 150, 1, dl, '#2a1e12'); }
+  var HC = null, HG = null;
+  // An open hand seen palm-side, drawn in local space: wrist at (0,0), fingers up (-y), thumb on +x. Mirror with side=-1.
+  function palmHand(g, cx, wy, side, sc, tilt, t, mud) {
+    var SK = '#a07e66', SH = '#76584a', HI = '#c4a088', OL = '#2a1a12';
+    g.save(); g.translate(cx, wy); g.rotate(tilt); g.scale(side * sc, sc);
+    // coat sleeve + shirt cuff
+    g.fillStyle = '#2c2622'; g.beginPath(); g.moveTo(-15, 4); g.lineTo(15, 4); g.lineTo(19, 60); g.lineTo(-19, 60); g.closePath(); g.fill();
+    g.fillStyle = '#3a332c'; g.fillRect(-15, 4, 30, 3); g.fillStyle = '#1c1814'; g.fillRect(6, 10, 2, 50);
+    g.fillStyle = '#8a8476'; g.beginPath(); g.moveTo(-11, -1); g.lineTo(11, -1); g.lineTo(13, 5); g.lineTo(-13, 5); g.closePath(); g.fill(); g.fillStyle = '#5a564c'; g.fillRect(-12, 4, 24, 1);
+    var F = [{ x: 8.6, l: 21, w: 6.1, a: 0.1 }, { x: 2.6, l: 24.5, w: 6.4, a: 0.02 }, { x: -3.4, l: 22.5, w: 6.0, a: -0.05 }, { x: -9.2, l: 17.5, w: 5.2, a: -0.14 }];
+    var curl = [0.0, 0.0, 0.0, 0.0].map(function (v, n) { return 0.06 * Math.sin(t * 1.7 + n * 1.1); });
+    function finger(f, n, pass) {
+      var bx = f.x, by = -29, a = f.a + curl[n], ex = bx + Math.sin(a) * f.l, ey = by - Math.cos(a) * f.l;
+      g.lineCap = 'round';
+      if (pass === 0) { g.strokeStyle = OL; g.lineWidth = f.w + 1.6; }
+      else if (pass === 1) { g.strokeStyle = SK; g.lineWidth = f.w; }
+      else if (pass === 2) { g.strokeStyle = SH; g.lineWidth = f.w * 0.35; g.beginPath(); g.moveTo(bx - f.w * 0.32, by); g.lineTo(ex - f.w * 0.32, ey + 1); g.stroke(); g.strokeStyle = HI; g.lineWidth = f.w * 0.3; g.beginPath(); g.moveTo(bx + f.w * 0.18, by - 2); g.lineTo(ex + f.w * 0.15, ey + 1.5); g.stroke();
+        // finger pads and joint creases
+        var J = [0.44, 0.74];
+        for (var j = 0; j < 2; j++) { var jx = bx + (ex - bx) * J[j], jy = by + (ey - by) * J[j]; g.strokeStyle = 'rgba(70,44,32,0.85)'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(jx - Math.cos(a) * f.w * 0.42, jy - Math.sin(a) * f.w * 0.42); g.lineTo(jx + Math.cos(a) * f.w * 0.42, jy + Math.sin(a) * f.w * 0.42); g.stroke(); }
+        E(g, ex - Math.sin(a) * 2.6, ey + Math.cos(a) * 2.6, f.w * 0.32, f.w * 0.42, 'rgba(200,164,140,0.45)');
+        return;
+      }
+      g.beginPath(); g.moveTo(bx, by); g.lineTo(ex, ey); g.stroke();
     }
-    R(g, 0, 150, W, 30, '#111'); R(g, 0, 150, W, 1, '#1e1810');
+    function thumb(pass) {
+      var bx = 10, by = -12, a = 0.78 + 0.05 * Math.sin(t * 1.3), l1 = 10, l2 = 9, a2 = a - 0.35;
+      var mx = bx + Math.sin(a) * l1, my = by - Math.cos(a) * l1, ex = mx + Math.sin(a2) * l2, ey = my - Math.cos(a2) * l2;
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      if (pass === 2) { g.strokeStyle = 'rgba(70,44,32,0.85)'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(mx - 3, my - 1.5); g.lineTo(mx + 2, my + 2.5); g.stroke(); E(g, ex - Math.sin(a2) * 2.4, ey + Math.cos(a2) * 2.4, 2.4, 3, 'rgba(200,164,140,0.45)'); return; }
+      g.strokeStyle = pass === 0 ? OL : SK; g.lineWidth = pass === 0 ? 9 : 7.4; g.beginPath(); g.moveTo(bx, by); g.lineTo(mx, my); g.lineTo(ex, ey); g.stroke();
+    }
+    function palmPath() { g.beginPath(); g.moveTo(-9, 0); g.quadraticCurveTo(-13.5, -8, -12.5, -18); g.quadraticCurveTo(-12.6, -27, -11.6, -31); g.quadraticCurveTo(0, -34, 11.6, -31.5); g.quadraticCurveTo(15.5, -20, 14, -10); g.quadraticCurveTo(12, -2, 9, 0); g.closePath(); }
+    // outlines
+    F.forEach(function (f, n) { finger(f, n, 0); }); thumb(0); g.fillStyle = OL; palmPath(); g.save(); g.lineWidth = 1.6; g.strokeStyle = OL; g.stroke(); g.restore();
+    // skin
+    F.forEach(function (f, n) { finger(f, n, 1); }); thumb(1); g.fillStyle = SK; palmPath(); g.fill();
+    // palm shading: thenar (thumb ball) + hypothenar mounds, shadow in the hollow
+    var hg = g.createRadialGradient(1, -14, 1, 1, -14, 12); hg.addColorStop(0, 'rgba(90,64,50,0.55)'); hg.addColorStop(1, 'rgba(90,64,50,0)'); g.fillStyle = hg; g.fillRect(-12, -28, 26, 28);
+    E(g, 8, -9, 5.5, 7.5, 'rgba(196,160,136,0.55)'); E(g, -8, -11, 4, 8, 'rgba(190,154,130,0.4)'); E(g, 0, -29.5, 11, 2.2, 'rgba(196,160,136,0.4)');
+    // palm lines
+    g.strokeStyle = 'rgba(78,50,36,0.85)'; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(-12, -22); g.bezierCurveTo(-5, -25, 3, -25, 9, -27); g.stroke();
+    g.beginPath(); g.moveTo(-12.5, -16); g.bezierCurveTo(-4, -18, 4, -20, 10, -24); g.stroke();
+    g.beginPath(); g.moveTo(10, -24); g.bezierCurveTo(4, -18, 3, -8, 6, 0); g.stroke();
+    g.strokeStyle = 'rgba(78,50,36,0.4)'; g.beginPath(); g.moveTo(-1, -2); g.lineTo(0, -20); g.stroke();
+    F.forEach(function (f, n) { finger(f, n, 2); }); thumb(2);
+    // wrist creases
+    g.strokeStyle = 'rgba(78,50,36,0.6)'; g.beginPath(); g.moveTo(-8, -2); g.quadraticCurveTo(0, 0, 8, -2); g.stroke();
+    g.restore();
+  }
+  S.mud_hands = function (g, t) {
+    // through the windshield: wet parking lot, sodium lamp, rain on glass
+    sky(g, '#07070a', '#1a1612', 0, 96); city(g, 0, 92, '#0c0c0e', 61, true, t);
+    var lg = g.createRadialGradient(232, 40, 1, 232, 40, 60); lg.addColorStop(0, 'rgba(255,170,80,0.55)'); lg.addColorStop(0.2, 'rgba(255,150,60,0.18)'); lg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = lg; g.fillRect(170, 0, 130, 100);
+    R(g, 231, 42, 2, 54, '#0a0908'); E(g, 232, 40, 3, 2, '#ffd8a0');
+    for (var i = 0; i < 46; i++) { var rx = hash(i * 3) * W, ry = hash(i * 7) * 90, sl = 3 + hash(i) * 10 + ((t * 8 + i * 5) % 12); g.fillStyle = 'rgba(180,170,160,' + (0.12 + hash(i + 2) * 0.14) + ')'; g.fillRect(Math.round(rx), Math.round(ry), 1, Math.round(sl)); E(g, rx + 0.5, ry + sl, 1.2, 1.2, 'rgba(200,190,170,0.25)'); }
+    // A-pillars, roof liner, dashboard
+    g.fillStyle = '#060606'; g.beginPath(); g.moveTo(0, 0); g.lineTo(34, 0); g.lineTo(4, 100); g.lineTo(0, 100); g.fill(); g.beginPath(); g.moveTo(W, 0); g.lineTo(W - 34, 0); g.lineTo(W - 4, 100); g.lineTo(W, 100); g.fill(); R(g, 0, 0, W, 8, '#080808');
+    var dg = g.createLinearGradient(0, 92, 0, H); dg.addColorStop(0, '#1a1714'); dg.addColorStop(0.08, '#100e0c'); dg.addColorStop(1, '#050404'); g.fillStyle = dg;
+    g.beginPath(); g.moveTo(0, 100); g.quadraticCurveTo(160, 86, W, 100); g.lineTo(W, H); g.lineTo(0, H); g.fill();
+    g.strokeStyle = 'rgba(255,170,90,0.18)'; g.lineWidth = 1; g.beginPath(); g.moveTo(10, 99); g.quadraticCurveTo(160, 86, 310, 99); g.stroke();
+    E(g, 134, 112, 12, 9, '#0c0b0a'); E(g, 186, 112, 12, 9, '#0c0b0a'); E(g, 134, 112, 10, 7.5, '#14120e'); E(g, 186, 112, 10, 7.5, '#14120e');
+    g.strokeStyle = 'rgba(200,120,60,0.5)'; g.beginPath(); g.moveTo(134, 112); g.lineTo(130, 107); g.moveTo(186, 112); g.lineTo(190, 108); g.stroke();
+    // steering wheel
+    g.strokeStyle = '#0d0c0b'; g.lineWidth = 9; g.beginPath(); g.ellipse(160, 168, 92, 46, 0, Math.PI * 1.08, Math.PI * 1.92); g.stroke();
+    g.strokeStyle = 'rgba(255,170,90,0.14)'; g.lineWidth = 1.5; g.beginPath(); g.ellipse(160, 165, 92, 46, 0, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
+    // the hands
+    if (!HC) { HC = document.createElement('canvas'); HC.width = W; HC.height = H; HG = HC.getContext('2d'); }
+    HG.clearRect(0, 0, W, H);
+    var shake = Math.sin(t * 13) * 0.4, lift = Math.min(1, t * 0.5) * 8;
+    palmHand(HG, 116 + shake, 158 - lift, -1, 1.5, 0.2 + Math.sin(t * 0.8) * 0.02, t, true);
+    palmHand(HG, 206 - shake, 160 - lift, 1, 1.5, -0.18 + Math.sin(t * 0.9 + 1) * 0.02, t + 2, true);
+    // mud — only on skin (and sleeves), heaviest on the fingertips
+    HG.globalCompositeOperation = 'source-atop';
+    var mudT = HG.createLinearGradient(0, 60, 0, 120); mudT.addColorStop(0, 'rgba(34,22,10,0.95)'); mudT.addColorStop(0.3, 'rgba(48,32,18,0.55)'); mudT.addColorStop(1, 'rgba(48,32,18,0)'); HG.fillStyle = mudT; HG.fillRect(0, 0, W, 120);
+    for (i = 0; i < 140; i++) {
+      var hx = i % 2 ? 116 : 206, mx = hx + (hash(i * 1.3) - 0.5) * 60, my = 56 + Math.pow(hash(i * 2.1), 1.6) * 90, n = 5 + (i % 4), rr = 0.8 + hash(i * 5) * 2.6;
+      HG.fillStyle = i % 5 ? 'rgba(40,28,16,0.75)' : 'rgba(84,62,40,0.6)'; HG.beginPath();
+      for (var v = 0; v < n; v++) { var an = v / n * 6.2832, r2 = rr * (0.6 + hash(i * 9 + v) * 0.8); if (v) HG.lineTo(mx + Math.cos(an) * r2 * 1.4, my + Math.sin(an) * r2); else HG.moveTo(mx + Math.cos(an) * r2 * 1.4, my + Math.sin(an) * r2); }
+      HG.closePath(); HG.fill();
+    }
+    for (i = 0; i < 18; i++) { var sx = (i % 2 ? 112 : 210) + (hash(i * 4) - 0.5) * 44, sy = 50 + hash(i * 6) * 50, sl2 = 6 + hash(i) * 12; HG.fillStyle = 'rgba(40,26,14,0.7)'; HG.fillRect(Math.round(sx), Math.round(sy), 1, Math.round(sl2)); }
+    for (i = 0; i < 26; i++) { HG.fillStyle = 'rgba(230,200,160,0.35)'; HG.fillRect(Math.round((i % 2 ? 112 : 210) + (hash(i * 13) - 0.5) * 50), Math.round(40 + hash(i * 17) * 70), 1, 1); }
+    var rim = HG.createLinearGradient(260, 0, 140, 0); rim.addColorStop(0, 'rgba(255,170,90,0.22)'); rim.addColorStop(1, 'rgba(255,170,90,0)'); HG.fillStyle = rim; HG.fillRect(0, 0, W, H);
+    HG.globalCompositeOperation = 'source-over';
+    g.drawImage(HC, 0, 0);
+    var vg = g.createRadialGradient(160, 90, 50, 160, 90, 190); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.65)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
   };
   S.carousel = function (g, t) { sky(g, '#07050a', '#1c1220', 0, H); A.P.carousel(g, { x: 110, spd: 3, victim: true }, t); R(g, 0, 140, W, 40, '#120e12'); var gr = g.createRadialGradient(160, 80, 10, 160, 80, 140); gr.addColorStop(0, 'rgba(200,140,60,0.25)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H); };
   S.mirror_face = function (g, t) { R(g, 0, 0, W, H, '#0a0a10'); for (var i = 0; i < 5; i++) { var x = 20 + i * 60; R(g, x, 30, 40, 120, '#2a2418'); R(g, x + 3, 33, 34, 114, '#111620'); g.save(); g.beginPath(); g.rect(x + 3, 33, 34, 114); g.clip(); A.person(g, x + 20, 150, Object.assign({ dir: i % 2 ? 1 : -1 }, A.ELIAS), t); if (i === 2) { A.killer(g, x + 20, 150, t, { jitter: true }); } g.restore(); } };
