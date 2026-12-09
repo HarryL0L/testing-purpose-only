@@ -844,77 +844,58 @@ var Art = (function () {
     var vg = g.createRadialGradient(170, 90, 60, 160, 90, 230); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.75)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
   };
   S.car_night = function (g, t) {
-    // from the back seat of Elias's sedan: bench seat, wheel, hood, wipers, rain, Canal Street lamps
-    var hz = 66, vx = 160, i, k;
-    sky(g, '#05060a', '#17141b', 0, hz); city(g, t * 3, hz + 28, '#08090e', 11, false, t); city(g, t * 6, hz + 44, '#0c0d13', 4, true, t);
-    R(g, 0, hz, W, 40, '#09090b');
-    Q(g, '#121215', [vx - 5, hz, vx + 5, hz, W + 80, 104, -80, 104]);
-    for (k = 0; k < 7; k++) { var z = (k / 7 + t * 0.9) % 1, z2 = z * z; R(g, vx - z2 * 90, hz + z2 * 38, 1 + z2 * 4, 1 + z2 * 3, 'rgba(200,190,150,' + (0.25 + z * 0.5) + ')'); }
-    var flash = 0;
+    // side view: Elias's sedan driving through the rain at night, lamps sliding past
+    var i, k, gy = 146;
+    sky(g, '#05060a', '#141219', 0, 130);
+    city(g, t * 12, 120, '#0a0b10', 11, false, t); city(g, t * 30, 132, '#0e0f15', 4, true, t);
+    R(g, 0, 126, W, 6, '#101014'); R(g, 0, 132, W, 2, '#1a1a1e');
+    var rg = g.createLinearGradient(0, 134, 0, H); rg.addColorStop(0, '#111114'); rg.addColorStop(1, '#070709'); g.fillStyle = rg; g.fillRect(0, 134, W, H - 134);
+    for (k = 0; k < 8; k++) { var dx = (k * 48 - t * 260) % 384; if (dx < -40) dx += 384; R(g, dx, 162, 22, 2, '#3a3830'); }
+    // street lamps on the far kerb, sliding past; their light smears on the wet road
+    var glow = 0;
     for (k = 0; k < 4; k++) {
-      var zl = (k / 4 + t * 0.45) % 1, zq = zl * zl, sd = k % 2 ? 1 : -1;
-      var px = vx + sd * (12 + zq * 320), top = hz - 3 - zq * 100, pw = Math.max(1, zq * 5);
-      R(g, px, top, pw, hz + zq * 38 - top, '#15151b'); R(g, px - sd * zq * 18, top, zq * 18 + pw, Math.max(1, zq * 3), '#15151b');
-      E(g, px - sd * zq * 18, top + 2, 2 + zq * 12, 1 + zq * 5, 'rgba(255,205,130,' + (0.35 + zl * 0.55) + ')');
-      if (zl > 0.8) flash = Math.max(flash, (zl - 0.8) / 0.2);
+      var lx = (k * 110 - t * 150) % 440; if (lx < -40) lx += 440;
+      R(g, lx, 52, 2, 80, '#17171d'); R(g, lx, 52, 9, 2, '#17171d');
+      E(g, lx + 8, 54, 4, 2, '#ffd8a0');
+      var lg = g.createRadialGradient(lx + 8, 56, 1, lx + 8, 56, 46); lg.addColorStop(0, 'rgba(255,190,110,0.22)'); lg.addColorStop(1, 'rgba(255,190,110,0)'); g.fillStyle = lg; g.fillRect(lx - 40, 8, 96, 96);
+      R(g, lx + 4, 150, 6, 30, 'rgba(255,190,110,0.08)'); R(g, lx + 6, 152, 2, 28, 'rgba(255,210,140,0.12)');
+      var d = Math.abs(lx + 8 - 160); if (d < 70) glow = Math.max(glow, 1 - d / 70);
     }
-    var hl = g.createRadialGradient(vx, 100, 4, vx, 96, 110); hl.addColorStop(0, 'rgba(255,230,180,0.18)'); hl.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = hl; g.fillRect(0, hz, W, 40);
-    // hood with chrome ornament
-    g.fillStyle = '#0e0e12'; g.beginPath(); g.moveTo(20, 104); g.quadraticCurveTo(160, 82, 300, 104); g.fill();
-    g.strokeStyle = 'rgba(255,210,150,' + (0.16 + flash * 0.4) + ')'; g.lineWidth = 1; g.beginPath(); g.moveTo(40, 100); g.quadraticCurveTo(160, 82, 280, 100); g.stroke();
-    R(g, 159, 88, 2, 4, '#8a8a90'); R(g, 158, 91, 4, 1, '#5a5a60');
-    // rain on the glass
-    for (i = 0; i < 80; i++) {
-      var rx = hash(i * 3) * W, ry = 18 + hash(i * 7) * 84, age = (t * 0.7 + hash(i * 5)) % 1;
-      g.fillStyle = 'rgba(190,190,200,' + (0.1 + age * 0.22) + ')'; g.fillRect(Math.round(rx), Math.round(ry), 1, Math.round(1 + age * 5));
+    // the car
+    var b = Math.sin(t * 8) * 0.5, cx = 0;
+    // headlight beam and rain caught in it
+    var bg = g.createLinearGradient(268, 0, W, 0); bg.addColorStop(0, 'rgba(255,240,200,0.22)'); bg.addColorStop(1, 'rgba(255,240,200,0)');
+    Q(g, bg, [268, 120 + b, W + 10, 104, W + 10, 152]);
+    E(g, 54, 120 + b, 10, 6, 'rgba(200,20,20,0.25)');
+    E(g, 160, gy + 1, 112, 4, 'rgba(0,0,0,0.6)');
+    // body
+    var body = '#1d1a1f', hi = 'rgba(255,200,140,' + (0.18 + glow * 0.45) + ')';
+    Q(g, body, [56, 138 + b, 54, 122 + b, 60, 117 + b, 112, 114 + b, 128, 97 + b, 186, 96 + b, 206, 113 + b, 262, 116 + b, 268, 121 + b, 268, 138 + b]);
+    Q(g, '#141216', [56, 138 + b, 56, 128 + b, 268, 128 + b, 268, 138 + b]);
+    // windows, with Elias in the front one
+    Q(g, '#1a2230', [119, 113 + b, 131, 100 + b, 155, 100 + b, 155, 113 + b]);
+    Q(g, '#1a2230', [160, 113 + b, 160, 100 + b, 183, 99 + b, 199, 113 + b]);
+    R(g, 160, 110 + b, 39, 3, 'rgba(255,170,90,0.25)');
+    E(g, 176, 107 + b, 4, 5, '#09090b'); R(g, 171, 113 + b, 11, 1, '#09090b'); R(g, 172, 109 + b, 10, 4, '#09090b');
+    R(g, 172, 99 + b, 8, 3, '#09090b'); R(g, 169, 102 + b, 14, 1, '#09090b');
+    R(g, 119, 101 + b, 36, 1, 'rgba(200,210,230,0.12)'); R(g, 161, 101 + b, 22, 1, 'rgba(200,210,230,0.12)');
+    // chrome, seams, handles, lights, bumpers
+    R(g, 58, 123 + b, 208, 1, '#55505a'); R(g, 158, 113 + b, 1, 24, '#0e0c10'); R(g, 112, 116 + b, 1, 21, '#0e0c10'); R(g, 205, 115 + b, 1, 22, '#0e0c10');
+    R(g, 146, 118 + b, 5, 1, '#6a6570'); R(g, 192, 118 + b, 5, 1, '#6a6570');
+    R(g, 50, 127 + b, 8, 4, '#6a6670'); R(g, 266, 126 + b, 8, 4, '#6a6670');
+    R(g, 55, 117 + b, 3, 5, '#d02020'); R(g, 264, 118 + b, 4, 4, '#fff4d0');
+    g.strokeStyle = hi; g.lineWidth = 1; g.beginPath(); g.moveTo(60, 117 + b); g.lineTo(112, 114 + b); g.lineTo(128, 97 + b); g.lineTo(186, 96 + b); g.lineTo(206, 113 + b); g.lineTo(262, 116 + b); g.stroke();
+    // wheels: arch, tyre, turning hubcap
+    for (k = 0; k < 2; k++) {
+      var wx = k ? 228 : 96;
+      E(g, wx, 136 + b, 14, 12, '#08080a'); E(g, wx, 136, 10, 10, '#0c0c0e'); E(g, wx, 136, 5, 5, '#4a4850'); E(g, wx, 136, 3, 3, '#2a282e');
+      var an = -t * 14; g.strokeStyle = '#6a6870'; g.beginPath(); g.moveTo(wx - Math.cos(an) * 4, 136 - Math.sin(an) * 4); g.lineTo(wx + Math.cos(an) * 4, 136 + Math.sin(an) * 4); g.stroke();
+      for (i = 0; i < 4; i++) R(g, wx - 16 - hash(i + k * 5 + Math.floor(t * 20)) * 14, 140 + hash(i * 3 + Math.floor(t * 20)) * 6, 2, 1, 'rgba(170,180,200,0.35)');
     }
-    // two wipers sweeping from the base of the glass
-    var ph = (t % 2) / 2, sw = ph < 0.5 ? ph * 2 : 2 - ph * 2, wa = Math.PI * 1.03 + sw * Math.PI * 0.55;
-    g.strokeStyle = '#050505'; g.lineWidth = 2; g.beginPath();
-    g.moveTo(112, 101); g.lineTo(112 + Math.cos(wa) * 62, 101 + Math.sin(wa) * 56);
-    g.moveTo(206, 101); g.lineTo(206 + Math.cos(wa) * 62, 101 + Math.sin(wa) * 56); g.stroke();
-    // roof lining, pillars leaning in, sun visors, centre mirror
-    R(g, 0, 0, W, 18, '#0b0a0a'); R(g, 0, 17, W, 2, '#141211');
-    Q(g, '#070707', [0, 0, 62, 0, 62, 18, 24, 108, 0, 108]); Q(g, '#070707', [W, 0, W - 62, 0, W - 62, 18, W - 24, 108, W, 108]);
-    R(g, 0, 40, 14, 60, '#0b0c12'); R(g, W - 14, 40, 14, 60, '#0b0c12');
-    Q(g, '#15120f', [64, 18, 132, 18, 128, 30, 70, 30]); Q(g, '#15120f', [W - 64, 18, W - 132, 18, W - 128, 30, W - 70, 30]);
-    R(g, 158, 18, 4, 5, '#0b0b0b'); R(g, 134, 22, 52, 13, '#0b0b0b'); R(g, 136, 24, 48, 9, '#1a1816');
-    R(g, 140, 26, 40, 5, '#6a5040'); R(g, 148, 27, 5, 2, '#d8d0c0'); R(g, 166, 27, 5, 2, '#d8d0c0'); R(g, 150, 27, 2, 2, '#140e0a'); R(g, 168, 27, 2, 2, '#140e0a'); R(g, 140, 26, 40, 1, '#2a2018');
-    // dashboard
-    var dg = g.createLinearGradient(0, 100, 0, 140); dg.addColorStop(0, '#1c1915'); dg.addColorStop(0.15, '#110f0d'); dg.addColorStop(1, '#070605'); g.fillStyle = dg;
-    g.beginPath(); g.moveTo(0, 106); g.lineTo(60, 102); g.quadraticCurveTo(104, 94, 148, 102); g.lineTo(W, 104); g.lineTo(W, 150); g.lineTo(0, 150); g.fill();
-    g.strokeStyle = 'rgba(255,190,110,' + (0.14 + flash * 0.25) + ')'; g.lineWidth = 1; g.beginPath(); g.moveTo(148, 102); g.lineTo(W - 20, 104); g.stroke();
-    R(g, 196, 112, 44, 6, '#0a0908'); R(g, 200, 113, 14, 3, 'rgba(255,170,80,0.5)'); R(g, 222, 113, 3, 3, 'rgba(255,170,80,0.5)');
-    R(g, 250, 104, 30, 3, '#2a2418'); R(g, 252, 103, 24, 1, '#3a3222');
-    // steering wheel (column shifter beside it)
-    g.strokeStyle = '#181512'; g.lineWidth = 5; g.beginPath(); g.ellipse(104, 115, 48, 12, 0, 0, 6.2832); g.stroke();
-    g.strokeStyle = 'rgba(255,190,120,' + (0.22 + flash * 0.3) + ')'; g.lineWidth = 1; g.beginPath(); g.ellipse(104, 113, 48, 12, 0, Math.PI * 0.85, Math.PI * 2.15); g.stroke();
-    R(g, 152, 108, 10, 2, '#18160f'); E(g, 163, 109, 2, 2, '#2a2620');
-    // Elias: head, hat, shoulders, arms out to the wheel
-    var bob = Math.sin(t * 9) * 0.4 + Math.sin(t * 2.3) * 0.5, hx = 104, hy = 92 + bob;
-    Q(g, '#3e3326', [hx - 34, hy + 36, hx - 44, hy + 27, hx - 42, hy + 21, hx - 32, hy + 26]);
-    Q(g, '#3e3326', [hx + 34, hy + 36, hx + 44, hy + 27, hx + 42, hy + 21, hx + 32, hy + 26]);
-    E(g, hx - 47, hy + 23, 4, 4, '#a07e6a'); E(g, hx + 47, hy + 23, 4, 4, '#b48c74');
-    g.strokeStyle = '#141210'; g.lineWidth = 3; g.beginPath(); g.moveTo(hx - 48, hy + 19); g.lineTo(hx - 48, hy + 27); g.moveTo(hx + 48, hy + 19); g.lineTo(hx + 48, hy + 27); g.stroke();
-    R(g, hx - 50, hy + 21, 4, 2, '#8e6e5c'); R(g, hx + 46, hy + 21, 4, 2, '#c49c84');
-    Q(g, '#3e3326', [hx - 40, 150, hx - 38, hy + 28, hx - 26, hy + 20, hx + 26, hy + 20, hx + 38, hy + 28, hx + 40, 150]);
-    Q(g, '#4a3d2e', [hx - 30, 150, hx - 30, hy + 30, hx - 22, hy + 23, hx + 22, hy + 23, hx + 30, hy + 30, hx + 30, 150]);
-    R(g, hx - 7, hy + 9, 14, 13, '#8e6e5c'); R(g, hx + 4, hy + 9, 3, 13, '#a6826c');
-    Q(g, '#382e22', [hx - 16, hy + 20, hx - 5, hy + 14, hx - 6, hy + 30, hx - 22, hy + 32]); Q(g, '#382e22', [hx + 16, hy + 20, hx + 5, hy + 14, hx + 6, hy + 30, hx + 22, hy + 32]);
-    E(g, hx, hy + 2, 13, 13, '#1b1410'); E(g, hx - 13, hy + 4, 2, 4, '#8e6e5c'); E(g, hx + 13, hy + 4, 2, 4, '#b48c74');
-    for (k = 0; k < 7; k++) R(g, hx - 10 + k * 3, hy + 10 + (k % 2), 1, 4, '#140f0c');
-    E(g, hx, hy - 7, 14, 9, '#262019'); R(g, hx - 14, hy - 6, 28, 3, '#120e0a'); E(g, hx, hy - 3, 26, 5, '#1e1914'); E(g, hx, hy - 4, 24, 3, '#2a231b'); R(g, hx - 3, hy - 16, 6, 2, '#1e1914');
-    g.strokeStyle = 'rgba(255,200,140,' + (0.22 + flash * 0.5) + ')'; g.lineWidth = 1;
-    g.beginPath(); g.ellipse(hx, hy + 2, 13, 13, 0, -0.6, 1.0); g.stroke();
-    g.beginPath(); g.ellipse(hx, hy - 3, 26, 5, 0, -0.5, 0.5); g.stroke();
-    // front bench seat, oxblood vinyl, hides everything below his shoulders
-    var sg = g.createLinearGradient(0, 134, 0, H); sg.addColorStop(0, '#3a1e18'); sg.addColorStop(0.12, '#2a1410'); sg.addColorStop(1, '#100605'); g.fillStyle = sg;
-    g.beginPath(); g.moveTo(-4, H); g.lineTo(-4, 142); g.quadraticCurveTo(2, 132, 20, 132); g.lineTo(W - 20, 132); g.quadraticCurveTo(W - 2, 132, W + 4, 142); g.lineTo(W + 4, H); g.fill();
-    for (k = 0; k < 15; k++) R(g, 14 + k * 21, 138, 1, 42, '#1a0b08');
-    R(g, 20, 136, W - 40, 1, '#1e0c09');
-    g.strokeStyle = 'rgba(255,200,140,' + (0.12 + flash * 0.35) + ')'; g.beginPath(); g.moveTo(4, 136); g.quadraticCurveTo(8, 133, 22, 133); g.lineTo(W - 22, 133); g.stroke();
-    var vg = g.createRadialGradient(160, 80, 70, 160, 90, 220); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.6)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
-    if (flash > 0) { g.fillStyle = 'rgba(255,190,110,' + (flash * 0.09) + ')'; g.fillRect(0, 0, W, H); }
+    // the car's reflection on the wet road
+    R(g, 262, 148, 6, 18, 'rgba(255,240,200,0.12)'); R(g, 55, 148, 3, 16, 'rgba(210,30,30,0.18)');
+    rain(g, t, 110, 0.28);
+    var vg = g.createRadialGradient(160, 110, 80, 160, 100, 220); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
   };
   S.bathhouse = function (g, t) { R(g, 0, 0, W, H, '#0f1818'); for (var x = 0; x < W; x += 12) R(g, x, 0, 1, 120, '#1a2828'); R(g, 0, 120, W, 60, '#0c1e22'); for (var i = 0; i < 30; i++) R(g, (hash(i) * W + Math.sin(t + i) * 6), 125 + hash(i + 1) * 50, 8, 1, '#1c3a40'); if (Math.random() < 0.2) { g.fillStyle = 'rgba(200,230,255,0.15)'; g.fillRect(0, 0, W, H); } A.P.body(g, { x: 150 }, t); };
   S.precinct = function (g, t) {
