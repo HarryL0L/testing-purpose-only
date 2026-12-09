@@ -146,7 +146,7 @@ func _build_display() -> void:
 	post_mat.set_shader_parameter("frame_tex", world_vp.get_texture())
 	post_mat.set_shader_parameter("bloom_tex", bloom_vp.get_texture())
 	post.material = post_mat; screen.add_child(post)
-	var uinode := Node2D.new(); screen.add_child(uinode); ui = Ctx.new(uinode.get_canvas_item())
+	var uinode := Node2D.new(); screen.add_child(uinode); ui = Ctx.new(uinode.get_canvas_item()); ui.text_baseline = "top"
 	var over := ColorRect.new(); over.size = Vector2(W, H); over.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	over_mat = Shaders.material(Shaders.OVERLAY); over.material = over_mat; screen.add_child(over)
 	get_viewport().size_changed.connect(_layout); _layout()

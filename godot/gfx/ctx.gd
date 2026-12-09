@@ -343,6 +343,8 @@ func drawImage(img: Variant, a: float, b: float, c := NAN, d := NAN, e := NAN, f
 	if not plain: RenderingServer.canvas_item_add_set_transform(it, Transform2D.IDENTITY)
 
 # ---------------- text ----------------
+## "alphabetic" (canvas default: y is the baseline) or "top" (y is the top edge, used by the UI layer).
+var text_baseline := "alphabetic"
 func fillText(s: String, x: float, y: float) -> void:
 	var col: Color = _fill if _fill is Color else Color.WHITE
 	col.a *= alpha
@@ -353,7 +355,7 @@ func fillText(s: String, x: float, y: float) -> void:
 	elif text_align == "right": ox = -w
 	var plain := _xf == Transform2D.IDENTITY
 	if not plain: RenderingServer.canvas_item_add_set_transform(it, _xf)
-	font.draw_string(it, Vector2(x + ox, y + font.get_ascent(font_size)), s, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, col)
+	font.draw_string(it, Vector2(x + ox, y + (font.get_ascent(font_size) if text_baseline == "top" else 0.0)), s, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, col)
 	if not plain: RenderingServer.canvas_item_add_set_transform(it, Transform2D.IDENTITY)
 
 func measureText(s: String) -> float:
