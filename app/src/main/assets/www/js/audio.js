@@ -31,7 +31,7 @@ var Sound = (function () {
     brownBuf = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate); var bd = brownBuf.getChannelData(0), last = 0;
     for (i = 0; i < bd.length; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; bd[i] = last * 3.5; }
     applyAmbient();
-    setTimeout(function () { try { ensureSteps(); } catch (e) {} }, 50);
+    setTimeout(function () { try { loadReal(); } catch (e) { ensureSteps(); } }, 50);
     // constant tape hiss
     var hiss = ac.createBufferSource(); hiss.buffer = noiseBuf; hiss.loop = true;
     var hf = ac.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 6000;
@@ -197,36 +197,58 @@ var Sound = (function () {
         add(out, g, t0, gain * (0.3 + rnd() * 0.7) * (1 - u * 0.6), 0.0004, d); }
     }
     function bubble(out, at, gain) { var f0 = 900 + rnd() * 1600, n = Math.floor(0.03 * sr), o = Math.floor(at * sr), ph = 0; for (var i = 0; i < n && o + i < out.length; i++) { var tt = i / sr, f = f0 * (1 + tt * 40); ph += 2 * Math.PI * f / sr; out[o + i] += Math.sin(ph) * Math.exp(-tt / 0.008) * gain * Math.min(1, i / 20); } }
-    function norm(a, pk) { var m = 0; for (var i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i])); if (m > 0) for (i = 0; i < a.length; i++) a[i] *= pk / m;
-      var fade = Math.floor(0.01 * sr); for (i = 0; i < fade; i++) a[a.length - 1 - i] *= i / fade; return a; }
-    var N = Math.floor(0.28 * sr), B = {};
-    function impact(out, at, hard, bodyF, gain, clickF) { // heel/toe contact: transient click + body thud
-      add(out, band(Math.floor(0.03 * sr), 'hp', clickF || 1800), at, 0.55 * hard * gain, 0.0003, 0.0025 + 0.002 * (1 - hard));
-      add(out, band(Math.floor(0.12 * sr), 'lp', bodyF, 0.8), at, 1.0 * gain, 0.0015, 0.018);
+    function normRms(a, target) { // level by loudness of the first 90 ms, not by the peak, so steps sit evenly
+      var n = Math.min(a.length, Math.floor(0.09 * sr)), e = 0; for (var i = 0; i < n; i++) e += a[i] * a[i]; var r = Math.sqrt(e / n) || 1, k = target / r, m = 0;
+      for (i = 0; i < a.length; i++) { a[i] *= k; m = Math.max(m, Math.abs(a[i])); } if (m > 0.95) for (i = 0; i < a.length; i++) a[i] *= 0.95 / m;
+      var fade = Math.floor(0.015 * sr); for (i = 0; i < fade; i++) a[a.length - 1 - i] *= i / fade; return a; }
+    function echo(a, taps) { var c = Float32Array.from(a); taps.forEach(function (tp) { var d = Math.floor(tp[0] * sr); for (var i = a.length - 1; i >= d; i--) a[i] += c[i - d] * tp[1]; }); }
+    var N = Math.floor(0.3 * sr), B = {};
+    // a shoe landing: mostly the low thud of the sole, a little mid "contact", and only a trace of click
+    function impact(out, at, gain, bodyF, midF, click, att) {
+      add(out, band(Math.floor(0.16 * sr), 'lp', bodyF, 0.9), at, 1.0 * gain, att || 0.003, 0.03);
+      add(out, band(Math.floor(0.08 * sr), 'bp', midF, 0.9), at, 0.32 * gain, 0.002, 0.012);
+      if (click) add(out, band(Math.floor(0.02 * sr), 'bp', 2400, 1.2), at, click * gain, 0.0006, 0.002);
     }
+    function scuff(out, at, gain, f) { add(out, band(Math.floor(0.12 * sr), 'bp', f, 0.7), at, gain, 0.02, 0.035); }
     var gen = {
-      wood: function (o) { var toe = 0.075 + rnd() * 0.02; impact(o, 0, 0.7, 380, 1); modes(o, 0, [[165, 0.5, 0.035], [310, 0.35, 0.03], [540, 0.25, 0.022], [870, 0.16, 0.016], [1400, 0.1, 0.01]], 0.5); impact(o, toe, 0.6, 520, 0.45); modes(o, toe, [[300, 0.3, 0.02], [560, 0.2, 0.015], [900, 0.12, 0.01]], 0.25); },
-      tile: function (o) { var toe = 0.06 + rnd() * 0.02; impact(o, 0, 1, 260, 0.6, 2600); modes(o, 0, [[1150, 0.25, 0.012], [2350, 0.15, 0.008], [3600, 0.08, 0.005]], 0.5); impact(o, toe, 1, 320, 0.3, 3000); modes(o, toe, [[1300, 0.2, 0.008]], 0.4); },
-      concrete: function (o) { var toe = 0.07 + rnd() * 0.02; impact(o, 0, 0.8, 240, 0.8, 1500); add(o, band(Math.floor(0.05 * sr), 'bp', 1100 + rnd() * 500, 0.7), 0, 0.5, 0.001, 0.012); grains(o, 0.02, 0.1, 22, 1500, 4500, 0.12, 0.002, 0.006); impact(o, toe, 0.8, 300, 0.4, 1800); },
-      soft: function (o) { var toe = 0.08 + rnd() * 0.02; add(o, band(Math.floor(0.15 * sr), 'lp', 420, 0.7), 0, 1, 0.004, 0.035); add(o, band(Math.floor(0.12 * sr), 'bp', 2800, 0.5), 0.005, 0.06, 0.01, 0.03); add(o, band(Math.floor(0.12 * sr), 'lp', 520, 0.7), toe, 0.5, 0.004, 0.025); },
-      grass: function (o) { add(o, band(Math.floor(0.12 * sr), 'lp', 220, 0.7), 0, 0.45, 0.003, 0.03); grains(o, 0, 0.14, 70, 2500, 8000, 0.5, 0.0015, 0.006); grains(o, 0.085, 0.1, 35, 3000, 9000, 0.3, 0.0015, 0.005); add(o, band(Math.floor(0.2 * sr), 'bp', 4500, 0.4), 0.01, 0.07, 0.03, 0.06); },
-      gravel: function (o) { impact(o, 0, 0.5, 220, 0.6, 1500); grains(o, 0, 0.18, 110, 1200, 5500, 0.6, 0.002, 0.008); grains(o, 0.09, 0.12, 50, 1500, 6000, 0.35, 0.002, 0.006); },
-      wet: function (o) { var toe = 0.08 + rnd() * 0.02; impact(o, 0, 0.9, 320, 0.7, 1400); add(o, band(Math.floor(0.12 * sr), 'bp', 2200 + rnd() * 1500, 0.6), 0.003, 0.6, 0.004, 0.045); grains(o, 0.01, 0.16, 30, 2500, 7000, 0.25, 0.002, 0.007);
-        for (var k = 0; k < 3; k++) bubble(o, 0.03 + rnd() * 0.15, 0.06); impact(o, toe, 0.9, 380, 0.35, 1600); add(o, band(Math.floor(0.1 * sr), 'bp', 3000, 0.6), toe, 0.3, 0.003, 0.03); },
-      metal: function (o) { var toe = 0.07 + rnd() * 0.02; impact(o, 0, 1, 300, 0.6, 2200); modes(o, 0, [[410, 0.3, 0.12], [690, 0.25, 0.1], [1130, 0.2, 0.08], [1790, 0.12, 0.06], [2650, 0.08, 0.05]], 0.35); impact(o, toe, 1, 360, 0.3, 2500); modes(o, toe, [[700, 0.2, 0.06], [1150, 0.15, 0.05]], 0.25); }
+      wood: function (o) { var toe = 0.045 + rnd() * 0.015; impact(o, 0, 1, 300, 650, 0.06); modes(o, 0.001, [[118, 0.5, 0.028], [205, 0.4, 0.024], [340, 0.25, 0.018]], 0.35); impact(o, toe, 0.38, 380, 800, 0.03); scuff(o, 0.11, 0.05, 900); },
+      tile: function (o) { var toe = 0.04 + rnd() * 0.012; impact(o, 0, 0.85, 260, 1100, 0.16, 0.0015); modes(o, 0.001, [[880, 0.12, 0.01], [1700, 0.06, 0.007]], 0.5); impact(o, toe, 0.32, 300, 1300, 0.1, 0.0015); scuff(o, 0.1, 0.04, 1600); },
+      concrete: function (o) { var toe = 0.045 + rnd() * 0.015; impact(o, 0, 0.95, 240, 900, 0.09, 0.002); grains(o, 0.005, 0.07, 14, 900, 2600, 0.06, 0.002, 0.005); impact(o, toe, 0.35, 280, 1000, 0.05); scuff(o, 0.1, 0.07, 1300); },
+      soft: function (o) { var toe = 0.05 + rnd() * 0.02; impact(o, 0, 1, 230, 420, 0, 0.006); impact(o, toe, 0.35, 260, 480, 0, 0.006); scuff(o, 0.09, 0.025, 1500); },
+      grass: function (o) { impact(o, 0, 0.7, 200, 450, 0, 0.008); grains(o, 0.004, 0.19, 55, 1400, 4800, 0.16, 0.003, 0.012); add(o, band(Math.floor(0.25 * sr), 'bp', 2600, 0.5), 0.01, 0.12, 0.04, 0.07); },
+      gravel: function (o) { impact(o, 0, 0.8, 220, 600, 0.02, 0.004); grains(o, 0.002, 0.16, 75, 700, 3200, 0.3, 0.003, 0.01); grains(o, 0.06, 0.12, 30, 900, 3500, 0.18, 0.003, 0.008); },
+      wet: function (o) { var toe = 0.05 + rnd() * 0.015; impact(o, 0, 0.9, 260, 800, 0.05, 0.003); add(o, band(Math.floor(0.14 * sr), 'bp', 1400 + rnd() * 700, 0.6), 0.004, 0.28, 0.006, 0.05); grains(o, 0.02, 0.14, 16, 1200, 3500, 0.07, 0.003, 0.009);
+        for (var k = 0; k < 2; k++) bubble(o, 0.05 + rnd() * 0.12, 0.018); impact(o, toe, 0.3, 300, 900, 0.03); },
+      metal: function (o) { var toe = 0.045 + rnd() * 0.015; impact(o, 0, 0.9, 260, 900, 0.1); modes(o, 0.001, [[410, 0.2, 0.09], [690, 0.15, 0.07], [1130, 0.1, 0.05], [1790, 0.05, 0.04]], 0.35); impact(o, toe, 0.3, 300, 1000, 0.06); }
     };
-    (only ? [only] : Object.keys(gen)).forEach(function (k) { B[k] = []; for (var v = 0; v < 5; v++) { var o = new Float32Array(N); gen[k](o); biq(o, 'hp', 45); B[k].push(norm(o, 0.95)); } });
+    var LPF = { wood: 2600, tile: 4200, concrete: 3400, soft: 1500, grass: 5000, gravel: 4500, wet: 4000, metal: 4500 };
+    var ECHO = { tile: [[0.011, 0.22], [0.019, 0.14], [0.033, 0.08]], concrete: [[0.013, 0.16], [0.027, 0.08]], wood: [[0.012, 0.1]], metal: [[0.015, 0.15], [0.029, 0.08]] };
+    (only ? [only] : Object.keys(gen)).forEach(function (k) { B[k] = []; for (var v = 0; v < 5; v++) { var o = new Float32Array(N); gen[k](o); biq(o, 'lp', LPF[k], 0.6); biq(o, 'lp', LPF[k] * 1.3, 0.6); biq(o, 'hp', 50); if (ECHO[k]) echo(o, ECHO[k]); B[k].push(normRms(o, 0.18)); } });
     return B;
   }
-  var STEPS = null, STEPG = { wood: 0.31, tile: 0.29, concrete: 0.29, soft: 0.32, grass: 0.4, gravel: 0.24, wet: 0.31, metal: 0.26 }, lastV = {};
+  var STEPS = null, STEPG = { wood: 0.22, tile: 0.2, concrete: 0.25, soft: 0.17, grass: 0.27, gravel: 0.2, wet: 0.26, metal: 0.19 }, lastV = {}, stepBus = null, stepRev = null;
+  var SPACE = { hard: 0.45, room: 0.25, soft: 0.1, out: 0.04 };
+  function stepSpace(sp) { if (stepRev) stepRev.gain.setTargetAtTime(SPACE[sp] === undefined ? 0.2 : SPACE[sp], ac.currentTime, 0.3); }
   var SURFS = ['wood', 'tile', 'concrete', 'soft', 'grass', 'gravel', 'wet', 'metal'];
+  // real footstep recordings (js/stepdata.js), decoded once; the synthesised bank is only a fallback
+  var REAL = {}, realFailed = false;
+  function loadReal() {
+    var D = window.STEPDATA; if (!D) { realFailed = true; ensureSteps(); return; }
+    SURFS.forEach(function (k) { (D[k] || []).forEach(function (b64) {
+      var bin = atob(b64), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      var ok = function (buf) { (REAL[k] = REAL[k] || []).push(buf); }, bad = function () { if (!realFailed) { realFailed = true; ensureSteps(); } };
+      try { var pr = ac.decodeAudioData(u.buffer, ok, bad); if (pr && pr.catch) pr.catch(bad); } catch (e) { bad(); }
+    }); });
+  }
   function ensureSurface(k) { STEPS = STEPS || {}; if (STEPS[k]) return; var raw = makeStepBank(ac.sampleRate, null, k); STEPS[k] = raw[k].map(function (a) { var b = ac.createBuffer(1, a.length, ac.sampleRate); b.getChannelData(0).set(a); return b; }); }
   function ensureSteps() { var i = 0; (function next() { if (i >= SURFS.length) return; ensureSurface(SURFS[i++]); setTimeout(next, 120); })(); }
   function playStep(t, surf, run) {
-    if (SURFS.indexOf(surf) < 0) surf = 'concrete'; ensureSurface(surf);
-    var list = STEPS[surf], v = Math.floor(Math.random() * list.length); if (v === lastV[surf]) v = (v + 1) % list.length; lastV[surf] = v;
-    var src = ac.createBufferSource(), g = ac.createGain(); src.buffer = list[v]; src.playbackRate.value = (run ? 1.04 : 0.96) + Math.random() * 0.1;
-    g.gain.value = (STEPG[surf] || 0.4) * (run ? 1.3 : 1) * (0.8 + Math.random() * 0.35); src.connect(g); g.connect(sfxBus); src.start(t);
+    if (SURFS.indexOf(surf) < 0) surf = 'concrete';
+    var list = REAL[surf]; if (!list || list.length < 2) { ensureSurface(surf); list = STEPS[surf]; }
+    var v = Math.floor(Math.random() * list.length); if (v === lastV[surf]) v = (v + 1) % list.length; lastV[surf] = v;
+    if (!stepBus) { stepBus = ac.createGain(); var lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000; lp.Q.value = 0.5; stepBus.connect(lp); lp.connect(sfxBus); stepRev = ac.createGain(); stepRev.gain.value = 0.2; stepBus.connect(stepRev); stepRev.connect(revSend); stepSpace(ambWant.space); }
+    var src = ac.createBufferSource(), g = ac.createGain(); src.buffer = list[v]; src.playbackRate.value = (run ? 1.02 : 0.93) + Math.random() * 0.12;
+    g.gain.value = (STEPG[surf] || 0.4) * (run ? 1.25 : 1) * (0.85 + Math.random() * 0.25); src.connect(g); g.connect(stepBus); src.start(t);
     if (surf === 'wood' && Math.random() < 0.08) creak(t + 0.04, 0.25 + Math.random() * 0.2, 170 + Math.random() * 100, 0.018);
   }
   // ---- SFX ----
@@ -289,7 +311,7 @@ var Sound = (function () {
     var map = { rain: ambWant.rain, rainLow: ambWant.rain, wind: ambWant.wind, water: ambWant.water, fire: ambWant.fire, hum: ambWant.hum };
     Object.keys(map).forEach(function (k) { var a = amb[k]; a.g.gain.cancelScheduledValues(now); a.g.gain.setValueAtTime(Math.max(0.0001, a.g.gain.value), now); a.g.gain.linearRampToValueAtTime(map[k] ? a.peak * (typeof map[k] === 'number' ? map[k] : 1) : 0.0001, now + 1.2); });
   }
-  function ambient(o) { ambWant = o || {}; applyAmbient(); }
+  function ambient(o) { ambWant = o || {}; applyAmbient(); if (stepRev) stepSpace(ambWant.space); }
   function ambEvents(t) { // called from the scheduler every beat
     if (ambWant.fire && Math.random() < 0.7) for (var k = 0; k < 2; k++) burst(t + Math.random() * 0.25, 0.006 + Math.random() * 0.012, 0.05 + Math.random() * 0.1, 'bandpass', 1800 + Math.random() * 3500, 0, 2, ambBus);
     if (ambWant.drip && Math.random() < 0.06) { var o = ac.createOscillator(), g = ac.createGain(), f0 = 900 + Math.random() * 900; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 2.2, t + 0.05); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.05, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08); o.connect(g); g.connect(ambBus); g.connect(revSend); o.start(t); o.stop(t + 0.1); }
@@ -300,5 +322,5 @@ var Sound = (function () {
   function sfx(name, a) { if (!ac || !SFX[name]) return; try { SFX[name](ac.currentTime + 0.01, a); } catch (e) {} }
   function setVol(m, s) { vol.music = m; vol.sfx = s; if (music) { music.gain.value = m; sfxBus.gain.value = s; ambBus.gain.value = s; } }
   function suspend(b) { if (!ac) return; if (b) ac.suspend(); else ac.resume(); }
-  return { _sfx: function () { return SFX; }, _bank: makeStepBank, init: init, mood: setMood, sfx: sfx, ambient: ambient, setVol: setVol, vol: vol, suspend: suspend, get mood_() { return mood; } };
+  return { _sfx: function () { return SFX; }, _real: REAL, _bank: makeStepBank, init: init, mood: setMood, sfx: sfx, ambient: ambient, setVol: setVol, vol: vol, suspend: suspend, get mood_() { return mood; } };
 })();

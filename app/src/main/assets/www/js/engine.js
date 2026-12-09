@@ -202,7 +202,8 @@ var G = (function () {
     var th = Art.TH[room.theme] || {}, props = (room.props || []).concat(room.objs || []), has2 = function (k) { return props.some(function (p) { return p.k === k; }); };
     return {
       rain: !!room.rain && (th.out ? 1 : 0.45), wind: !!th.out, water: ['lake', 'lakeside', 'dawn'].indexOf(room.theme) >= 0 || has2('dock') || has2('tank'),
-      fire: has2('fire'), hum: has2('monitors') || room.theme === 'freezer' || has2('tv') ? 1 : false, drip: ['bath', 'water', 'freezer'].indexOf(room.theme) >= 0
+      fire: has2('fire'), hum: has2('monitors') || room.theme === 'freezer' || has2('tv') ? 1 : false, drip: ['bath', 'water', 'freezer'].indexOf(room.theme) >= 0,
+      space: th.out ? 'out' : ({ tile: 'hard', concrete: 'hard', wood: 'room', soft: 'soft' })[SURF[room.theme]] || 'room'
     };
   }
   G.surfaceAt = surfaceAt;
