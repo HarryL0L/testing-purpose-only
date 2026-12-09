@@ -28,6 +28,7 @@ var Art = (function () {
     forest: { out: 'trees', sky1: '#030504', sky2: '#0e1612', ground: '#131611', gl: '#1a1e17' },
     fair: { out: 'fair', sky1: '#07050a', sky2: '#1c1220', ground: '#17141a', gl: '#201c23' },
     lake: { out: 'lake', sky1: '#04050a', sky2: '#121a26', ground: '#141512', gl: '#1c1d19' },
+    lakeside: { out: 'lakeside', sky1: '#070912', sky2: '#1c2438', ground: '#0e160e', gl: '#18241a' },
     dawn: { out: 'lake', sky1: '#2a3046', sky2: '#9a6a5a', ground: '#2a2a24', gl: '#33332c' }
   };
   A.TH = TH;
@@ -147,8 +148,111 @@ var Art = (function () {
     g.fillStyle = shade(col, 0.25); for (i = 1; i < 4; i++) g.fillRect(Math.round(x + w * i / 4), Math.round(ry + 3), 1, Math.round(by - ry - 3));
   };
 
+  // ---------------- moonlit lakeside ----------------
+  var HMOON = {}, CLOUDS = null, LSKY = null, LSG = null, LHZ = 98;
+  function halfMoonSprite(r) {
+    if (HMOON[r]) return HMOON[r];
+    var n = r * 2 + 2, c = document.createElement('canvas'); c.width = c.height = n; var cg = c.getContext('2d'), id = cg.createImageData(n, n), d = id.data;
+    var cr = [[0.35, -0.25, 0.26], [0.5, 0.3, 0.18], [0.15, 0.45, 0.15], [0.2, -0.55, 0.12], [-0.3, 0.1, 0.25]];
+    for (var py = 0; py < n; py++) for (var px = 0; px < n; px++) {
+      var u = (px + 0.5 - n / 2) / r, v = (py + 0.5 - n / 2) / r, dd = u * u + v * v; if (dd > 1) continue;
+      var lit = Math.max(0, Math.min(1, (u + 0.06) / 0.14)), b = 0.95 - dd * 0.3;
+      var mare = Math.sin(u * 3.4 + 0.6) * Math.cos(v * 2.6 - 0.8) + Math.sin(u * 6.1 - v * 3.3) * 0.35; if (mare > 0.4) b -= 0.17; else if (mare > 0.2) b -= 0.07;
+      for (var k = 0; k < cr.length; k++) { var dx = u - cr[k][0], dy = v - cr[k][1], q = Math.sqrt(dx * dx + dy * dy) / cr[k][2]; if (q < 0.7) b -= 0.12; else if (q < 1 && dx - dy > 0) b += 0.06; }
+      b = b * lit + 0.07 * (1 - lit); var o = (py * n + px) * 4;
+      d[o] = 222 * b; d[o + 1] = 218 * b; d[o + 2] = 196 * b + 6 * (1 - lit); d[o + 3] = lit > 0 ? 255 : 150;
+    }
+    cg.putImageData(id, 0, 0); return (HMOON[r] = c);
+  }
+  function makeClouds() {
+    CLOUDS = [];
+    for (var ci = 0; ci < 5; ci++) {
+      var w = 80 + ci * 14, h = 26 + (ci % 3) * 4, c = document.createElement('canvas'); c.width = w; c.height = h; var cg = c.getContext('2d'), id = cg.createImageData(w, h), d = id.data;
+      var blobs = []; for (var b = 0; b < 14; b++) { var bx = 10 + hash(ci * 31 + b) * (w - 20), r = 5 + hash(ci * 17 + b * 3) * 9 * (1 - Math.abs(bx / w - 0.5)); blobs.push([bx, h - 6 - r * 0.7 - hash(b + ci) * 4, r]); }
+      function dens(x, y) { var s2 = 0; for (var j = 0; j < blobs.length; j++) { var dx = x - blobs[j][0], dy = (y - blobs[j][1]) * 1.3, q = 1 - Math.sqrt(dx * dx + dy * dy) / blobs[j][2]; if (q > 0) s2 += q; } return s2 * (y > h - 5 ? (h - y) / 5 : 1); }
+      for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+        var de = dens(x, y); if (de <= 0.02) continue;
+        var lit = Math.max(0, Math.min(1, (de - dens(x + 2, y - 3)) * 2.2)), base = 0.45 + 0.25 * (1 - y / h), o = (y * w + x) * 4;
+        d[o] = 30 * base + 110 * lit; d[o + 1] = 36 * base + 112 * lit; d[o + 2] = 52 * base + 120 * lit; d[o + 3] = Math.min(1, de * 1.3) * 225;
+      }
+      cg.putImageData(id, 0, 0); CLOUDS.push(c);
+    }
+  }
+  function lakeSky(g, cam, t) {
+    sky(g, '#070912', '#1c2438', 0, LHZ);
+    for (var i = 0; i < 40; i++) { var sx = (hash(i * 3.7) * W * 1.3 - cam * 0.02) % W, sy = hash(i * 5.1) * (LHZ - 30); if (Math.sin(t * (1 + hash(i)) + i) > -0.3) R(g, sx, sy, 1, 1, 'rgba(210,215,230,' + (0.25 + hash(i) * 0.5) + ')'); }
+    var mx = 236 - cam * 0.03, my = 30;
+    var gr = g.createRadialGradient(mx + 3, my, 6, mx, my, 70); gr.addColorStop(0, 'rgba(190,200,220,0.28)'); gr.addColorStop(0.3, 'rgba(120,140,170,0.1)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(mx - 70, my - 70, 140, 140);
+    var sp = halfMoonSprite(10); g.drawImage(sp, Math.round(mx - sp.width / 2), Math.round(my - sp.height / 2));
+    if (!CLOUDS) makeClouds();
+    for (i = 0; i < 6; i++) { var cl = CLOUDS[i % 5], span = W + cl.width * 2, cx = ((hash(i * 9) * span + t * (1.5 + i * 0.5) - cam * (0.05 + i * 0.01)) % span + span) % span - cl.width, cy = 8 + hash(i * 4) * 40; g.globalAlpha = 0.75 + 0.2 * hash(i); g.drawImage(cl, Math.round(cx), Math.round(cy)); }
+    g.globalAlpha = 1;
+    // far shore: hills and treeline
+    g.fillStyle = '#0a0d14'; g.beginPath(); g.moveTo(0, LHZ); for (var x = 0; x <= W; x += 6) g.lineTo(x, LHZ - 10 - Math.sin((x + cam * 0.06) * 0.018) * 7 - Math.sin((x + cam * 0.06) * 0.051) * 3); g.lineTo(W, LHZ); g.fill();
+    trees(g, cam * 0.1, LHZ + 1, '#06080c', 91, 0.36);
+    R(g, 0, LHZ - 1, W, 2, '#05070a');
+  }
+  function lakeside(g, room, cam, t) {
+    if (!LSKY) { LSKY = document.createElement('canvas'); LSKY.width = W; LSKY.height = LHZ; LSG = LSKY.getContext('2d'); }
+    lakeSky(LSG, cam, t); g.drawImage(LSKY, 0, 0);
+    // water down to the bank
+    var wg = g.createLinearGradient(0, LHZ, 0, H); wg.addColorStop(0, '#0e1626'); wg.addColorStop(1, '#04070c'); g.fillStyle = wg; g.fillRect(0, LHZ, W, H - LHZ);
+    // mirrored sky: moon, clouds and treeline, broken up by ripples and rain
+    var depth = H - LHZ;
+    for (var y = LHZ + 1; y < H; y++) {
+      var k = (y - LHZ) / depth, sy = LHZ - 2 - (y - LHZ) * 2.6; if (sy < 0) break;
+      var dx = Math.sin(t * 1.4 + y * 0.55) * (0.4 + k * 2.6) + Math.sin(t * 7 + y * 2.1) * 0.5 * k;
+      g.globalAlpha = 0.6 * (1 - k * 0.5); g.drawImage(LSKY, 0, Math.floor(sy), W, 1, Math.round(dx), y, W, 1);
+    }
+    g.globalAlpha = 1; g.fillStyle = 'rgba(8,16,32,0.32)'; g.fillRect(0, LHZ, W, H - LHZ);
+    // the reflected half moon, stretched and torn by ripples
+    var mx = 236 - cam * 0.03, msp = halfMoonSprite(10), mry = LHZ + (LHZ - 2 - 30) / 2.6;
+    g.globalCompositeOperation = 'lighter';
+    for (var r2 = -9; r2 <= 9; r2++) {
+      var srow = 11 - r2, yy = Math.round(mry + r2 * 0.75 * 1.6), wob = Math.sin(t * 2.2 + r2 * 1.3) * 1.6 + Math.sin(t * 6 + r2 * 3.1) * 0.7;
+      if (Math.sin(t * 4 + r2 * 2.7) < -0.75) continue;
+      g.globalAlpha = 0.55 - Math.abs(r2) * 0.025; g.drawImage(msp, 0, srow, msp.width, 1, Math.round(mx - msp.width / 2 + wob), yy, msp.width + 1, 1);
+    }
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    var rg2 = g.createRadialGradient(mx, mry, 2, mx, mry, 30); rg2.addColorStop(0, 'rgba(170,185,210,0.14)'); rg2.addColorStop(1, 'rgba(0,0,0,0)'); g.save(); g.translate(mx, mry); g.scale(1.6, 0.4); g.translate(-mx, -mry); g.fillStyle = rg2; g.fillRect(mx - 30, mry - 30, 60, 60); g.restore();
+    for (var j = 0; j < 60; j++) { var tf = Math.floor(t * 6 + hash(j) * 6), gy = LHZ + 2 + Math.floor(hash(j * 3.1) * (H - LHZ - 2)), kk = (gy - LHZ) / (H - LHZ), gw = 1 + hash(j * 7 + tf) * (2 + kk * 8), ga = (0.55 - kk * 0.4) * hash(j * 11 + tf);
+      if (ga > 0.08) { g.fillStyle = 'rgba(225,228,210,' + ga + ')'; g.fillRect(Math.round(mx + (hash(j * 5 + tf) - 0.5) * (4 + kk * 26) + Math.sin(t * 1.4 + gy * 0.55) * 2), gy, Math.max(1, Math.round(gw)), 1); } }
+    // rain rings on the water
+    for (j = 0; j < 26; j++) {
+      var cyc = t * 0.8 + hash(j * 7), ph = cyc % 1, gen = Math.floor(cyc), rx = hash(j * 13 + gen * 3.3) * W, ry = LHZ + 3 + hash(j * 5 + gen * 1.7) * (H - LHZ - 4), rr = 1 + ph * (3 + (ry - LHZ) * 0.09);
+      g.strokeStyle = 'rgba(170,185,210,' + ((1 - ph) * 0.45) + ')'; g.lineWidth = 1; g.beginPath(); g.ellipse(rx, ry, rr, rr * 0.28, 0, 0, 6.2832); g.stroke();
+      if (ph < 0.12) R(g, rx, ry - 2, 1, 2, 'rgba(200,210,230,0.6)');
+    }
+    // grassy bank (only up to room.shore), world space
+    var shore = room.shore === undefined ? 1e9 : room.shore;
+    g.save(); g.translate(-Math.round(cam), 0);
+    var bx1 = Math.min(cam + W + 10, shore);
+    if (bx1 > cam - 10) {
+      g.fillStyle = '#121a10'; g.beginPath(); g.moveTo(cam - 10, 141); for (var x = cam - 10; x <= bx1; x += 4) g.lineTo(x, 140 + Math.sin(x * 0.11) * 1.2); g.lineTo(bx1 + 6, 150); g.lineTo(bx1 + 10, H); g.lineTo(cam - 10, H); g.closePath(); g.fill();
+      var bg2 = g.createLinearGradient(0, 140, 0, H); bg2.addColorStop(0, 'rgba(30,44,28,0.6)'); bg2.addColorStop(1, 'rgba(0,0,0,0.5)'); g.fillStyle = bg2; g.fillRect(cam - 10, 140, bx1 - cam + 20, H - 140);
+      R(g, cam - 10, 141, bx1 - cam + 10, 1, '#1e2a1c');
+      var x0 = Math.floor((cam - 10) / 3) * 3;
+      for (x = x0; x < bx1; x += 3) {
+        var hh = hash(x * 0.37), n2 = 1 + (hh > 0.5 ? 1 : 0);
+        for (var b = 0; b < n2; b++) {
+          var gx = x + hash(x + b * 7) * 3, gyb = 141 + hash(x * 1.9 + b) * 37, gh = 3 + hash(x * 2.3 + b) * (gyb < 150 ? 9 : 6), sw = Math.sin(t * 1.6 + gx * 0.2) * 1.2 + Math.sin(t * 4 + gx) * 0.3, lit = hash(x + b * 3) > 0.6;
+          g.strokeStyle = lit ? '#3a4c36' : (hash(gx) > 0.5 ? '#1c2a1a' : '#24321e'); g.lineWidth = 1; g.beginPath(); g.moveTo(gx, gyb); g.quadraticCurveTo(gx + sw * 0.3, gyb - gh * 0.6, gx + sw, gyb - gh); g.stroke();
+        }
+      }
+      // cattails / reeds at the water's edge
+      for (x = Math.floor((cam - 20) / 37) * 37; x < bx1 - 6; x += 37) {
+        if (hash(x * 0.7) < 0.35) continue;
+        for (b = 0; b < 4; b++) { var rxx = x + b * 3 + hash(x + b) * 2, rh = 16 + hash(x * 3 + b) * 12, rs = Math.sin(t * 1.2 + rxx * 0.15) * 2.2;
+          g.strokeStyle = '#1a2416'; g.beginPath(); g.moveTo(rxx, 145); g.quadraticCurveTo(rxx + rs * 0.4, 145 - rh * 0.6, rxx + rs, 145 - rh); g.stroke();
+          if (b % 2 === 0) { g.fillStyle = '#2a1c12'; g.save(); g.translate(rxx + rs * 0.92, 145 - rh * 0.92); g.rotate(rs * 0.06); g.fillRect(-1, -3, 2.5, 6); g.restore(); }
+          g.strokeStyle = '#223020'; g.beginPath(); g.moveTo(rxx, 145); g.quadraticCurveTo(rxx - 3, 140, rxx - 5 + rs * 0.5, 132 + b); g.stroke(); }
+      }
+    }
+    g.restore();
+  }
   A.drawRoomBG = function (g, room, cam, t) {
-    var th = TH[room.theme] || TH.apartment;
+    var th = TH[room.theme] || TH.apartment; A.cam = cam;
+    if (th.out === 'lakeside') { lakeside(g, room, cam, t); return; }
     if (th.out) {
       sky(g, th.sky1, th.sky2, 0, WALLB);
       if (room.theme === 'dawn') { var gr = g.createRadialGradient(240, 135, 2, 240, 135, 90); gr.addColorStop(0, 'rgba(255,200,140,0.6)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, WALLB); }
@@ -609,7 +713,7 @@ var Art = (function () {
   P.lightrect = function () {};
   L.lightrect = function (p) { return { x: p.x, y: p.y || 80, r: p.r || 60, a: p.a || 0.6, c: p.c || 'warm' }; };
 
-  var SHW = { desk: 46, sofa: 56, bed: 58, cabinet: 18, shelf: 32, fridge: 20, barrel: 16, tv: 22, car: 76, hbed: 48, safe: 26, hide: 24, console: 52, dollhouse: 24, clock: 16, booth: 26, carousel: 104, projector: 24, lamp: 10, sink: 20, tub: 46, chair: 12, wheelchair: 14, cabin: 64, switchbox: 0 };
+  var SHW = { bench: 36, desk: 46, sofa: 56, bed: 58, cabinet: 18, shelf: 32, fridge: 20, barrel: 16, tv: 22, car: 76, hbed: 48, safe: 26, hide: 24, console: 52, dollhouse: 24, clock: 16, booth: 26, carousel: 104, projector: 24, lamp: 10, sink: 20, tub: 46, chair: 12, wheelchair: 14, cabin: 64, switchbox: 0 };
   A.propShadow = function (g, p) {
     var w = SHW[p.k]; if (p.k === 'crate') w = (p.s || 16) + 2; if (p.k === 'table' || p.k === 'tapeshelf' || p.k === 'tank') w = (p.w || 30) + 2;
     if (!w) return; var cx = p.x + w / 2 - 1;
@@ -667,6 +771,12 @@ var Art = (function () {
   A.facadeLight = function (o) { return { x: o.x + 11, y: 86, r: 44, a: 0.85, c: 'warm', shaft: 'down', flick: o.lock === 'never' }; };
   A.FACADE = { street: 'brick', forest: 'wood', fair: 'tent', lake: 'wood', dawn: 'wood' };
   A.P = P; A.L = L;
+  L.moonglow = function () { var c = A.cam || 0; return { x: c + 236 - c * 0.03, y: 30, r: 130, a: 0.7, c: 'cool', nohalo: true }; };
+  P.moonglow = function () {};
+  P.lantern = function (g, p, t) { var y = p.y || 128; R(g, p.x, y - 6, 1, 6, '#1a1410'); R(g, p.x - 3, y, 7, 9, '#2a2016'); R(g, p.x - 2, y + 1, 5, 7, p.off ? '#2a2418' : '#ffcf7a'); R(g, p.x - 3, y + 4, 7, 1, '#2a2016'); R(g, p.x - 2, y - 1, 5, 1, '#3a2c1c'); };
+  L.lantern = function (p) { return p.off ? null : { x: p.x, y: (p.y || 128) + 4, r: 46, a: 0.85, c: 'warm', flick: true }; };
+  P.bench = function (g, p) { var x = p.x; R(g, x, 136, 34, 3, '#2a1e14'); R(g, x, 136, 34, 1, '#3e2e20'); R(g, x, 128, 34, 2, '#241a12'); R(g, x, 124, 34, 2, '#241a12'); R(g, x + 3, 124, 2, 26, '#1a120c'); R(g, x + 29, 124, 2, 26, '#1a120c'); R(g, x + 3, 139, 2, 11, '#1a120c'); R(g, x + 29, 139, 2, 11, '#1a120c'); };
+  P.signpost = function (g, p) { var x = p.x; R(g, x + 9, 110, 2, 40, '#1e160e'); R(g, x, 104, 22, 12, '#3a2c1c'); R(g, x + 1, 105, 20, 1, '#4e3c28'); R(g, x + 3, 108, 16, 1, '#1a120a'); R(g, x + 3, 111, 12, 1, '#1a120a'); };
   A.drawProp = function (g, p, t) { var f = P[p.k]; if (f) f(g, p, t); };
   A.propLight = function (p, t) { var f = L[p.k]; return f ? f(p, t) : null; };
 

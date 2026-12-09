@@ -477,7 +477,23 @@ CHAPTERS.push({
       props: [{ k: 'dock', x: 220, w: 200, y: 148, water: true }, { k: 'boat', x: 330, y: 158 }],
       objs: [
         PATH(10, 'camp', 590, 'Back to the cabins'),
+        PATH(180, 'shore', 40, 'Lakeshore path'),
         { k: 'door', x: 120, w: 22, label: 'Boathouse padlock', use: [{ if: 'bh', then: [{ goto: 'bhin', x: 40 }], else: [{ puzzle: { type: 'sequence', title: 'PADLOCK', hint: 'A brass lock with six animal tumblers. Camp kids made it.', symbols: ['BEAR', 'WOLF', 'OWL', 'HAWK', 'FOX', 'DEER'], answer: [0, 2, 4, 5], wrongMsg: 'IT STAYS SHUT' }, ok: [{ set: 'bh' }, 'The padlock falls into the mud.', { goto: 'bhin', x: 40 }] }] }] }
+      ]
+    },
+    shore: {
+      name: 'The main dock', theme: 'lakeside', w: 600, dark: 0.42, rain: true, music: 'memory', shore: 330,
+      props: [{ k: 'moonglow', x: 0 }, { k: 'signpost', x: 112 }, { k: 'bench', x: 200 }, { k: 'dock', x: 330, w: 270, y: 148 }, { k: 'boat', x: 400, y: 160 }, { k: 'lantern', x: 572, y: 122 }],
+      objs: [
+        PATH(10, 'boathouse', 180, 'Back to the boathouse'),
+        { x: 108, w: 30, label: 'Sign', use: ['MAIN DOCK — NO SWIMMING AFTER DARK. LIFEGUARD ON DUTY 9 TO 5.', 'Someone has scratched out DARK and carved MOON above it. A child\'s letters. Deep ones.'] },
+        { x: 200, w: 34, label: 'Bench', use: ['A bench facing the water. The counselors sat here with their bottle in a paper bag.', 'The slats are soft with rot. The rain beads on them like sweat.'] },
+        { x: 290, w: 24, label: 'Cattails', use: ['Cattails, as tall as a seven-year-old. They hiss against each other when the wind turns.', 'For a second it sounds like somebody whispering my name. My old name. Eli.'] },
+        { x: 520, w: 36, label: 'End of the dock', use: [
+          'The end of the main dock. Where the sheriff\'s report says I was standing.', 'Half a moon tonight. Half in the sky, half in the water. The rain keeps breaking the lower half apart and putting it back together.',
+          'Clara wanted to see the moon on the water. This is what she saw. This is the last thing she saw.',
+          { if: 'shore', then: ['The water is very still between the raindrops. I don\'t look down for long.'], else: [{ sfx: 'splash' }, { shake: 0.3 }, 'Something breaks the surface under the boards—', '...a fish. Only a fish. My heart doesn\'t believe it.', { set: 'shore' }] }
+        ] }
       ]
     },
     bhin: {

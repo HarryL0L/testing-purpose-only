@@ -603,6 +603,7 @@ var G = (function () {
         gr.addColorStop(0, 'rgba(' + (LCOL[l.c] || LCOL.warm) + ',0.10)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(lx - l.r, l.y - l.r, l.r * 2, l.r * 2);
         var col = LCOL[l.c] || LCOL.warm, la = Math.min(1, l.a);
         // halo / bloom at the source
+        if (l.nohalo) return;
         var hr = 6 + l.r * 0.14, hg = g.createRadialGradient(lx, l.y, 0, lx, l.y, hr); hg.addColorStop(0, 'rgba(' + col + ',' + (0.55 * la) + ')'); hg.addColorStop(1, 'rgba(' + col + ',0)'); g.fillStyle = hg; g.fillRect(lx - hr, l.y - hr, hr * 2, hr * 2);
         if (G.save.fx !== false && la > 0.5) { var sw = 10 + l.r * 0.7, sg2 = g.createLinearGradient(lx - sw, 0, lx + sw, 0); sg2.addColorStop(0, 'rgba(120,150,255,0)'); sg2.addColorStop(0.5, 'rgba(' + col + ',' + (0.22 * la) + ')'); sg2.addColorStop(1, 'rgba(120,150,255,0)'); g.fillStyle = sg2; g.fillRect(lx - sw, l.y - 0.5, sw * 2, 1); }
         // volumetric beam
@@ -632,7 +633,7 @@ var G = (function () {
     if (room.tint) { g.fillStyle = room.tint; g.fillRect(0, 0, W, H); }
   }
   // ---- mirror reflections on the floor (wet streets, tiles, polished boards) ----
-  var REFL = { street: [0.5, 1.4], forest: [0.18, 1.0], fair: [0.38, 1.2], lake: [0.5, 1.6], dawn: [0.45, 1.4],
+  var REFL = { lakeside: [0.42, 1.6], street: [0.5, 1.4], forest: [0.18, 1.0], fair: [0.38, 1.2], lake: [0.5, 1.6], dawn: [0.45, 1.4],
     bath: [0.42, 0], freezer: [0.4, 0], asylum: [0.3, 0], mirror: [0.6, 0], clinic: [0.26, 0], water: [0.4, 1.0], void: [0.45, 0.5],
     apartment: [0.16, 0], office: [0.2, 0], tower: [0.12, 0], radio: [0.12, 0], cinema: [0.16, 0], warehouse: [0.16, 0], archive: [0.12, 0], memory: [0.16, 0] };
   var rc, rcg, RSRC = 58, RDST = H - FLOOR;
@@ -644,18 +645,19 @@ var G = (function () {
     if (base <= 0) return;
     if (!rc) { rc = document.createElement('canvas'); rc.width = W; rc.height = RSRC; rcg = rc.getContext('2d'); }
     rcg.clearRect(0, 0, W, RSRC); rcg.drawImage(buf, 0, FLOOR - RSRC, W, RSRC, 0, 0, W, RSRC);
-    var step = RSRC / RDST;
+    var step = RSRC / RDST, rx0 = room.shore !== undefined ? Math.max(0, Math.min(W, Math.round(room.shore - cam))) : 0;
+    if (rx0 >= W) return;
     for (var i = 0; i < RDST; i++) {
       var k = i / RDST, sy = RSRC - 1 - i * step, a = Math.min(0.75, base * (1 - k * 0.85));
       var dx = amp ? Math.sin(t * 1.7 + i * 0.85) * amp * (0.3 + k) + (room.rain ? Math.sin(t * 9 + i * 2.3) * 0.6 : 0) : 0;
-      g.globalAlpha = a; g.drawImage(rc, 0, Math.max(0, sy - step + 1), W, step, Math.round(dx), FLOOR + i, W, 1);
+      g.globalAlpha = a; g.drawImage(rc, rx0, Math.max(0, sy - step + 1), W - rx0, step, rx0 + Math.round(dx), FLOOR + i, W - rx0, 1);
     }
     g.globalAlpha = 1;
     // long broken light streaks on wet ground
     if (wet && dark > 0) {
       g.globalCompositeOperation = 'lighter';
       lights.forEach(function (l) {
-        if (l.y > 140 || l.a < 0.4) return;
+        if (l.y > 140 || l.a < 0.4 || l.nohalo || l.x - cam + sx < rx0) return;
         var col = LCOL[l.c] || LCOL.warm, lx = l.x - cam + sx, w0 = 1.5 + l.r * 0.05;
         for (var j = 0; j < RDST; j++) {
           var kk = j / RDST, aa = 0.26 * Math.min(1, l.a) * (1 - kk) * (0.75 + 0.25 * Math.sin(j * 0.7 + t * 3 + l.x));
@@ -667,7 +669,7 @@ var G = (function () {
       g.globalCompositeOperation = 'source-over';
     }
     // a thin specular line where floor meets wall
-    g.fillStyle = 'rgba(200,210,230,' + (0.05 + base * 0.12) + ')'; g.fillRect(0, FLOOR, W, 1);
+    g.fillStyle = 'rgba(200,210,230,' + (0.05 + base * 0.12) + ')'; g.fillRect(rx0, FLOOR, W - rx0, 1);
     // ground mist outdoors
     if (Art.TH[room.theme].out || room.fog) {
       for (var m = 0; m < 6; m++) {
