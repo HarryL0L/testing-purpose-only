@@ -62,13 +62,22 @@ var G = (function () {
 
   // ---------------- display ----------------
   function resize() {
+    // the backing canvas is capped at ~3x the 320x180 game image: full phone resolution
+    // (often 2400x1080) made every post-effect pass several times more expensive for no visible gain
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    cv.width = Math.floor(innerWidth * dpr); cv.height = Math.floor(innerHeight * dpr);
+    var pw = innerWidth * dpr, ph = innerHeight * dpr, sf = Math.min(pw / W, ph / H), q = Math.min(1, MAXS / sf);
+    cv.width = Math.floor(pw * q); cv.height = Math.floor(ph * q);
     s = Math.min(cv.width / W, cv.height / H); ox = Math.floor((cv.width - W * s) / 2); oy = Math.floor((cv.height - H * s) / 2);
     scanC = document.createElement('canvas'); scanC.width = 4; scanC.height = Math.max(3, Math.round(s));
     var sg = scanC.getContext('2d'); sg.fillStyle = 'rgba(0,0,0,0.28)'; sg.fillRect(0, 0, 4, Math.max(1, Math.round(s / 3)));
     wrapCache = {};
+    // scanlines + vignette never change between frames: draw them once here
+    ovC = document.createElement('canvas'); ovC.width = Math.ceil(W * s); ovC.height = Math.ceil(H * s); var og = ovC.getContext('2d');
+    og.fillStyle = og.createPattern(scanC, 'repeat'); og.fillRect(0, 0, ovC.width, ovC.height);
+    var vg = og.createRadialGradient(ovC.width / 2, ovC.height / 2, H * s * 0.35, ovC.width / 2, ovC.height / 2, W * s * 0.62);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.65)'); og.fillStyle = vg; og.fillRect(0, 0, ovC.width, ovC.height);
   }
+  var MAXS = 3, ovC;
   function initDisplay() {
     cv = document.getElementById('screen'); D = cv.getContext('2d');
     buf = document.createElement('canvas'); buf.width = W; buf.height = H; g = buf.getContext('2d');
@@ -701,27 +710,32 @@ var G = (function () {
     }
   }
   // ---- cheap bloom: square the image (keeps brights), blur by down/up-scaling ----
-  var bc, bcg;
+  // all of this runs on the 320x180 game image (57k pixels) rather than the phone screen (~650k+):
+  // same look for pixel art, a fraction of the fill cost
+  var bc, bcg, gc, gcg;
   function bloom() {
-    if (!bc) { bc = document.createElement('canvas'); bc.width = 80; bc.height = 45; bcg = bc.getContext('2d'); }
+    if (!bc) { bc = document.createElement('canvas'); bc.width = 80; bc.height = 45; bcg = bc.getContext('2d'); gc = document.createElement('canvas'); gc.width = W; gc.height = H; gcg = gc.getContext('2d'); }
     bcg.imageSmoothingEnabled = true; bcg.globalCompositeOperation = 'source-over'; bcg.globalAlpha = 1;
     bcg.drawImage(buf, 0, 0, 80, 45);
     bcg.globalCompositeOperation = 'multiply'; bcg.drawImage(bc, 0, 0); bcg.drawImage(bc, 0, 0);
     bcg.globalCompositeOperation = 'source-over';
-    D.save(); D.imageSmoothingEnabled = true; D.globalCompositeOperation = 'lighter'; D.globalAlpha = 0.55;
-    D.drawImage(bc, ox - s * 2, oy - s * 2, W * s + s * 4, H * s + s * 4);
-    D.globalAlpha = 0.3; D.drawImage(bc, ox - s * 8, oy - s * 6, W * s + s * 16, H * s + s * 12);
-    D.restore(); D.imageSmoothingEnabled = false;
+    gcg.clearRect(0, 0, W, H); gcg.drawImage(buf, 0, 0);
+    g.save(); g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = 0.12; g.drawImage(gc, 1, 0); // chroma ghost
+    g.imageSmoothingEnabled = true; g.globalAlpha = 0.55; g.drawImage(bc, -2, -2, W + 4, H + 4);
+    g.globalAlpha = 0.3; g.drawImage(bc, -8, -6, W + 16, H + 12);
+    g.globalCompositeOperation = 'source-over'; g.imageSmoothingEnabled = false;
+    if (Math.random() < 0.5) genNoise();
+    g.globalAlpha = 0.05 + (G.glitch > 0 ? 0.12 : 0); g.drawImage(noiseC, 0, 0, W, H);
+    g.restore();
   }
   function present() {
     D.fillStyle = '#000'; D.fillRect(0, 0, cv.width, cv.height);
     D.imageSmoothingEnabled = false;
     var gl = G.glitch > 0 || Math.random() < 0.004;
+    if (G.save.fx !== false) bloom();
     D.drawImage(buf, ox, oy, W * s, H * s);
     if (G.save.fx !== false) {
-      bloom();
-      // chroma ghost
-      D.globalAlpha = 0.12; D.globalCompositeOperation = 'lighter'; D.drawImage(buf, ox + s * 0.7, oy, W * s, H * s); D.globalCompositeOperation = 'source-over'; D.globalAlpha = 1;
       if (gl) { // tracking slices
         for (var i = 0; i < 4; i++) { var sy = Math.random() * H | 0, sh = 2 + Math.random() * 10 | 0, dx = (Math.random() * 16 - 8) * s; D.drawImage(buf, 0, sy, W, sh, ox + dx, oy + sy * s, W * s, sh * s); }
         D.fillStyle = 'rgba(255,255,255,0.06)'; D.fillRect(ox, oy + ((G.t * 90) % H) * s, W * s, 6 * s);
@@ -730,11 +744,7 @@ var G = (function () {
   }
   function postFx() {
     if (G.save.fx === false) return;
-    if (Math.random() < 0.5) genNoise();
-    D.globalAlpha = 0.05 + (G.glitch > 0 ? 0.12 : 0); D.imageSmoothingEnabled = false; D.drawImage(noiseC, ox, oy, W * s, H * s); D.globalAlpha = 1;
-    D.fillStyle = D.createPattern(scanC, 'repeat'); D.fillRect(ox, oy, W * s, H * s);
-    var vg = D.createRadialGradient(cv.width / 2, cv.height / 2, H * s * 0.35, cv.width / 2, cv.height / 2, W * s * 0.62);
-    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.65)'); D.fillStyle = vg; D.fillRect(ox, oy, W * s, H * s);
+    D.drawImage(ovC, ox, oy);
     // tracking line at bottom
     D.fillStyle = 'rgba(255,255,255,0.03)'; D.fillRect(ox, oy + (H - 3 - Math.sin(G.t * 0.7) * 2) * s, W * s, s);
   }
