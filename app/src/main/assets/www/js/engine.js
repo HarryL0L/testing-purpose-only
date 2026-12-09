@@ -182,11 +182,30 @@ var G = (function () {
     G.cam = clampCam(G.pl.x - W / 2); G.roomTitle = 3;
     G.cp = snapshot(id, G.pl.x, G.pl.dir);
     if (room.music) Sound.mood(room.music);
+    Sound.ambient(roomAmbience(room));
     if (!nofade) await fadeTo(0, 0.35);
     var fk = G.chIdx + ':first:' + id;
     if (room.first && !G.flags[fk]) { G.flags[fk] = true; await run(room.first); }
     if (room.enter) await run(room.enter);
   }
+  var SURF = { apartment: 'wood', tower: 'wood', memory: 'wood', office: 'soft', radio: 'soft', cinema: 'soft', bath: 'tile', freezer: 'tile', clinic: 'tile', asylum: 'tile', mirror: 'tile', void: 'tile',
+    warehouse: 'concrete', archive: 'concrete', water: 'concrete', street: 'wet', forest: 'grass', lake: 'grass', lakeside: 'grass', dawn: 'grass', fair: 'gravel' };
+  function surfaceAt(room, x) {
+    var docks = (room.props || []).filter(function (p) { return p.k === 'dock'; });
+    for (var i = 0; i < docks.length; i++) if (x >= docks[i].x && x <= docks[i].x + (docks[i].w || 80)) return 'wood';
+    if (room.shore !== undefined && x > room.shore) return 'wood';
+    var s = SURF[room.theme] || 'concrete';
+    if (room.rain && s === 'concrete') s = 'wet';
+    return s;
+  }
+  function roomAmbience(room) {
+    var th = Art.TH[room.theme] || {}, props = (room.props || []).concat(room.objs || []), has2 = function (k) { return props.some(function (p) { return p.k === k; }); };
+    return {
+      rain: !!room.rain && (th.out ? 1 : 0.45), wind: !!th.out, water: ['lake', 'lakeside', 'dawn'].indexOf(room.theme) >= 0 || has2('dock') || has2('tank'),
+      fire: has2('fire'), hum: has2('monitors') || room.theme === 'freezer' || has2('tv') ? 1 : false, drip: ['bath', 'water', 'freezer'].indexOf(room.theme) >= 0
+    };
+  }
+  G.surfaceAt = surfaceAt;
   function clampCam(c) { return Math.max(0, Math.min((G.room.w || W) - W, c)); }
   G.startChapter = async function (i) {
     G.gen++; var gen = G.gen; resetOverlays();
@@ -194,7 +213,7 @@ var G = (function () {
     G.ch.rooms = JSON.parse(JSON.stringify(G.ch.roomsDef || G.ch.rooms)); if (!G.ch.roomsDef) G.ch.roomsDef = JSON.parse(JSON.stringify(G.ch.rooms));
     // functions are lost by JSON; story uses only data so this is fine
     G.save.unlocked = Math.max(G.save.unlocked, i + 1); G.save.last = i; writeSave();
-    G.fade = 0; G.fadeTo = 0; Sound.mood(G.ch.music || 'drone');
+    G.fade = 0; G.fadeTo = 0; Sound.mood(G.ch.music || 'drone'); Sound.ambient(null);
     try {
       G.running++;
       await run([{ card: ['CHAPTER ' + (i + 1), G.ch.title.toUpperCase()], dur: 3 }]);
@@ -222,9 +241,9 @@ var G = (function () {
     Sound.mood(G.ch.rooms[cp.roomId].music || G.ch.music || 'drone');
     runSafe([function () { return gotoRoom(cp.roomId, cp.x, cp.dir, true); }, { fade: 'in' }]);
   }
-  function die(msg) { G.gen++; resetOverlays(); G.mode = 'dead'; G.deadT = 0; G.deadMsg = msg || 'THE ARCHIVIST FOUND YOU'; Sound.mood('silence'); Sound.sfx('death'); }
+  function die(msg) { G.gen++; resetOverlays(); G.mode = 'dead'; G.deadT = 0; G.deadMsg = msg || 'THE ARCHIVIST FOUND YOU'; Sound.mood('silence'); Sound.ambient(null); Sound.sfx('death'); }
   async function rollCredits(ending) {
-    G.gen++; resetOverlays(); G.mode = 'credits'; G.credT = 0; G.credEnding = ending; Sound.mood('finale');
+    G.gen++; resetOverlays(); G.mode = 'credits'; G.credT = 0; G.credEnding = ending; Sound.mood('finale'); Sound.ambient(null);
     G.save.done = true; G.save.unlocked = CHAPTERS.length; writeSave();
   }
   function startChase(c) {
@@ -392,7 +411,7 @@ var G = (function () {
   }
 
   // ---------------- title ----------------
-  function toTitle() { G.mode = 'title'; G.ti = { idx: 0, page: 'main', sel: 0 }; G.fade = 0; G.fadeTo = 0; Sound.mood('title'); G.shot = null; G.killer = null; }
+  function toTitle() { Sound.ambient(null); G.mode = 'title'; G.ti = { idx: 0, page: 'main', sel: 0 }; G.fade = 0; G.fadeTo = 0; Sound.mood('title'); G.shot = null; G.killer = null; }
   G.toTitle = toTitle;
   function updateTitle(dt) {
     var ti = G.ti;
@@ -439,7 +458,7 @@ var G = (function () {
   }
 
   // ---------------- update ----------------
-  function animPlayer(dt) { var p = G.pl; if (p.moving) { p.ft += dt * (p.run ? 12 : 8); if (Math.floor(p.ft) !== p.frame) { p.frame = Math.floor(p.ft) % 4; if (p.frame % 2 === 0) Sound.sfx(p.run ? 'run' : 'step'); } } else { p.frame = 0; } }
+  function animPlayer(dt) { var p = G.pl; if (p.moving) { p.ft += dt * (p.run ? 12 : 8); if (Math.floor(p.ft) !== p.frame) { p.frame = Math.floor(p.ft) % 4; if (p.frame % 2 === 0 && G.room) Sound.sfx(p.run ? 'run' : 'step', surfaceAt(G.room, p.x)); } } else { p.frame = 0; } }
   function nearObj() {
     if (!G.room || !G.room.objs) return null; var best = null, bd = 1e9, px = G.pl.x;
     G.room.objs.forEach(function (o, i) {
