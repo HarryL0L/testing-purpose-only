@@ -151,6 +151,7 @@ func _host_start_debug() -> void:
 		for q2 in Net.pids():
 			if Net.name_of(q2) == str(dbg.get("runas", "")): pid = q2
 		await sleep(float(dbg.get("runat", "0.5")))
+		if dbg.has("run2"): run_safe(JSON.parse_string(FileAccess.get_file_as_string(dbg.run2)), {"pid": me(), "shared": false}); await sleep(0.4)
 		run_safe(JSON.parse_string(FileAccess.get_file_as_string(dbg.run)), {"pid": pid, "shared": false})
 
 ## Dev capture: godot -- cap=/tmp/x.png frames=30 [ch=0 room=apt x=60] [keys=r:10-40,a:50]
@@ -191,7 +192,7 @@ func _debug_tick() -> void:
 	if dbg.has("cap") and fr0 == int(dbg.get("frames", "30")):
 		var pv := {}
 		for pid in peers: pv[pid] = [peers[pid].room, snappedf(float(peers[pid].x), 0.1), peers[pid].hidden]
-		print("STATE me=%d room=%s x=%.1f mode=%s peers=%s killer=%s" % [me(), roomId, pl.x, mode, pv, killer])
+		print("STATE me=%d room=%s x=%.1f mode=%s peers=%s killer=%s running=%d shared=%d busy=%s shot=%s dlg=%s q=%d" % [me(), roomId, pl.x, mode, pv, killer, running, shared_runs, busy, shot, dlg != null, ovq.size()])
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(dbg.cap); get_tree().quit()
 
@@ -651,8 +652,22 @@ func show(ctx, kind: String, data: Variant) -> Variant:
 func _req_default(kind: String) -> Variant:
 	return false if kind == "puzzle" else (0 if kind == "choice" else null)
 
+## Overlays waiting for the screen: [kind, data, res, req, watch]. Two scripts can want this
+## screen at once (a cutscene starting while you read a note); the later one waits its turn
+## instead of replacing the first, whose script would otherwise wait forever.
+var ovq: Array = []
+func _cur_ovl() -> Variant:
+	for o in [puz, choice, paper, dlg]:
+		if o: return o
+	return null
 ## Show an overlay on this screen. res gets the answer (null for watchers).
 func open_local(kind: String, data: Variant, res: Waiter, req: int, watch: bool) -> void:
+	if kind in ["say", "paper", "choice", "puzzle"]:
+		var cur = _cur_ovl()
+		if cur != null:
+			if bool(cur.get("watch", false)) and not watch:   # a copy you only watch never blocks one you must answer
+				ovq.push_front([_ovl_kind(cur), null, null, int(cur.get("req", 0)), true, cur]); _clear_ovl(cur)
+			else: ovq.append([kind, data, res, req, watch]); return
 	match kind:
 		"say": dlg = {"who": data.who, "text": str(data.text), "shown": 0.0, "res": res, "req": req, "watch": watch}
 		"paper": paper = {"kind": data.kind, "text": str(data.text), "title": str(data.title), "t": 0.0, "res": res, "req": req, "watch": watch}
@@ -673,7 +688,29 @@ func _walk_local(tx: float, res: Waiter) -> void:
 		await get_tree().process_frame
 	pl.moving = false
 	if res: resolve(res)
+func _ovl_kind(o: Dictionary) -> String:
+	if is_same(o, puz): return "puzzle"
+	if is_same(o, choice): return "choice"
+	if is_same(o, paper): return "paper"
+	return "say"
+func _clear_ovl(o: Dictionary) -> void:
+	if is_same(o, puz): puz = null
+	elif is_same(o, choice): choice = null
+	elif is_same(o, paper): paper = null
+	elif is_same(o, dlg): dlg = null
+## Next queued overlay, once the screen is free.
+func pump_overlays() -> void:
+	if ovq.is_empty() or _cur_ovl() != null: return
+	var e: Array = ovq.pop_front()
+	if e.size() > 5:   # a watched copy that was set aside: put it back as it was
+		match str(e[0]):
+			"puzzle": puz = e[5]
+			"choice": choice = e[5]
+			"paper": paper = e[5]
+			_: dlg = e[5]
+	else: open_local(e[0], e[1], e[2], e[3], e[4])
 func close_local(req: int) -> void:
+	ovq = ovq.filter(func(e): return int(e[3]) != req or req == 0)
 	if dlg and dlg.get("req") == req: dlg = null
 	if paper and paper.get("req") == req: paper = null
 	if choice and choice.get("req") == req: choice = null
@@ -859,7 +896,7 @@ func end_chapter() -> Variant:
 	return ABORT
 
 func reset_overlays() -> void:
-	shared_runs = 0; active_puz = {}; dlg = null; choice = null; puz = null; card = null; paper = null; chase = null; timers = []; shot = null
+	shared_runs = 0; active_puz = {}; ovq = []; dlg = null; choice = null; puz = null; card = null; paper = null; chase = null; timers = []; shot = null
 	flick = 0.0; shake = 0.0; glitch = 0.0; darkOv = null; menu = null
 func restore_checkpoint() -> void:
 	var c: Dictionary = cp; gen += 1; reset_overlays(); running = 0; killer = null
@@ -1389,6 +1426,7 @@ func _block_input() -> void:
 
 ## Overlays on this screen (puzzle, note, choice, dialogue, title card). True if one is open.
 func update_overlays(dt: float) -> bool:
+	pump_overlays()
 	if puz: update_puzzle(dt); return true
 	if paper:
 		paper.t += dt
