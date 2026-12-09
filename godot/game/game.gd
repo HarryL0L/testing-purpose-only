@@ -87,6 +87,11 @@ var world_vp: SubViewport
 var mask_vp: SubViewport
 var bloom_vp: SubViewport
 var screen: Node2D
+var clipper: Control   # the visible picture: full 320x180, or a 240x180 window in 4:3 mode
+var post: ColorRect
+var over: ColorRect
+var uinode: Node2D
+var vm := 0            # view: 0 wide, 1 4:3 cropped world, 2 4:3 whole frame scaled to fit (title, cutscenes)
 var post_mat: ShaderMaterial
 var over_mat: ShaderMaterial
 var dark_mat: ShaderMaterial
@@ -118,7 +123,7 @@ func _ready() -> void:
 	touch.on_touch = func() -> void: Sound.init()
 	add_child(touch)
 	load_save()
-	Sound.set_vol(0.55 if sv.music else 0.0, 0.8)
+	apply_sound()
 	to_title()
 	for a in OS.get_cmdline_user_args():
 		var kv := a.split("=", true, 1)
@@ -126,6 +131,8 @@ func _ready() -> void:
 	if dbg.has("off"):
 		for o in dbg.off.split(","): dbg_off[o] = true
 	if dbg.has("touch"): touch.visible = true
+	if dbg.has("screen"): sv.screen = dbg.screen; _layout()
+	if OS.has_feature("mobile") or sv.has("full"): apply_fullscreen()
 	if dbg.has("ch") and not dbg.has("host"): debug_goto(int(dbg.ch), dbg.get("room", ""), float(dbg.get("x", "60")))
 	if dbg.has("run") and not dbg.has("host"): run_safe(JSON.parse_string(FileAccess.get_file_as_string(dbg.run)))
 	_coop_ready()
@@ -188,14 +195,15 @@ func _build_display() -> void:
 	var bm := Shaders.material(Shaders.BLOOM_SRC); bm.set_shader_parameter("src", world_vp.get_texture()); bsrc.material = bm
 	bloom_vp.add_child(bsrc)
 	screen = Node2D.new(); add_child(screen)
-	var post := ColorRect.new(); post.size = Vector2(W, H); post.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clipper = Control.new(); clipper.clip_contents = true; clipper.size = Vector2(W, H); clipper.mouse_filter = Control.MOUSE_FILTER_IGNORE; screen.add_child(clipper)
+	post = ColorRect.new(); post.size = Vector2(W, H); post.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	post_mat = Shaders.material(Shaders.POST)
 	post_mat.set_shader_parameter("frame_tex", world_vp.get_texture())
 	post_mat.set_shader_parameter("bloom_tex", bloom_vp.get_texture())
-	post.material = post_mat; screen.add_child(post)
-	var uinode := Node2D.new(); screen.add_child(uinode); ui = Ctx.new(uinode.get_canvas_item()); ui.text_baseline = "top"
-	var over := ColorRect.new(); over.size = Vector2(W, H); over.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	over_mat = Shaders.material(Shaders.OVERLAY); over.material = over_mat; screen.add_child(over)
+	post.material = post_mat; clipper.add_child(post)
+	uinode = Node2D.new(); screen.add_child(uinode); ui = Ctx.new(uinode.get_canvas_item()); ui.text_baseline = "top"
+	over = ColorRect.new(); over.size = Vector2(W, H); over.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	over_mat = Shaders.material(Shaders.OVERLAY); over.material = over_mat; clipper.add_child(over)
 	get_viewport().size_changed.connect(_layout); _layout()
 
 func _vp(sz: Vector2i) -> SubViewport:
@@ -207,8 +215,55 @@ func _vp(sz: Vector2i) -> SubViewport:
 func _layout() -> void:
 	var vs := get_viewport().get_visible_rect().size
 	screen.position = ((vs - Vector2(W, H)) / 2.0).floor()
-	q = maxf(1.0, get_viewport().get_final_transform().get_scale().y)
+	q = maxf(1.0, get_viewport().get_final_transform().get_scale().y * (0.75 if narrow() else 1.0))
 	wrap_cache.clear()
+
+# ---------------- settings ----------------
+func narrow() -> bool: return sv.get("screen", "wide") == "4:3"
+## Picks how the 320x180 frame reaches the screen this frame (see vm).
+func apply_view() -> void:
+	var v := 0
+	if narrow(): v = 1 if mode == "game" and shot == null and room != null else 2
+	if v == vm: return
+	vm = v
+	clipper.position = Vector2(40, 0) if v else Vector2.ZERO; clipper.size = Vector2(240, H) if v else Vector2(W, H)
+	post.position = Vector2(-40, 0) if v == 1 else (Vector2(0, 22.5) if v == 2 else Vector2.ZERO)
+	post.scale = Vector2(0.75, 0.75) if v == 2 else Vector2.ONE
+	over.size = clipper.size
+	uinode.position = Vector2(40, 22.5) if v else Vector2.ZERO; uinode.scale = Vector2(0.75, 0.75) if v else Vector2.ONE
+## World-frame position -> UI position (they differ only while the 4:3 window crops the world).
+func ux(x: float) -> float: return (x - 40.0) / 0.75 if vm == 1 else x
+func uy(y: float) -> float: return (y - 22.5) / 0.75 if vm == 1 else y
+func apply_fullscreen() -> void:
+	if dbg.has("cap"): return
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if sv.get("full", true) else DisplayServer.WINDOW_MODE_WINDOWED)
+func apply_sound() -> void: Sound.set_vol(0.55 if sv.music else 0.0, 0.8 if sv.get("sfx", true) else 0.0)
+func _onoff(k: String) -> String: return "ON" if sv.get(k, true) else "OFF"
+func settings_opts() -> Array:
+	return ["FULLSCREEN: " + _onoff("full"), "SCREEN: " + ("4:3  CLASSIC" if narrow() else "16:9  WIDE"), "MUSIC: " + _onoff("music"),
+		"SOUND EFFECTS: " + _onoff("sfx"), "VHS FILTER: " + _onoff("fx"), "BACK"]
+## Changes setting i; returns true for BACK.
+func settings_pick(i: int) -> bool:
+	match i:
+		0: sv.full = not sv.get("full", true); apply_fullscreen()
+		1: sv.screen = "wide" if narrow() else "4:3"; _layout(); vm = -1
+		2: sv.music = not sv.music; apply_sound()
+		3: sv.sfx = not sv.get("sfx", true); apply_sound()
+		4: sv.fx = not sv.get("fx", true)
+		_: return true
+	write_save(); Sound.sfx("confirm"); return false
+## Shared settings list (title and pause menu). Returns true when the player backs out.
+func update_settings(st: Dictionary, k: String, dt: float) -> bool:
+	var n := settings_opts().size()
+	if repeat("u", dt): st[k] = (int(st[k]) + n - 1) % n; Sound.sfx("select")
+	if repeat("d", dt): st[k] = (int(st[k]) + 1) % n; Sound.sfx("select")
+	if pressed("b"): Sound.sfx("select"); return true
+	if pressed("a") or ((pressed("l") or pressed("r")) and int(st[k]) < n - 1):
+		if settings_pick(int(st[k])): Sound.sfx("select"); return true
+	return false
+func draw_settings(x: float, y: float, sel: int, sp: float) -> void:
+	var o := settings_opts()
+	for i in o.size(): T(("▶ " if i == sel else "  ") + o[i], x, y + i * sp, 7, "#e8d8c8" if i == sel else "#7a6a62", "left", i == sel)
 
 # ---------------- save ----------------
 func load_save() -> void:
@@ -293,6 +348,7 @@ func T(s: String, x: float, y: float, sz: float, col: Variant = "#ddd", align :=
 	ui.save(); ui.translate(x + 0.5, y + 0.5); ui.scale(1.0 / q, 1.0 / q); ui.fillStyle = Color(0, 0, 0, 0.8); ui.fillText(s, 0, 0); ui.restore()
 	ui.save(); ui.translate(x, y); ui.scale(1.0 / q, 1.0 / q); ui.fillStyle = col if col != null else "#ddd"; ui.fillText(s, 0, 0); ui.restore()
 func box(x: float, y: float, w: float, h: float, fill: Variant, stroke: Variant = null) -> void:
+	if vm == 1 and x == 0 and y == 0 and w == W and h == H: x = -60; y = -40; w = W + 120; h = H + 80
 	ui.fillStyle = fill; ui.fillRect(x, y, w, h)
 	if stroke != null:
 		ui.strokeStyle = stroke; ui.line_width = maxf(1.0 / q, 0.5); ui.strokeRect(x, y, w, h)
@@ -700,7 +756,9 @@ func room_ambience(rm: Dictionary) -> Dictionary:
 		"fire": has2.call("fire"), "hum": 1 if (has2.call("monitors") or rm.theme == "freezer" or has2.call("tv")) else false,
 		"drip": rm.theme in ["bath", "water", "freezer"],
 		"space": "out" if out else {"tile": "hard", "concrete": "hard", "wood": "room", "soft": "soft"}.get(SURF.get(rm.theme, ""), "room")}
-func clamp_cam(c: float) -> float: return maxf(0.0, minf(_rw() - W, c))
+func clamp_cam(c: float) -> float:
+	var m := 40.0 if narrow() else 0.0   # 4:3 shows the middle 240px, so let the camera run 40px past each wall
+	return maxf(-m, minf(_rw() - W + m, c))
 
 func start_chapter(i: int) -> void:
 	gen += 1; var g0 := gen; reset_overlays()
@@ -972,7 +1030,7 @@ func open_menu() -> void: menu = {"idx": 0, "page": "main", "opts": [], "sel": 0
 func update_menu(dt: float) -> void:
 	var m: Dictionary = menu
 	if m.page == "main":
-		var opts := ["RESUME", "EVIDENCE", "OBJECTIVE", "MUSIC: " + ("ON" if sv.music else "OFF")]
+		var opts := ["RESUME", "EVIDENCE", "OBJECTIVE", "SETTINGS"]
 		if host_side(): opts.append("RESTART ROOM")
 		opts.append("LEAVE GAME" if coop else "QUIT TO TITLE")
 		m.opts = opts
@@ -986,9 +1044,11 @@ func update_menu(dt: float) -> void:
 				"RESUME": menu = null
 				"EVIDENCE": m.page = "inv"; m.sel = 0
 				"OBJECTIVE": m.page = "obj"
+				"SETTINGS": m.page = "set"; m.sel = 0
 				"RESTART ROOM": menu = null; restore_checkpoint()
 				"QUIT TO TITLE", "LEAVE GAME": gen += 1; reset_overlays(); leave_coop(); to_title()
-				_: sv.music = not sv.music; Sound.set_vol(0.55 if sv.music else 0.0, Sound.vol.sfx); write_save()
+	elif m.page == "set":
+		if update_settings(m, "sel", dt) or pressed("p"): m.page = "main"
 	else:
 		if m.page == "inv" and inv.size():
 			if repeat("u", dt): m.sel = (m.sel + inv.size() - 1) % inv.size()
@@ -1017,6 +1077,9 @@ func draw_menu() -> void:
 			box(160, 50, 140, 100, "#151011", "#3a2a2a")
 			var dl := wrapt(str(it.desc), 130, 5.5)
 			for i in dl.size(): T(dl[i], 166, 56 + i * 8, 5.5, "#b8a898")
+	if m.page == "set":
+		T("SETTINGS", 30, 36, 8, "#c8b8a8", "left", true); draw_settings(40, 56, m.sel, 15)
+		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, "#6a5a52", "center")
 	if m.page == "obj":
 		T("OBJECTIVE", 30, 36, 8, "#c8b8a8", "left", true)
 		var ol := wrapt(obj if obj != "" else "Look around.", 260, 7)
@@ -1065,7 +1128,7 @@ func update_title(dt: float) -> void:
 		"main":
 			var opts := []
 			if sv.has("last"): opts.append("CONTINUE")
-			opts.append_array(["NEW GAME", "CO-OP (LAN)", "CHAPTERS", "HOW TO PLAY"])
+			opts.append_array(["NEW GAME", "CO-OP (LAN)", "CHAPTERS", "SETTINGS", "HOW TO PLAY"])
 			ti.opts = opts
 			if repeat("u", dt): ti.idx = (ti.idx + opts.size() - 1) % opts.size(); Sound.sfx("select")
 			if repeat("d", dt): ti.idx = (ti.idx + 1) % opts.size(); Sound.sfx("select")
@@ -1077,6 +1140,7 @@ func update_title(dt: float) -> void:
 					"NEW GAME": start_chapter(0)
 					"CO-OP (LAN)": _go_page("coop"); lobby_msg = ""
 					"CHAPTERS": ti.page = "chap"; ti.sel = 0; ti.coop = false
+					"SETTINGS": ti.page = "set"; ti.sel = 0
 					"HOW TO PLAY": ti.page = "help"
 		"chap":
 			var n := mini(int(sv.unlocked), CHAPTERS.size())
@@ -1129,6 +1193,8 @@ func update_title(dt: float) -> void:
 				Net.leave(); ti.page = "join"; ti.sel = 0; lobby_msg = "COULD NOT CONNECT" if ti.wait > 8.0 else ""
 		"lobby_c":
 			if pressed("b"): Net.leave(); Net.stop_listen(); _go_page("coop")
+		"set":
+			if update_settings(ti, "sel", dt): ti.page = "main"
 		_:
 			if pressed("b") or pressed("a"): ti.page = "main"; Sound.sfx("select")
 
@@ -1155,6 +1221,10 @@ func draw_title() -> void:
 		var n := mini(int(sv.unlocked), CHAPTERS.size()); var st := maxi(0, mini(ti.sel - 3, n - 7))
 		for i in range(st, mini(n, st + 7)):
 			T(("▶ " if i == ti.sel else "  ") + "%02d  %s" % [i + 1, str(CHAPTERS[i].title).to_upper()], 60, 78 + (i - st) * 13, 7, "#e8d8c8" if i == ti.sel else "#7a6a62")
+	if pg == "set":
+		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a"); T("SETTINGS", 40, 72, 7, "#c03030", "left", true)
+		draw_settings(44, 86, ti.sel, 12)
+		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, "#6a5a52", "center")
 	if pg == "help":
 		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a")
 		var lines := ["D-PAD ◀ ▶ : walk      ▲ : enter doors / hide", "A : examine, talk, use, advance text", "B : hold to run  /  back out of puzzles", "II : pause, evidence, objective",
@@ -1656,12 +1726,12 @@ func draw_ui() -> void:
 		if o and fade < 0.3:
 			var lx: float = o.x + _num(o.get("w"), 16.0) / 2.0 - cam
 			var verb := "▲ " if _t(o.get("to")) else ("▲ HIDE: " if _t(o.get("hide")) else "A: ")
-			T(verb + str(o.label), maxf(40, minf(280, lx)), 78, 6, "#e8dcc8", "center", true)
+			T(verb + str(o.label), maxf(40, minf(280, ux(lx))), uy(78), 6, "#e8dcc8", "center", true)
 		if pl.hidden: T("HIDING — press any direction to leave", 160, 168, 5.5, "#a89888", "center")
 		for pid in peers:   # names over the other players
 			var op: Dictionary = peers[pid]
 			if str(op.room) == roomId and not bool(op.hidden):
-				T(Net.name_of(pid), clampf(float(op.rx) - cam, 12, W - 12), FLOOR - 38, 5, "#d8c8b0", "center", true)
+				T(Net.name_of(pid), clampf(ux(float(op.rx) - cam), 12, W - 12), uy(FLOOR - 38), 5, "#d8c8b0", "center", true)
 		if waiting_msg != "": box(30, 150, 260, 12, "rgba(0,0,0,0.75)", "#5a3a2a"); T(waiting_msg, 160, 152.5, 5.5, "#e0c890" if floori(t * 2) % 2 else "#a89070", "center", true)
 		if chase and not pl.hidden: T("RUN  (hold B)", 160, 168, 6, "#e03030" if floori(t * 4) % 2 else "#801010", "center", true)
 	if card:
@@ -1712,7 +1782,7 @@ func draw_ui() -> void:
 	if menu: draw_menu()
 
 func render() -> void:
-	g.begin(); ui.begin()
+	apply_view(); g.begin(); ui.begin()
 	if mode == "title": draw_title(); return
 	if mode == "dead":
 		g.fillStyle = "#000"; g.fillRect(0, 0, W, H); Art.staticNoise(g, maxf(0.0, 0.9 - deadT * 0.3))
@@ -1756,7 +1826,7 @@ func _coop_ready() -> void:
 	name_edit.add_theme_color_override("font_color", Color8(232, 220, 200)); name_edit.add_theme_color_override("caret_color", Color8(224, 160, 80))
 	name_edit.add_theme_color_override("font_placeholder_color", Color8(110, 90, 80))
 	name_edit.text_submitted.connect(func(_s: String) -> void: _edit_commit())
-	screen.add_child(name_edit)
+	uinode.add_child(name_edit)
 	if dbg.has("host"):
 		Net.host(dbg.host)
 	elif dbg.has("join"):
