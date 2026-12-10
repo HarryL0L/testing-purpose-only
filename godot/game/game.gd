@@ -425,12 +425,12 @@ var wrap_cache := {}
 func wrapt(s: String, max_w: float, sz: float) -> Array:
 	var key := "%s|%s|%s|%s" % [s, max_w, sz, sans]
 	if wrap_cache.has(key): return wrap_cache[key]
-	var fs := maxi(1, roundi(sz * q)); var out: Array = []
+	var px := maxi(1, roundi(sz * q)); var out: Array = []
 	for para in s.split("\n"):
 		var line := ""
 		for w in para.split(" "):
 			var test := line + " " + w if line != "" else w
-			if (fs if sans else fr).get_string_size(test, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > max_w * q and line != "": out.append(line); line = w
+			if (fs if sans else fr).get_string_size(test, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > max_w * q and line != "": out.append(line); line = w
 			else: line = test
 		out.append(line)
 	wrap_cache[key] = out
