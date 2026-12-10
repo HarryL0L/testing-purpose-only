@@ -260,7 +260,7 @@ func narrow() -> bool: return sv.get("screen", "wide") == "4:3"
 ## Picks how the 320x180 frame reaches the screen this frame (see vm).
 func apply_view() -> void:
 	var v := 0
-	if narrow(): v = 1 if mode == "game" and shot == null and room != null else 2
+	if narrow(): v = 1   # 4:3 always fills the full height; the sides of the 16:9 picture are cut off
 	if v == vm: return
 	vm = v
 	clipper.position = Vector2(40, 0) if v else Vector2.ZERO; clipper.size = Vector2(240, H) if v else Vector2(W, H)
