@@ -1369,7 +1369,6 @@ func draw_title() -> void:
 		box(60, 100, 200, 44, "rgba(10,6,6,0.96)", "#6a3a2a")
 		T("ENTER YOUR NAME" if ti.edit == "name" else "ENTER THE HOST'S IP ADDRESS", 160, 104, 6, "#e0c890", "center", true)
 		T("A / ENTER: OK     B: CANCEL", 160, 137, 5, HINT_COL, "center")
-	if pg == "main": T("2026 · NO VOICES. ONLY STATIC.", 160, 170, 5, "#6a5a52", "center")
 
 # ---------------- update ----------------
 func anim_player(dt: float) -> void:
