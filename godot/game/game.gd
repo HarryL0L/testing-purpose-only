@@ -21,7 +21,7 @@ var flags := {}
 var inv: Array = []
 var obj := ""
 var objT := 0.0
-var pl := {"x": 60.0, "dir": 1.0, "frame": 0, "ft": 0.0, "moving": false, "hidden": false, "run": false}
+var pl := {"x": 60.0, "dir": 1.0, "frame": 0, "ft": 0.0, "moving": false, "hidden": false, "run": false, "torch": true}
 var cam := 0.0
 var room: Variant = null
 var roomId := ""
@@ -107,13 +107,13 @@ var q := 4.0    # screen pixels per game pixel, for crisp text
 var _glyph := {}
 
 # ---------------- input ----------------
-var IN := {"l": 0, "r": 0, "u": 0, "d": 0, "a": 0, "b": 0, "p": 0}
+var IN := {"l": 0, "r": 0, "u": 0, "d": 0, "a": 0, "b": 0, "p": 0, "f": 0}
 var PREV := {}
 var KEYS := {}
 var rep := {}
 var pulse := {}
 const KM := {KEY_LEFT: "l", KEY_A: "l", KEY_RIGHT: "r", KEY_D: "r", KEY_UP: "u", KEY_W: "u", KEY_DOWN: "d", KEY_S: "d",
-	KEY_Z: "a", KEY_ENTER: "a", KEY_KP_ENTER: "a", KEY_SPACE: "a", KEY_E: "a", KEY_X: "b", KEY_SHIFT: "b", KEY_ESCAPE: "p", KEY_P: "p"}
+	KEY_Z: "a", KEY_ENTER: "a", KEY_KP_ENTER: "a", KEY_SPACE: "a", KEY_E: "a", KEY_X: "b", KEY_SHIFT: "b", KEY_ESCAPE: "p", KEY_P: "p", KEY_F: "f", KEY_T: "f"}
 
 func _ready() -> void:
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/chapters.json"))
@@ -1336,7 +1336,7 @@ func draw_title() -> void:
 		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, HINT_COL, "center")
 	if pg == "help":
 		panel(30, 66, 260, 108)
-		var lines := ["D-PAD ◀ ▶ : walk      ▲ : enter doors / hide", "A : examine, talk, use, advance text", "B : hold to run  /  back out of puzzles", "II : pause, evidence, objective",
+		var lines := ["D-PAD ◀ ▶ : walk      ▲ : enter doors / hide", "A : examine, talk, use, advance text", "B : hold to run  /  back out of puzzles", "II : pause, evidence, objective      LIGHT (F) : flashlight",
 			"When HE comes: run for a door, or hide", "in a wardrobe before he sees you.", "Read everything. The tapes remember."]
 		for i in lines.size(): T(lines[i], 40, 73 + i * 14, 7, "#e8dccf")
 	if pg in ["coop", "host", "join", "joining", "lobby_c"]:
@@ -1462,6 +1462,9 @@ func update_player(dt: float) -> void:
 	var locked: bool = ((running > 0 or shared_runs > 0) and chase == null) or fade > 0.5 or shot != null
 	if room == null: return
 	pl.moving = false; pl.run = false
+	if pressed("f") and not pl.hidden and fade < 0.5 and shot == null:   # flashlight on/off
+		pl.torch = not pl.torch; Sound.sfx("tick")
+	touch.torch_on = pl.torch
 	if not locked:
 		if pl.hidden:
 			if pressed("l") or pressed("r") or pressed("u") or pressed("a"): pl.hidden = false; Sound.sfx("door")
@@ -1655,11 +1658,14 @@ func render_world() -> void:
 	for pid in peers:
 		var op: Dictionary = peers[pid]
 		if str(op.room) != roomId or bool(op.hidden) or _t(rm.get("noPlayer")): continue
-		var ol := look(Net.role_of(pid)); ol.merge({"dir": float(op.dir), "frame": int(op.frame), "moving": bool(op.moving), "light": lit}, true)
-		Art.person(g, float(op.rx), FLOOR, ol, t); carriers.append([float(op.rx), float(op.dir)])
+		var on := bool(op.get("torch", true))
+		var ol := look(Net.role_of(pid)); ol.merge({"dir": float(op.dir), "frame": int(op.frame), "moving": bool(op.moving), "light": lit and on}, true)
+		Art.person(g, float(op.rx), FLOOR, ol, t)
+		if on: carriers.append([float(op.rx), float(op.dir)])
 	if show_pl:
-		var el := look(my_role()); el.merge({"dir": p.dir, "frame": p.frame, "moving": p.moving, "light": lit}, true)
-		Art.person(g, p.x, FLOOR, el, t); carriers.append([p.x, p.dir])
+		var el := look(my_role()); el.merge({"dir": p.dir, "frame": p.frame, "moving": p.moving, "light": lit and p.torch}, true)
+		Art.person(g, p.x, FLOOR, el, t)
+		if p.torch: carriers.append([p.x, p.dir])
 	for pr in rm.get("props", []):
 		if _t(pr.get("fg")) and (not _t(pr.get("if")) or has(pr.get("if"))): Art.drawProp(g, pr, t)
 	g.restore()
@@ -1979,10 +1985,10 @@ func net_tick(dt: float) -> void:
 	if _net_t < 1.0 / 15.0: return
 	_net_t = 0.0
 	if Net.is_host:
-		var ps := {me(): {"room": roomId if room else "", "x": pl.x, "dir": pl.dir, "moving": pl.moving, "frame": pl.frame, "hidden": pl.hidden, "run": pl.run}}
+		var ps := {me(): {"room": roomId if room else "", "x": pl.x, "dir": pl.dir, "moving": pl.moving, "frame": pl.frame, "hidden": pl.hidden, "run": pl.run, "torch": pl.torch}}
 		for pid in peers:
 			var p: Dictionary = peers[pid]
-			ps[pid] = {"room": p.room, "x": p.x, "dir": p.dir, "moving": p.moving, "frame": p.frame, "hidden": p.hidden, "run": p.run}
+			ps[pid] = {"room": p.room, "x": p.x, "dir": p.dir, "moving": p.moving, "frame": p.frame, "hidden": p.hidden, "run": p.run, "torch": p.get("torch", true)}
 		var lock := {}
 		for pid in peers: lock[pid] = busy.get(pid, 0) > 0 or shared_runs > 0
 		var k = null
@@ -1991,14 +1997,14 @@ func net_tick(dt: float) -> void:
 		Net.send_players({"p": ps, "k": k, "lock": lock, "chase": chase != null})
 		sync_world()
 	elif mode == "game" and room:
-		Net.send_state({"room": roomId, "x": pl.x, "dir": pl.dir, "moving": pl.moving, "frame": pl.frame, "hidden": pl.hidden, "run": pl.run})
+		Net.send_state({"room": roomId, "x": pl.x, "dir": pl.dir, "moving": pl.moving, "frame": pl.frame, "hidden": pl.hidden, "run": pl.run, "torch": pl.torch})
 
 # host side
 func net_state(pid: int, st: Dictionary) -> void:
 	if not peers.has(pid): place_peer(pid, str(st.room), float(st.x), float(st.dir), false)
 	var p: Dictionary = peers[pid]
 	if str(p.room) != "" and str(st.room) != str(p.room): return   # in transit, or a stale packet from before a room change
-	p.x = float(st.x); p.dir = float(st.dir); p.moving = bool(st.moving); p.frame = int(st.frame); p.hidden = bool(st.hidden); p.run = bool(st.run)
+	p.x = float(st.x); p.dir = float(st.dir); p.moving = bool(st.moving); p.frame = int(st.frame); p.hidden = bool(st.hidden); p.run = bool(st.run); p.torch = bool(st.get("torch", true))
 func net_act(pid: int, kind: String, data: Variant) -> void:
 	if dbg.has("netlog"): print("NETACT ", Net.name_of(pid), " ", kind, " ", data, " busy=", busy.get(pid, 0), " ovl=", ovl.get(pid, 0), " sh=", shared_runs, " room=", peers.get(pid, {}).get("room"))
 	match kind:

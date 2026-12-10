@@ -3,7 +3,8 @@ extends Node2D
 ## scratched bakelite), laid out like the web build's controls. Everything is drawn in
 ## "CSS pixels" and scaled so the controls keep a comfortable physical size on any phone.
 
-var state := {"l": 0, "r": 0, "u": 0, "d": 0, "a": 0, "b": 0, "p": 0, "tap": 0}
+var state := {"l": 0, "r": 0, "u": 0, "d": 0, "a": 0, "b": 0, "p": 0, "f": 0, "tap": 0}
+var torch_on := true          # the game tells us, so the LIGHT button can show it
 var tap_allowed: Callable = func(_pos: Vector2) -> bool: return false
 var on_touch: Callable = func() -> void: pass
 
@@ -23,7 +24,7 @@ var _drag := {}              # finger index -> [control name, grab offset]
 func _ready() -> void:
 	iron = _make(1337, Color8(24, 19, 20), Color(70 / 255.0, 28 / 255.0, 14 / 255.0, 0.35))
 	bake = _make(4242, Color8(20, 14, 15), Color(60 / 255.0, 10 / 255.0, 10 / 255.0, 0.3))
-	font = load("res://fonts/LiberationMono-Bold.ttf")
+	font = load("res://fonts/LiberationSans-Bold.ttf")
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	visible = DisplayServer.is_touchscreen_available() or OS.has_feature("mobile")
 	get_viewport().size_changed.connect(_layout)
@@ -52,11 +53,13 @@ func _center(n: String) -> Vector2:
 		"dpad": c = Vector2(14 + 75 * s, sh - 18 - 75 * s)
 		"a": c = Vector2(sw - 14 - 33 * s, sh - 22 - 89 * s)
 		"b": c = Vector2(sw - 14 - 131 * s, sh - 22 - 41 * s)
+		"f": c = Vector2(sw - 14 - 131 * s, sh - 22 - 41 * s - 92 * s)   # LIGHT sits above B
 		_: return Vector2(sw - 12 - 20 * s, 10 + 15 * s)
 	if cfg.swap: c.x = sw - c.x
 	return c
 func _half(n: String) -> Vector2:
 	var s := _sz()
+	if n == "f": return Vector2(27, 27) * s
 	return Vector2(75, 75) * s if n == "dpad" else (Vector2(20, 15) * s if n == "p" else Vector2(33, 33) * s)
 func _keep_in(n: String, c: Vector2) -> Vector2:
 	var h := _half(n); return Vector2(clampf(c.x, h.x, sw - h.x), clampf(c.y, h.y, sh - h.y))
@@ -68,6 +71,7 @@ func _hit(p: Vector2) -> String:
 	if _dpad_rect().has_point(p): return "dpad"
 	if p.distance_to(_a_center()) <= 36 * _sz(): return "a"
 	if p.distance_to(_b_center()) <= 36 * _sz(): return "b"
+	if p.distance_to(_center("f")) <= 30 * _sz(): return "f"
 	if _p_rect().grow(6).has_point(p): return "p"
 	return ""
 func _edit_btn(i: int) -> Rect2: return Rect2(sw / 2.0 - 125 + i * 140, 54, 110, 34)   # 0 RESET, 1 DONE
@@ -123,12 +127,12 @@ func _edit_input(e: InputEvent) -> void:
 # Godot), so only this node's own CSS-pixel scale needs removing: to_local does exactly that.
 
 func _refresh() -> void:
-	for key in ["l", "r", "u", "d", "a", "b", "p"]: state[key] = 0
+	for key in ["l", "r", "u", "d", "a", "b", "p", "f"]: state[key] = 0
 	var any_screen := false
 	var c := _dpad_rect().get_center()
 	for f in fingers.values():
 		match f.on:
-			"a", "b", "p": state[f.on] = 1
+			"a", "b", "p", "f": state[f.on] = 1
 			"screen": any_screen = true
 			"dpad":
 				var dx: float = f.pos.x - c.x; var dy: float = f.pos.y - c.y
@@ -147,7 +151,7 @@ func _draw() -> void:
 		for i in 2:
 			var r := _edit_btn(i); draw_rect(r, Color8(30, 14, 12, 230)); draw_rect(r, Color8(150, 90, 60), false, 2.0)
 			_label(["RESET", "DONE"][i], r.get_center() + Vector2(0, 5), 14, Color8(232, 220, 200), 1.0)
-		for n in ["dpad", "a", "b", "p"]:
+		for n in ["dpad", "a", "b", "p", "f"]:
 			var h := _half(n) + Vector2(6, 6); var held := false
 			for v in _drag.values(): held = held or v[0] == n
 			draw_rect(Rect2(_center(n) - h, h * 2), Color8(224, 160, 80) if held else Color8(140, 100, 60), false, 2.0)
@@ -166,14 +170,15 @@ func _draw() -> void:
 		draw_texture_rect(iron, r, true, Color(m, m, m, op))
 		_inset(r, 10, op)
 		draw_rect(r, Color8(42, 34, 36, int(255 * op)), false, 1.0)
-		_label(arrows[key], r.get_center() + Vector2(0, 5 * _sz()), roundi(14 * _sz()), Color8(163, 51, 51) if on else Color8(109, 95, 88), op)
+		_label(arrows[key], r.get_center() + Vector2(0, 7 * _sz()), roundi(19 * _sz()), Color8(163, 51, 51) if on else Color8(109, 95, 88), op)
 	_button(_b_center(), "B", "RUN / BACK", state.b == 1, al)
 	_button(_a_center(), "A", "ACT", state.a == 1, al)
+	_light_button(_center("f"), state.f == 1, al)
 	var p := _p_rect(); var pm := 1.8 if state.p == 1 else 1.0; var pop := minf(1.0, 0.75 * al)
 	draw_texture_rect(bake, p, true, Color(pm, pm, pm, pop))
 	_inset(p, 8, pop)
 	draw_rect(p, Color8(46, 36, 38, int(190 * pop / 0.75)), false, 1.0)
-	_label("II", p.get_center() + Vector2(0, 5 * _sz()), roundi(13 * _sz()), Color8(109, 95, 88), pop)
+	_label("II", p.get_center() + Vector2(0, 6 * _sz()), roundi(17 * _sz()), Color8(140, 124, 116), pop)
 
 func _button(c: Vector2, big: String, small: String, on: bool, al: float) -> void:
 	var s := _sz(); var op := minf(1.0, 0.85 * al); var rad := 33.0 * s * (0.95 if on else 1.0); var m := 1.8 if on else 1.0
@@ -185,8 +190,28 @@ func _button(c: Vector2, big: String, small: String, on: bool, al: float) -> voi
 	draw_colored_polygon(pts, Color(m, m, m, op), uvs, bake)
 	for i in 7: draw_arc(c, rad - i * 2, 0, TAU, 40, Color(0, 0, 0, 0.16 * op * (1.0 - i / 7.0)), 2.0)
 	draw_arc(c, rad, 0, TAU, 40, Color8(46, 36, 38, int(255 * op)), 2.0)
-	_label(big, c + Vector2(0, 4 * s), roundi(22 * s), Color8(187, 51, 51) if on else Color8(123, 106, 98), op)
-	_label(small, c + Vector2(0, 15 * s), roundi(8 * s), Color8(77, 65, 60), op)
+	_label(big, c + Vector2(0, 6 * s), roundi(28 * s), Color8(187, 51, 51) if on else Color8(123, 106, 98), op)
+	_label(small, c + Vector2(0, 19 * s), roundi(9.5 * s), Color8(77, 65, 60), op)
+
+## Flashlight toggle: a smaller round button with a torch icon that glows while the light is on.
+func _light_button(c: Vector2, on: bool, al: float) -> void:
+	var s := _sz(); var op := minf(1.0, 0.85 * al); var rad := 26.0 * s * (0.95 if on else 1.0); var m := 1.8 if on else 1.0
+	var pts := PackedVector2Array(); var uvs := PackedVector2Array()
+	for i in 32:
+		var a := TAU * i / 32.0; var v := c + Vector2(cos(a), sin(a)) * rad
+		pts.append(v); uvs.append(v / 96.0)
+	draw_circle(c + Vector2(0, 3), rad + 2, Color(0, 0, 0, 0.5 * op))
+	draw_colored_polygon(pts, Color(m, m, m, op), uvs, bake)
+	draw_arc(c, rad, 0, TAU, 32, Color8(46, 36, 38, int(255 * op)), 2.0)
+	var lit := torch_on
+	var body := Color8(230, 190, 110) if lit else Color8(123, 106, 98); body.a = op
+	var ic := c + Vector2(-9, -5) * s   # torch body, then head, then beam
+	draw_rect(Rect2(ic + Vector2(0, -2.5) * s, Vector2(9, 5) * s), body)
+	draw_rect(Rect2(ic + Vector2(9, -4) * s, Vector2(4, 8) * s), body)
+	if lit:
+		var beam := PackedVector2Array([ic + Vector2(13, -4) * s, ic + Vector2(24, -8) * s, ic + Vector2(24, 8) * s, ic + Vector2(13, 4) * s])
+		draw_colored_polygon(beam, Color(1, 0.86, 0.55, 0.45 * op))
+	_label("LIGHT", c + Vector2(0, 15 * s), roundi(9.5 * s), Color8(150, 130, 120) if not lit else Color8(220, 190, 140), op)
 
 func _inset(r: Rect2, depth: float, op: float) -> void:
 	var n := int(depth / 2)
