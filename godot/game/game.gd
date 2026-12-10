@@ -100,6 +100,9 @@ var refl_mat: ShaderMaterial
 var touch: Node2D
 var fr: Font
 var fb: Font
+var fs: Font      # menus use a plain sans for legibility
+var fsb: Font
+var sans := false
 var q := 4.0    # screen pixels per game pixel, for crisp text
 var _glyph := {}
 
@@ -118,6 +121,7 @@ func _ready() -> void:
 	for k in data.people: Art.set(k, data.people[k])
 	get_tree().set_auto_accept_quit(false)
 	fr = load("res://fonts/LiberationMono-Regular.ttf"); fb = load("res://fonts/LiberationMono-Bold.ttf")
+	fs = load("res://fonts/LiberationSans-Regular.ttf"); fsb = load("res://fonts/LiberationSans-Bold.ttf")
 	_build_display()
 	touch = preload("res://ui/touch.gd").new()
 	touch.tap_allowed = _tap
@@ -241,6 +245,14 @@ func _tap(pos: Vector2) -> bool:
 		if (h[0] as Rect2).has_point(p): var r = (h[1] as Callable).call(); Sound.sfx("select"); return r != false   # a row can just select
 	if mode == "game" and menu and menu.page in ["inv", "obj"]: return true   # evidence / objective: tap to go back
 	return dlg != null or paper != null or card != null or (mode == "title" and hits.is_empty() and ti.get("edit", "") == "")
+## Menu look: solid dark panel with a warm border; the chosen row sits on a red bar.
+func panel(x: float, y: float, w: float, h: float) -> void:
+	box(x, y, w, h, "rgba(12,8,8,0.95)", "#7a3a2c"); box(x + 1.5, y + 1.5, w - 3, h - 3, null, "#2e1c18")
+func row(label: String, x: float, y: float, w: float, sp: float, sel: bool, sz: float, f: Callable) -> void:
+	_hit(x, y, w, sp, f)
+	if sel: box(x - 3, y - 1, w + 2, sp - 1, "#6e1712"); box(x - 3, y - 1, 1.5, sp - 1, "#ff5a3c")
+	T(label, x + 2, y + (sp - 1 - sz * 1.15) / 2.0 - 0.5, sz, "#fff6ec" if sel else "#cdbfb2", "left", sel)
+const HINT_COL := "#a89888"
 func _hit(x: float, y: float, w: float, h: float, f: Callable) -> void: hits.append([Rect2(x - 4, y - 2, w + 8, h), f])
 
 # ---------------- settings ----------------
@@ -319,8 +331,7 @@ func update_settings(st: Dictionary, k: String, dt: float) -> bool:
 	return settings_pick(st, k, id, -1 if pressed("l") else 1)
 func draw_settings(x: float, y: float, st: Dictionary, k: String, sp: float) -> void:
 	var o := settings_opts(st.get("sub", "")); var sel: int = st[k]
-	for i in o.size(): _hit(x, y + i * sp, 220, sp, func() -> void: st[k] = i)
-	for i in o.size(): T(("▶ " if i == sel else "  ") + o[i][0], x, y + i * sp, 7, "#e8d8c8" if i == sel else "#7a6a62", "left", i == sel)
+	for i in o.size(): row(o[i][0], x, y + i * sp, 224, sp, i == sel, 7, func() -> void: st[k] = i)
 func settings_title(st: Dictionary) -> String: return "SETTINGS · CONTROLS" if st.get("sub", "") == "ctl" else "SETTINGS"
 
 # ---------------- save ----------------
@@ -402,24 +413,24 @@ func _txt(s: String) -> String:
 	return s
 func T(s: String, x: float, y: float, sz: float, col: Variant = "#ddd", align := "left", bold := false) -> void:
 	s = _txt(s)
-	ui.font = fb if bold else fr; ui.font_size = maxi(1, roundi(sz * q)); ui.text_align = align
+	ui.font = (fsb if bold else fs) if sans else (fb if bold else fr); ui.font_size = maxi(1, roundi(sz * q)); ui.text_align = align
 	ui.save(); ui.translate(x + 0.5, y + 0.5); ui.scale(1.0 / q, 1.0 / q); ui.fillStyle = Color(0, 0, 0, 0.8); ui.fillText(s, 0, 0); ui.restore()
 	ui.save(); ui.translate(x, y); ui.scale(1.0 / q, 1.0 / q); ui.fillStyle = col if col != null else "#ddd"; ui.fillText(s, 0, 0); ui.restore()
 func box(x: float, y: float, w: float, h: float, fill: Variant, stroke: Variant = null) -> void:
 	if vm == 1 and x == 0 and y == 0 and w == W and h == H: x = -60; y = -40; w = W + 120; h = H + 80
-	ui.fillStyle = fill; ui.fillRect(x, y, w, h)
+	if fill != null: ui.fillStyle = fill; ui.fillRect(x, y, w, h)
 	if stroke != null:
 		ui.strokeStyle = stroke; ui.line_width = maxf(1.0 / q, 0.5); ui.strokeRect(x, y, w, h)
 var wrap_cache := {}
 func wrapt(s: String, max_w: float, sz: float) -> Array:
-	var key := "%s|%s|%s" % [s, max_w, sz]
+	var key := "%s|%s|%s|%s" % [s, max_w, sz, sans]
 	if wrap_cache.has(key): return wrap_cache[key]
 	var fs := maxi(1, roundi(sz * q)); var out: Array = []
 	for para in s.split("\n"):
 		var line := ""
 		for w in para.split(" "):
 			var test := line + " " + w if line != "" else w
-			if fr.get_string_size(test, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > max_w * q and line != "": out.append(line); line = w
+			if (fs if sans else fr).get_string_size(test, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > max_w * q and line != "": out.append(line); line = w
 			else: line = test
 		out.append(line)
 	wrap_cache[key] = out
@@ -1149,37 +1160,38 @@ func update_menu(dt: float) -> void:
 			if repeat("d", dt): m.sel = (m.sel + 1) % inv.size()
 		if pressed("b") or pressed("a") or pressed("p"): m.page = "main"; Sound.sfx("select")
 func draw_menu() -> void:
-	var m: Dictionary = menu; box(0, 0, W, H, "rgba(0,0,0,0.78)")
-	T("|| PAUSE", 20, 14, 9, "#b03030", "left", true)
-	T("CH.%d  %s" % [chIdx + 1, str(ch.title).to_upper()], 300, 16, 6, "#7a6a62", "right")
+	var m: Dictionary = menu; box(0, 0, W, H, "rgba(4,2,2,0.9)"); sans = true
+	box(0, 0, W, 30, "rgba(30,10,8,0.9)"); box(0, 30, W, 0.6, "#7a3a2c")
+	T("II  PAUSED", 20, 10, 10, "#ff4a3a", "left", true)
+	T("CH.%d  ·  %s" % [chIdx + 1, str(ch.title).to_upper()], 300, 13, 6.5, "#d8c8b8", "right")
 	if m.page == "main":
-		for i in m.opts.size(): _hit(40, 44 + i * 16, 130, 16, func() -> void: m.idx = i)
-		for i in m.opts.size(): T(("> " if i == m.idx else "  ") + m.opts[i], 40, 44 + i * 16, 8, "#e0d0c0" if i == m.idx else "#7a6a62", "left", i == m.idx)
+		panel(30, 38, 140, m.opts.size() * 16 + 10)
+		for i in m.opts.size(): row(m.opts[i], 40, 43 + i * 16, 122, 16, i == m.idx, 8.5, func() -> void: m.idx = i)
 		if coop:
-			T("TEAM", 190, 44, 7, "#c8b8a8", "left", true)
+			panel(180, 38, 124, Net.pids().size() * 22 + 20)
+			T("TEAM", 190, 44, 7, "#ff7a5a", "left", true)
 			var i := 0
 			for pid in Net.pids():
 				var rid := pid_room(pid); var rn: String = str(ch.rooms[rid].get("name", rid)).to_upper() if ch.rooms.has(rid) else "—"
-				T(Net.name_of(pid) + ("  (YOU)" if pid == me() else ""), 190, 58 + i * 22, 6.5, "#e0d0c0" if pid == me() else "#b8a898", "left", true)
-				T(rn, 196, 66 + i * 22, 5.5, "#8a7a70")
+				T(Net.name_of(pid) + ("  (YOU)" if pid == me() else ""), 190, 57 + i * 22, 7, "#fff6ec" if pid == me() else "#e0d2c4", "left", true)
+				T(rn, 196, 66 + i * 22, 6, "#b8a898")
 				i += 1
 	if m.page == "inv":
-		T("EVIDENCE", 30, 36, 8, "#c8b8a8", "left", true)
-		if inv.is_empty(): T("Nothing collected yet.", 30, 56, 6, "#7a6a62")
-		for i in inv.size(): _hit(30, 52 + i * 11, 120, 11, func() -> bool: m.sel = i; return false)
-		for i in inv.size(): T(("> " if i == m.sel else "  ") + str(inv[i].name), 30, 52 + i * 11, 6, "#e0d0c0" if i == m.sel else "#8a7a70")
+		panel(20, 38, 134, 126); T("EVIDENCE", 30, 43, 8, "#ff7a5a", "left", true)
+		if inv.is_empty(): T("Nothing collected yet.", 30, 60, 7, "#b8a898")
+		for i in inv.size(): row(str(inv[i].name), 30, 57 + i * 12, 116, 12, i == m.sel, 6.5, func() -> bool: m.sel = i; return false)
 		var it = inv[m.sel] if m.sel < inv.size() else null
 		if it and _t(it.get("desc")):
-			box(160, 50, 140, 100, "#151011", "#3a2a2a")
-			var dl := wrapt(str(it.desc), 130, 5.5)
-			for i in dl.size(): T(dl[i], 166, 56 + i * 8, 5.5, "#b8a898")
+			panel(162, 38, 142, 126)
+			var dl := wrapt(str(it.desc), 128, 6.5)
+			for i in dl.size(): T(dl[i], 170, 46 + i * 9, 6.5, "#e8dccf")
 	if m.page == "set":
-		T(settings_title(m), 30, 36, 8, "#c8b8a8", "left", true); draw_settings(40, 52, m, "sel", 14)
-		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, "#6a5a52", "center")
+		panel(30, 38, 260, 118); T(settings_title(m), 40, 43, 8, "#ff7a5a", "left", true); draw_settings(42, 56, m, "sel", 13.5)
+		T("A / ◀ ▶: CHANGE     B: BACK", 160, 162, 6, HINT_COL, "center")
 	if m.page == "obj":
-		T("OBJECTIVE", 30, 36, 8, "#c8b8a8", "left", true)
-		var ol := wrapt(obj if obj != "" else "Look around.", 260, 7)
-		for i in ol.size(): T(ol[i], 30, 56 + i * 11, 7, "#d8c8b8")
+		panel(20, 38, 280, 80); T("OBJECTIVE", 30, 43, 8, "#ff7a5a", "left", true)
+		var ol := wrapt(obj if obj != "" else "Look around.", 260, 8)
+		for i in ol.size(): T(ol[i], 30, 60 + i * 12, 8, "#f0e4d8")
 
 # ---------------- title ----------------
 func to_title() -> void:
@@ -1309,29 +1321,28 @@ func draw_title() -> void:
 	var fl := 0.3 if randf() < 0.04 else 1.0
 	T("DEAD AIR", 160 + (3 if randf() < 0.05 else 0), 24, 26, Color(200 / 255.0, 30 / 255.0, 30 / 255.0, fl), "center", true)
 	T("THE GREYWATER TAPES", 160, 56, 7, "#a89888", "center")
-	var pg: String = ti.page
+	var pg: String = ti.page; sans = true
 	if pg == "main":
-		for i in ti.opts.size(): _hit(120, 80 + i * 13, 120, 13, func() -> void: ti.idx = i)
-		for i in ti.opts.size(): T(("▶ " if i == ti.idx else "  ") + ti.opts[i], 120, 80 + i * 13, 8, "#e8d8c8" if i == ti.idx else "#6a5a52", "left", i == ti.idx)
+		panel(104, 72, 112, ti.opts.size() * 13 + 8)
+		for i in ti.opts.size(): row(ti.opts[i], 112, 76 + i * 13, 98, 13, i == ti.idx, 8, func() -> void: ti.idx = i)
 	if pg == "chap":
-		box(50, 72, 220, 100, "rgba(0,0,0,0.75)", "#3a2a2a")
+		panel(50, 70, 220, mini(7, mini(int(sv.unlocked), CHAPTERS.size())) * 13 + 9)
 		var n := mini(int(sv.unlocked), CHAPTERS.size()); var st := maxi(0, mini(ti.sel - 3, n - 7))
 		for i in range(st, mini(n, st + 7)):
-			_hit(60, 78 + (i - st) * 13, 200, 13, func() -> void: ti.sel = i)
-			T(("▶ " if i == ti.sel else "  ") + "%02d  %s" % [i + 1, str(CHAPTERS[i].title).to_upper()], 60, 78 + (i - st) * 13, 7, "#e8d8c8" if i == ti.sel else "#7a6a62")
+			row("%02d   %s" % [i + 1, str(CHAPTERS[i].title).to_upper()], 60, 74 + (i - st) * 13, 202, 13, i == ti.sel, 7.5, func() -> void: ti.sel = i)
 	if pg == "set":
-		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a"); T(settings_title(ti), 40, 72, 7, "#c03030", "left", true)
-		draw_settings(44, 84, ti, "sel", 10.5)
-		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, "#6a5a52", "center")
+		panel(30, 66, 260, 104); T(settings_title(ti), 40, 70, 7, "#ff7a5a", "left", true)
+		draw_settings(44, 81, ti, "sel", 11)
+		T("A / ◀ ▶: CHANGE     B: BACK", 160, 160, 5.5, HINT_COL, "center")
 	if pg == "help":
-		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a")
+		panel(30, 66, 260, 108)
 		var lines := ["D-PAD ◀ ▶ : walk      ▲ : enter doors / hide", "A : examine, talk, use, advance text", "B : hold to run  /  back out of puzzles", "II : pause, evidence, objective",
 			"When HE comes: run for a door, or hide", "in a wardrobe before he sees you.", "Read everything. The tapes remember."]
-		for i in lines.size(): T(lines[i], 40, 76 + i * 13, 6, "#c8b8a8")
+		for i in lines.size(): T(lines[i], 40, 73 + i * 14, 7, "#e8dccf")
 	if pg in ["coop", "host", "join", "joining", "lobby_c"]:
-		box(30, 68, 260, 106, "rgba(0,0,0,0.85)", "#3a2a2a")
+		panel(30, 66, 260, 108)
 		var head: String = {"coop": "CO-OP · SAME WI-FI", "host": "HOSTING", "join": "JOIN A GAME", "joining": "CONNECTING…", "lobby_c": "IN LOBBY"}[pg]
-		T(head, 40, 72, 7, "#c03030", "left", true)
+		T(head, 40, 70, 7, "#ff7a5a", "left", true)
 		if pg in ["coop", "host", "join"]:
 			var oy := 84.0 if pg != "host" else 124.0
 			for i in ti.opts.size():
@@ -1340,26 +1351,25 @@ func draw_title() -> void:
 					if not Net.found.has(lbl): continue
 					var f: Dictionary = Net.found[lbl]
 					lbl = "%s'S GAME  (%d/3)%s" % [str(f.name), int(f.n), "  · IN PROGRESS" if f.busy else ""]
-				_hit(44, oy + i * 11, 220, 11, func() -> void: ti.sel = i)
-				T(("▶ " if i == ti.sel else "  ") + lbl, 44, oy + i * 11, 7, "#e8d8c8" if i == ti.sel else "#7a6a62", "left", i == ti.sel)
-		if pg == "coop": T("Up to 3 players, each on their own phone.", 40, 140, 5.5, "#8a7a70"); T("Everyone must be on the same Wi-Fi or hotspot.", 40, 148, 5.5, "#8a7a70")
+				row(lbl, 44, oy + i * 11, 228, 11, i == ti.sel, 7, func() -> void: ti.sel = i)
+		if pg == "coop": T("Up to 3 players, each on their own phone.", 40, 138, 6, HINT_COL); T("Everyone must be on the same Wi-Fi or hotspot.", 40, 147, 6, HINT_COL)
 		if pg == "host":
 			var ips := Net.local_ips()
 			T("YOUR IP: " + (", ".join(ips) if ips.size() else "not on Wi-Fi?"), 280, 73, 5.5, "#c8a060", "right")
 			_roster_lines(44, 86)
 		if pg == "join":
-			if Net.found.is_empty(): T("Searching for games on this Wi-Fi…" if floori(t * 2) % 2 else "Searching for games on this Wi-Fi", 44, 150, 5.5, "#8a7a70")
-		if pg == "joining": T("Press B to cancel", 44, 90, 6, "#8a7a70")
+			if Net.found.is_empty(): T("Searching for games on this Wi-Fi…" if floori(t * 2) % 2 else "Searching for games on this Wi-Fi", 44, 150, 5.5, HINT_COL)
+		if pg == "joining": T("Press B to cancel", 44, 90, 6, HINT_COL)
 		if pg == "lobby_c":
 			_roster_lines(44, 86)
-			T("Waiting for the host to start…", 44, 124, 6, "#c8a060" if floori(t * 2) % 2 else "#8a7a70")
-			T("B: leave", 44, 160, 5.5, "#6a5a52")
+			T("Waiting for the host to start…", 44, 124, 6, "#c8a060" if floori(t * 2) % 2 else HINT_COL)
+			T("B: leave", 44, 160, 5.5, HINT_COL)
 		if lobby_msg != "": T(lobby_msg, 160, 160, 6, "#e03030", "center", true)
 	if ti.get("edit", "") != "":
 		box(60, 100, 200, 44, "rgba(10,6,6,0.96)", "#6a3a2a")
 		T("ENTER YOUR NAME" if ti.edit == "name" else "ENTER THE HOST'S IP ADDRESS", 160, 104, 6, "#e0c890", "center", true)
-		T("A / ENTER: OK     B: CANCEL", 160, 137, 5, "#8a7a70", "center")
-	T("2026 · NO VOICES. ONLY STATIC.", 160, 170, 5, "#4a3a32", "center")
+		T("A / ENTER: OK     B: CANCEL", 160, 137, 5, HINT_COL, "center")
+	if pg == "main": T("2026 · NO VOICES. ONLY STATIC.", 160, 170, 5, "#6a5a52", "center")
 
 # ---------------- update ----------------
 func anim_player(dt: float) -> void:
@@ -1856,11 +1866,10 @@ func draw_ui() -> void:
 			T(vis, bx + 8, y0 + 5 + i * 8.6, 6.5, "#b8b0c0" if nar else "#e8e0d8")
 		if d.shown >= d.text.length() and floori(t * 3) % 2: T("▼", bx + bw - 8, y0 + bh - 10, 6, "#a05050", "center")
 	if choice:
-		var c: Dictionary = choice; box(40, 60, 240, 20 + c.opts.size() * 16, "rgba(6,4,4,0.92)", "#6a2a2a")
-		if _t(c.get("q")): T(str(c.q), 160, 64, 6, "#a89888", "center")
-		if not c.get("watch"):
-			for i in c.opts.size(): _hit(56, 74 + i * 16, 210, 16, func() -> void: c.idx = i)
-		for i in c.opts.size(): T(("▶ " if i == c.idx else "  ") + str(c.opts[i]), 56, 74 + i * 16, 7, "#f0d0c0" if i == c.idx else "#7a6a62", "left", i == c.idx)
+		var c: Dictionary = choice; panel(40, 60, 240, 20 + c.opts.size() * 16); sans = true
+		if _t(c.get("q")): T(str(c.q), 160, 63, 7, "#e0d0c0", "center")
+		for i in c.opts.size(): row(str(c.opts[i]), 54, 73 + i * 16, 212, 16, i == c.idx, 7.5, (func() -> void: c.idx = i) if not c.get("watch") else func() -> bool: return false)
+		sans = false
 	if paper:
 		var pp: Dictionary = paper
 		if pp.kind == "note":
@@ -1887,7 +1896,7 @@ func draw_ui() -> void:
 	if menu: draw_menu()
 
 func render() -> void:
-	apply_view(); hits.clear(); g.begin(); ui.begin()
+	apply_view(); hits.clear(); sans = false; g.begin(); ui.begin()
 	if mode == "title": draw_title(); return
 	if mode == "dead":
 		g.fillStyle = "#000"; g.fillRect(0, 0, W, H); Art.staticNoise(g, maxf(0.0, 0.9 - deadT * 0.3))
