@@ -1483,7 +1483,8 @@ func update(dt: float) -> void:
 	if fade != fade_target:
 		var sp := fade_spd * dt
 		fade = minf(fade_target, fade + sp) if fade < fade_target else maxf(fade_target, fade - sp)
-		if fade == fade_target and fade_res: var fr2 := fade_res; fade_res = null; resolve(fr2)
+	# also when the screen was already at the target (fading to black while already black)
+	if fade == fade_target and fade_res: var fr2 := fade_res; fade_res = null; resolve(fr2)
 	if Net.active: net_tick(dt)
 	if touch.editing:   # moving the on-screen buttons: the game waits
 		if pressed("b") or pressed("p"): touch.finish_edit()
