@@ -1310,7 +1310,7 @@ func _roster_lines(x: float, y: float) -> void:
 	var i := 0
 	for pid in Net.pids():
 		var r: Dictionary = Net.roster[pid]
-		T("%s  —  %s%s" % [str(r.name), ["ELIAS MARR", "DANA REYES", "OFFICER"][int(r.role)], "  (HOST)" if pid == 1 else ""], x, y + i * 10, 6, "#e8d8c8" if pid == Net.my_id else "#a89888")
+		T("%s  —  %s%s" % [str(r.name), ["ELIAS MARR", "DET. SAM KOVAC", "OFFICER"][int(r.role)], "  (HOST)" if pid == 1 else ""], x, y + i * 10, 6, "#e8d8c8" if pid == Net.my_id else "#a89888")
 		i += 1
 	for j in range(i, Net.MAX_PLAYERS): T("· waiting for a player ·", x, y + j * 10, 6, "#4a3a32")
 
@@ -1948,8 +1948,10 @@ func _coop_ready() -> void:
 
 func pname() -> String: return str(sv.get("name", "DETECTIVE"))
 func my_role() -> int: return Net.role_of(me()) if coop else 0
+## Co-op only: player 2's detective. Not part of the story, so no scene ever mentions him.
+const KOVAC := {"coat": "#3c4636", "coat2": "#2c3428", "hair": "#4a2e1c", "skin": "#c69a7e", "tie": "#6a1a1a"}
 func look(role: int) -> Dictionary:
-	var base = [Art.ELIAS, Art.REYES, Art.COP][clampi(role, 0, 2)]
+	var base = [Art.ELIAS, KOVAC, Art.COP][clampi(role, 0, 2)]
 	return (base as Dictionary).duplicate() if base is Dictionary else {}
 
 func leave_coop() -> void:

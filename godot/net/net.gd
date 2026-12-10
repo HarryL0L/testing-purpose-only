@@ -8,7 +8,7 @@ const PORT := 47820
 const DISC_PORT := 47821
 const MAX_PLAYERS := 3
 const PROTO := 1
-const ROLE_NAMES := ["ELIAS", "REYES", "OFFICER"]
+const ROLE_NAMES := ["ELIAS", "KOVAC", "OFFICER"]
 
 signal roster_changed
 signal connected_ok
