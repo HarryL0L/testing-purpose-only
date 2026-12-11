@@ -125,4 +125,16 @@ class TermuxLintTest {
         val p = TermuxLint.lint("TERMUX_PKG_VERSION=1\ntermux_step_make() {\n\ttar -xf v${'$'}{TERMUX_PKG_VERSION}.tar.gz\n\tmake\n}\n", lists)
         assertTrue(p.joinToString("\n"), p.any { "downloads or unpacks the source itself" in it })
     }
+
+    @Test fun recipeMatchesTheRequest() {
+        val req = "Create a Termux build.sh for tree 2.3.2 (https://gitlab.com/OldManProgrammer/unix-tree) in the workspace and check it."
+        val wrong = "TERMUX_PKG_HOMEPAGE=\"https://github.com/brazoschi/tree\"\nTERMUX_PKG_VERSION=2.3.1\n" +
+            "TERMUX_PKG_SRCURL=\"https://github.com/brazoschi/tree/archive/${'$'}{TERMUX_PKG_VERSION}.tar.gz\"\n"
+        val p = TermuxLint.lintRequest(wrong, req)
+        assertTrue(p.joinToString("\n"), p.any { "gitlab.com/OldManProgrammer/unix-tree" in it } && p.any { "version 2.3.2" in it })
+        val right = "TERMUX_PKG_HOMEPAGE=https://gitlab.com/OldManProgrammer/unix-tree\nTERMUX_PKG_VERSION=\"2.3.2\"\n"
+        assertEquals(emptyList<String>(), TermuxLint.lintRequest(right, req))
+        assertEquals(emptyList<String>(), TermuxLint.lintRequest(javaClass.getResource("/htop_build.sh")!!.readText(),
+            "Create a Termux build.sh for htop 3.5.3 (https://github.com/htop-dev/htop) in the workspace and check it."))
+    }
 }

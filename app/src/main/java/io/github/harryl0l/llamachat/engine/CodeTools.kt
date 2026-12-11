@@ -26,6 +26,9 @@ class CodeTools(context: Context) {
     private val tmp: File = File(context.cacheDir, "workspace-tmp").apply { mkdirs() }
     private val shellcheck: File = File(context.applicationInfo.nativeLibraryDir, "libshellcheck.so")
 
+    /** The user's latest message: recipes are checked against the project URL and version it names. */
+    @Volatile var request: String = ""
+
     /** ShellCheck is in this build (arm64 only). */
     val available: Boolean get() = shellcheck.canExecute()
 
@@ -116,7 +119,7 @@ class CodeTools(context: Context) {
         if (!f.path.startsWith(workspace.canonicalPath + File.separator) || !f.isFile) {
             return@withContext ToolResult(shown, 2, "termux_lint: $name: no such file in the workspace")
         }
-        val problems = runCatching { TermuxLint.lint(f.readText(), termux.lists) }
+        val problems = runCatching { f.readText().let { TermuxLint.lint(it, termux.lists) + TermuxLint.lintRequest(it, request) } }
             .getOrElse { return@withContext ToolResult(shown, 2, "termux_lint: couldn't read the Termux data (${it.message})") }
         val fix = problems.count { !it.startsWith("note:") }
         ToolResult(shown, if (fix > 0) 1 else 0, problems.joinToString("\n") { "${f.name}: $it" })

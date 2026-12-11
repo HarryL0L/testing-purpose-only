@@ -1357,7 +1357,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         nextPromptExtra = null
         val toolTurn = nextToolTurn
         nextToolTurn = false
-        if (!toolTurn) commandsThisRequest = 0 // a new request from the user: the command budget starts over
+        if (!toolTurn) {
+            commandsThisRequest = 0 // a new request from the user: the command budget starts over
+            codeTools.request = text // recipes get checked against the project and version it names
+        }
         val chatId = currentChatId ?: System.currentTimeMillis().toString().also { currentChatId = it }
         val user = ChatMessage(nextId++, Role.User, text, attachments, tool = if (toolTurn) 1 else 0)
         messages += user

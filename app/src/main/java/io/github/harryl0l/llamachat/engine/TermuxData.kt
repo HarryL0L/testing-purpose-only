@@ -231,6 +231,33 @@ object TermuxLint {
         return out
     }
 
+    private val PROJECT_URL = Regex("""https?://(?:www\.)?(github\.com|gitlab\.com|codeberg\.org|git\.sr\.ht|bitbucket\.org)/([^/\s)]+/[^/\s)#?]+)""")
+    private val VERSION_WORD = Regex("""(?<![\w.])v?(\d+(?:\.\d+){1,3}[a-z]?)(?![\w.])""")
+
+    /**
+     * Checks the recipe against what the user asked for ([request], their message): the project URL
+     * they gave and the version they named. Small models tend to replace both with made-up ones.
+     */
+    fun lintRequest(text: String, request: String): List<String> {
+        if (request.isBlank()) return emptyList()
+        val out = mutableListOf<String>()
+        val (v, _) = values(text)
+        val urls = listOfNotNull(v["TERMUX_PKG_HOMEPAGE"], v["TERMUX_PKG_SRCURL"]).joinToString(" ").lowercase()
+        for (m in PROJECT_URL.findAll(request)) {
+            val repo = m.groupValues[2].removeSuffix(".git").lowercase()
+            if (repo !in urls) {
+                out += "error: the request names the project ${m.value.removeSuffix(".git")}, but TERMUX_PKG_HOMEPAGE and " +
+                    "TERMUX_PKG_SRCURL don't point there. Use that project's URLs."
+            }
+        }
+        val asked = VERSION_WORD.findAll(PROJECT_URL.replace(request, " ")).map { it.groupValues[1] }.toSet()
+        val ver = v["TERMUX_PKG_VERSION"]?.substringAfter(':')
+        if (asked.size == 1 && ver != null && '$' !in ver && ver != asked.first()) {
+            out += "error: the request is for version ${asked.first()}, but TERMUX_PKG_VERSION is \"$ver\"."
+        }
+        return out
+    }
+
     /** Bodies of the shell functions in a recipe (from "name() {" to the "}" that starts a line). */
     fun functions(text: String): Map<String, List<String>> {
         val out = LinkedHashMap<String, List<String>>()
