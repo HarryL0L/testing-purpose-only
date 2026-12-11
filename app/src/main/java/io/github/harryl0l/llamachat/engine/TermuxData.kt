@@ -54,6 +54,52 @@ class TermuxData(private val context: Context) {
     }
 }
 
+/** Finds the real recipe closest to an uploaded project, to show the model the right pattern. */
+object RecipeFinder {
+    private val DEPENDS = Regex("""(?m)^TERMUX_PKG_DEPENDS="([^"]*)"""")
+
+    private fun marker(buildSystem: String, text: String): Boolean = when (buildSystem) {
+        "cmake+ecm" -> "-DKDE_INSTALL_QMLDIR" in text || "download.kde.org" in text
+        "cargo" -> "termux_setup_rust" in text && "cargo build" in text
+        "go" -> "termux_setup_golang" in text
+        "zig" -> "termux_setup_zig" in text
+        "meson" -> "TERMUX_PKG_EXTRA_CONFIGURE_ARGS" in text && Regex("""-D\w+=(true|false|enabled|disabled)""").containsMatchIn(text)
+        "autotools-no-configure" -> Regex("""^\s*(autoreconf|\./autogen\.sh)""", RegexOption.MULTILINE).containsMatchIn(text)
+        "autotools" -> Regex("""--(enable|disable|with|without)-""").containsMatchIn(text) && "termux_setup_" !in text
+        "cmake" -> Regex("""-D[A-Z0-9_]+=(ON|OFF)""").containsMatchIn(text) && "termux_setup_" !in text && "download.kde.org" !in text
+        "make" -> "TERMUX_PKG_BUILD_IN_SRC=true" in text && ("TERMUX_PKG_EXTRA_MAKE_ARGS" in text || "termux_step_make()" in text) && "termux_setup_" !in text
+        "python" -> "TERMUX_PKG_PYTHON_" in text || "pip install" in text
+        else -> false
+    }
+
+    /**
+     * The library's recipe for the same package if there is one, else the short recipe of the same
+     * kind sharing the most dependencies. Reads [dir] (the unpacked library).
+     */
+    fun find(dir: File, facts: ProjectFacts): Pair<String, String>? {
+        for (repo in listOf("packages", "x11-packages", "root-packages")) {
+            val own = File(dir, "$repo/${facts.name}/build.sh")
+            if (own.isFile) return "the current Termux recipe of ${facts.name}" to own.readText()
+        }
+        var best: Pair<String, String>? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        val deps = facts.depends.toSet()
+        for (repo in listOf("packages", "x11-packages", "root-packages")) {
+            val folders = File(dir, repo).listFiles() ?: continue
+            for (f in folders) {
+                val file = File(f, "build.sh")
+                if (!file.isFile || file.length() > 4000) continue
+                val text = runCatching { file.readText() }.getOrNull() ?: continue
+                if (!marker(facts.buildSystem, text)) continue
+                val theirs = DEPENDS.find(text)?.groupValues?.get(1)?.split(',')?.map { it.trim().substringBefore(' ') }?.toSet() ?: emptySet()
+                val score = 3.0 * (theirs intersect deps).size - 0.5 * (theirs - deps).size - text.lines().size / 15.0
+                if (score > bestScore) { bestScore = score; best = f.name to text }
+            }
+        }
+        return best
+    }
+}
+
 /**
  * Checks a termux-packages build.sh against what the real recipes use. It only reads the text (never
  * runs it), so it's safe to apply to anything a model writes.
@@ -258,6 +304,86 @@ object TermuxLint {
         return out
     }
 
+    private fun setValue(text: String, name: String, value: String): String {
+        val line = Regex("""(?m)^[ \t]*(?:export[ \t]+)?$name=(?:"(?:[^"\\]++|\\.)*+"|'[^']*'|[^\s#]*)[^\n]*$""")
+        val quoted = if (Regex("""^[0-9a-f]{64}$""").matches(value) || value == "true" || value == "false") value else "\"$value\""
+        return if (line.containsMatchIn(text)) line.replaceFirst(text, Regex.escapeReplacement("$name=$quoted"))
+        else {
+            // after the last TERMUX_PKG_ line at the top
+            val lines = text.lines().toMutableList()
+            val at = lines.indexOfLast { it.startsWith("TERMUX_PKG_") }.let { if (it < 0) 0 else it + 1 }
+            lines.add(at, "$name=$quoted")
+            lines.joinToString("\n")
+        }
+    }
+
+    /**
+     * Mechanical fixes the app makes itself, so the model's fix rounds go to real problems: values the
+     * scan of an uploaded source knows for sure ([facts]), and conventions with one right answer.
+     * Returns the fixed text and what was changed.
+     */
+    fun autofix(text0: String, facts0: ProjectFacts?): Pair<String, List<String>> {
+        var text = text0
+        // the facts are for one project: a recipe for something else keeps its own values
+        val facts = facts0?.takeIf { f ->
+            val v = values(text0).first
+            val about = listOfNotNull(v["TERMUX_PKG_SRCURL"], v["TERMUX_PKG_HOMEPAGE"]).joinToString(" ")
+            about.isEmpty() || about.contains(f.name, ignoreCase = true) || (f.homepage != null && about.contains(f.homepage))
+        }
+        val done = mutableListOf<String>()
+        if (text.startsWith("#!")) { text = text.substringAfter('\n'); done += "removed the #! line" }
+        if (Regex("""(?m)^export[ \t]+TERMUX_PKG_""").containsMatchIn(text)) {
+            text = text.replace(Regex("""(?m)^export[ \t]+(TERMUX_PKG_)"""), "$1"); done += "removed export from TERMUX_PKG_ lines"
+        }
+        if (Regex("""(?m)^set\s+-[a-z]*e[a-z]*\s*$""").containsMatchIn(text)) {
+            text = text.replace(Regex("""(?m)^set\s+-[a-z]*e[a-z]*\s*\n"""), ""); done += "removed set -e"
+        }
+        // values written as arrays or computed are left as they are
+        val v = values(text).first.filterValues { !it.startsWith("(") && !it.startsWith("\u0000") }
+        // placeholders only: a real name stays (the linter still asks for an @)
+        v["TERMUX_PKG_MAINTAINER"]?.let { if ('@' !in it && '<' !in it &&
+            Regex("""^\s*$|your|name|example|maintainer|unknown|^termux$|^me$|^user$|todo""", RegexOption.IGNORE_CASE).containsMatchIn(it)) { text = setValue(text, "TERMUX_PKG_MAINTAINER", "@termux"); done += "TERMUX_PKG_MAINTAINER=\"@termux\"" } }
+        v["TERMUX_PKG_EXTRA_CONFIGURE_ARGS"]?.let { args ->
+            // only the default prefix: a recipe may install somewhere else on purpose ($TERMUX_PREFIX/opt/…)
+            val prefix = """(?:"?\$\{?(?:TERMUX_)?PREFIX\}?"?|/data/data/com\.termux/files/usr)/?(?=\s|$)"""
+            val cleaned = args.replace(Regex("""(^|\s)--prefix=$prefix"""), "").replace(Regex("""(^|\s)-DCMAKE_INSTALL_PREFIX=$prefix"""), "")
+            if (cleaned != args) {
+                text = if (cleaned.isBlank()) text.replace(Regex("""(?m)^TERMUX_PKG_EXTRA_CONFIGURE_ARGS=(?:"(?:[^"\\]++|\\.)*+"|\S*)\n?"""), "")
+                else setValue(text, "TERMUX_PKG_EXTRA_CONFIGURE_ARGS", cleaned.trim())
+                done += "removed --prefix (the build system sets it)"
+            }
+        }
+        val ver = values(text).first["TERMUX_PKG_VERSION"]?.takeIf { !it.startsWith("(") && !it.startsWith("\u0000") }
+        values(text).first["TERMUX_PKG_SRCURL"]?.takeIf { !it.startsWith("(") && !it.startsWith("\u0000") }?.let { url ->
+            if (!ver.isNullOrEmpty() && ver.length >= 3 && '$' !in ver && ver in url && "TERMUX_PKG_VERSION" !in url) {
+                text = setValue(text, "TERMUX_PKG_SRCURL", url.replace(ver, "\${TERMUX_PKG_VERSION}")); done += "SRCURL uses \${TERMUX_PKG_VERSION}"
+            }
+        }
+        if (facts != null) {
+            val cur = values(text).first
+            fun fix(name: String, value: String?, label: String) {
+                if (value.isNullOrEmpty() || cur[name] == value) return
+                text = setValue(text, name, value); done += "$label from the uploaded source: $name=$value"
+            }
+            fix("TERMUX_PKG_SHA256", facts.sha256, "checksum")
+            fix("TERMUX_PKG_VERSION", facts.version, "version")
+            if (facts.licenses.isNotEmpty() && cur["TERMUX_PKG_LICENSE"]?.split(',')?.map { it.trim() }?.toSet() != facts.licenses.toSet()) {
+                fix("TERMUX_PKG_LICENSE", facts.licenses.joinToString(", "), "license")
+            }
+            fix("TERMUX_PKG_SRCURL", facts.srcUrl, "download URL")
+            // dependencies the scan found must be listed
+            if (facts.depends.isNotEmpty()) {
+                val have = cur["TERMUX_PKG_DEPENDS"]?.split(',')?.map { it.trim().substringBefore(' ') }?.filter { it.isNotEmpty() } ?: emptyList()
+                val missing = facts.depends.filter { it !in have }
+                if (missing.isNotEmpty() && cur["TERMUX_PKG_DEPENDS"]?.startsWith("\u0000") != true) {
+                    text = setValue(text, "TERMUX_PKG_DEPENDS", (have + missing).distinct().joinToString(", "))
+                    done += "added dependencies the source needs: ${missing.joinToString(", ")}"
+                }
+            }
+        }
+        return formatWhitespace(text) to done
+    }
+
     /** Bodies of the shell functions in a recipe (from "name() {" to the "}" that starts a line). */
     fun functions(text: String): Map<String, List<String>> {
         val out = LinkedHashMap<String, List<String>>()
@@ -443,6 +569,19 @@ object TermuxLint {
         }
         v["TERMUX_PKG_HOMEPAGE"]?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) out += "error: TERMUX_PKG_HOMEPAGE must be a URL." }
         out += lintSteps(text, all)
+        // TERMUX_PKG_PLATFORM_INDEPENDENT: files for another target on purpose (e.g. Windows libraries of a cross toolchain)
+        all["TERMUX_PKG_SRCURL"]?.takeIf { all["TERMUX_PKG_PLATFORM_INDEPENDENT"] != "true" }?.let { url ->
+            if (Regex("""(linux[-_](amd64|x86_64|x64|arm64|aarch64)|[-_](amd64|x86_64|aarch64)[-_.]|\.AppImage$|\.deb$|\.rpm$|[-_.](windows|win64|darwin|macos)[-_.])""", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
+                out += "error: TERMUX_PKG_SRCURL is a prebuilt program for another system. Termux builds from the source code " +
+                    "(the release source tarball or the tag archive) for Android."
+            }
+        }
+        for (dv in DEP_VARS) if (Regex("""(?m)^$dv=\(""").containsMatchIn(text)) out += "error: $dv is a comma-separated string (\"a, b\"), not an array."
+        val code = text.lines().filter { !it.trim().startsWith("#") }.joinToString("\n")
+        if (Regex("""(^|[\s;&|(])cargo\s+build\b""").containsMatchIn(code) && "CARGO_TARGET_NAME" !in code) {
+            out += "error: cargo build needs --target \"\$CARGO_TARGET_NAME\" (and the binary is then in target/\$CARGO_TARGET_NAME/release/), " +
+                "or it builds for the build machine instead of Android."
+        }
         out += lintCalls(text, lists)
         // removing the package's own program or manual page (name guessed from the source URL)
         val name = v["TERMUX_PKG_SRCURL"]?.let { url ->

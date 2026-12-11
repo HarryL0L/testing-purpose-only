@@ -29,6 +29,86 @@ class CodeTools(context: Context) {
     /** The user's latest message: recipes are checked against the project URL and version it names. */
     @Volatile var request: String = ""
 
+    /** Facts from the last uploaded source archive: recipes are corrected to match them. */
+    @Volatile var facts: ProjectFacts? = null
+    /** what [fixRecipe] changed in each file, shown with its check */
+    private val fixes = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    private fun fixRecipe(name: String, text: String): String {
+        val (fixed, done) = TermuxLint.autofix(text, facts)
+        fixes[name] = done
+        return fixed
+    }
+
+    /** An uploaded file, saved (and for source archives unpacked and read) in the workspace. */
+    class Upload(val name: String, val path: String, val size: Long, val summary: String, val facts: ProjectFacts?, val similar: Pair<String, String>?, val text: String?)
+
+    /**
+     * Saves a file the user picked in the workspace (uploads/NAME). A source archive is unpacked into
+     * src/ and read by [ProjectScanner]; a text file is kept for the prompt; anything else is
+     * described by size and checksum.
+     */
+    suspend fun importUpload(input: java.io.InputStream, displayName: String): Upload = withContext(Dispatchers.IO) {
+        val name = displayName.substringAfterLast('/').replace(Regex("""[^\w.+-]"""), "_").ifEmpty { "upload" }
+        val dir = File(workspace, "uploads").apply { mkdirs() }
+        val file = File(dir, name)
+        var size = 0L
+        input.use { i -> file.outputStream().use { o ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = i.read(buf)
+                if (n < 0) break
+                size += n
+                if (size > 1L shl 30) throw java.io.IOException("$name is over 1 GB")
+                o.write(buf, 0, n)
+            }
+        } }
+        val sha = SourceArchive.sha256(file)
+        if (SourceArchive.isArchive(name)) {
+            val rel = "src/" + SourceArchive.baseName(name)
+            val dest = File(workspace, rel).apply { deleteRecursively() }
+            val r = SourceArchive.extract(file, dest)
+            val root = ProjectScanner.projectRoot(dest)
+            val ready = termux.ensure()
+            val f = ProjectScanner.scan(root, name, sha, "", if (ready) termux.lists else null, root.relativeTo(workspace).path)
+            val similar = if (ready) runCatching { RecipeFinder.find(termux.dir, f) }.getOrNull() else null
+            facts = f
+            val summary = "${r.files} files unpacked in ${root.relativeTo(workspace).path}" + (if (r.truncated) " (stopped at the size limit)" else "") +
+                " · ${f.buildSystem} · ${f.licenses.joinToString(", ").ifEmpty { "license not found" }}" +
+                (if (f.depends.isNotEmpty()) " · needs ${f.depends.joinToString(", ")}" else "")
+            return@withContext Upload(name, "uploads/$name", size, summary, f, similar, null)
+        }
+        val head = file.inputStream().use { it.readNBytes(200_000) }
+        val isText = head.isNotEmpty() && head.count { it == 0.toByte() } == 0 &&
+            runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(head, 0, minOf(head.size, 4096))) }.isSuccess
+        if (isText) {
+            val text = String(head, Charsets.UTF_8)
+            Upload(name, "uploads/$name", size, "${text.lines().size} lines", null, null, text)
+        } else Upload(name, "uploads/$name", size, "binary, $size bytes, SHA-256 $sha", null, null, null)
+    }
+
+    /**
+     * What the model reads about [u] with the user's message [request]: the facts and a draft recipe
+     * for a source archive (also saved as build.sh, with the download URL if the message gives one),
+     * or the file's text.
+     */
+    suspend fun uploadPrompt(u: Upload, request: String): String = withContext(Dispatchers.IO) {
+        val f0 = u.facts
+        if (f0 != null) {
+            val f = if (f0.srcUrl == null) f0.copy(srcUrl = ProjectScanner.urlFor(f0.archive, f0.version, request)) else f0
+            facts = f
+            val draft = File(workspace, "build.sh")
+            if (!draft.exists() || draft.readText().contains("TERMUX_PKG_")) draft.writeText(TermuxLint.formatWhitespace(f.draftRecipe()))
+            return@withContext f.promptText(u.similar)
+        }
+        val t = u.text
+        if (t != null) {
+            val shown = if (t.length > 8000) t.take(8000) + "\n… (first 8000 characters; the whole file is ${u.path} in the workspace)" else t
+            return@withContext "The user uploaded ${u.name} (saved in the workspace as ${u.path}):\n```\n$shown\n```"
+        }
+        "The user uploaded ${u.name} (saved in the workspace as ${u.path}; ${u.summary})."
+    }
+
     /** ShellCheck is in this build (arm64 only). */
     val available: Boolean get() = shellcheck.canExecute()
 
@@ -74,13 +154,13 @@ class CodeTools(context: Context) {
         val f = File(workspace, clean).canonicalFile
         if (!f.path.startsWith(workspace.canonicalPath + File.separator)) return@withContext null
         f.parentFile?.mkdirs()
-        f.writeText(if (isRecipe(f.name, content)) TermuxLint.formatWhitespace(content) else content)
+        f.writeText(if (isRecipe(f.name, content)) fixRecipe(f.name, content) else content)
         f
     }
 
     /** Saves [code] in the workspace as [name] and returns the file. */
     suspend fun save(name: String, code: String): File = withContext(Dispatchers.IO) {
-        File(workspace, name).apply { writeText(if (isRecipe(name, code)) TermuxLint.formatWhitespace(code) else code) }
+        File(workspace, name).apply { writeText(if (isRecipe(name, code)) fixRecipe(name, code) else code) }
     }
 
     /**
@@ -108,7 +188,8 @@ class CodeTools(context: Context) {
         if (!isRecipe(file.name, text)) return@withContext sc
         val lint = lint(file.name)
         val scProblems = sc.output.isNotBlank() || !sc.ok
-        val output = listOf(sc.output, lint.output).filter { it.isNotBlank() }.joinToString("\n")
+        val fixed = fixes[file.name].orEmpty().joinToString("\n") { "${file.name}: fixed by the app: $it" }
+        val output = listOf(fixed, sc.output, lint.output).filter { it.isNotBlank() }.joinToString("\n")
         ToolResult("shellcheck ${file.name}; termux_lint ${file.name}", if (scProblems || !lint.ok) 1 else 0, output, sc.timedOut)
     }
 

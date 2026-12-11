@@ -157,6 +157,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
+    // reading uploaded source archives (.tar.gz/.tar.xz/.tar.bz2/.zip) for the code tools
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.tukaani:xz:1.9")
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

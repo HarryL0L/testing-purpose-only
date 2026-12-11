@@ -26,6 +26,7 @@ import io.github.harryl0l.llamachat.data.SavedChat
 import io.github.harryl0l.llamachat.data.SavedMedia
 import io.github.harryl0l.llamachat.data.SavedMessage
 import io.github.harryl0l.llamachat.data.SettingsStore
+import io.github.harryl0l.llamachat.engine.CodeTools
 import io.github.harryl0l.llamachat.engine.EngineState
 import io.github.harryl0l.llamachat.engine.ImageEngine
 import io.github.harryl0l.llamachat.data.IMAGE_PRESETS
@@ -158,6 +159,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val messages = mutableStateListOf<ChatMessage>()
     val pendingAttachments = mutableStateListOf<Attachment>()
+    /** files (source archives, code, text) to send with the next message, already read */
+    val pendingFiles = mutableStateListOf<CodeTools.Upload>()
+    var importingFile by mutableStateOf<String?>(null)
+        private set
     var input by mutableStateOf("")
     var generating by mutableStateOf(false)
         private set
@@ -1145,6 +1150,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         stop("a new chat was started"); genJob?.join()
         messages.clear()
         pendingAttachments.clear()
+        pendingFiles.clear()
+        codeTools.facts = null
         currentChatId = null
         engine.resetChat()
         contextUsage = engine.contextUsage()
@@ -1158,6 +1165,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (chat == null) { snackbar = "Could not open that chat"; return@launch }
             messages.clear()
             pendingAttachments.clear()
+            pendingFiles.clear()
+            codeTools.facts = null
             currentChatId = chat.id
             val dir = chatStore.dir(chat.id)
             chat.messages.forEach { m ->
@@ -1259,6 +1268,32 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeAttachment(a: Attachment) { pendingAttachments.remove(a) }
 
+    /** Copies a picked file into the workspace and reads it (a source archive is unpacked and scanned). */
+    fun attachFile(uri: Uri) {
+        if (importingFile != null) return
+        val app = getApplication<Application>()
+        val name = runCatching {
+            app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "upload"
+        importingFile = name
+        viewModelScope.launch {
+            try {
+                val input = withContext(Dispatchers.IO) { app.contentResolver.openInputStream(uri) } ?: throw java.io.IOException("can't open $name")
+                val u = codeTools.importUpload(input, name)
+                pendingFiles.removeAll { it.name == u.name }
+                pendingFiles += u
+            } catch (e: Exception) {
+                snackbar = "Couldn't read $name: ${e.message}"
+            } finally {
+                importingFile = null
+            }
+        }
+    }
+
+    fun removeFile(u: CodeTools.Upload) { pendingFiles.remove(u) }
+
     /** why the running generation was stopped (shown in its log), null for the stop button */
     private var stopReason: String? = null
 
@@ -1327,11 +1362,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (prompt.isNotEmpty() && !generating) createImage(prompt)
             return
         }
-        val text = input.trim()
+        val files = pendingFiles.toList()
+        if (importingFile != null) { snackbar = "Still reading $importingFile…"; return }
+        val typed = input.trim()
+        val text = typed.ifEmpty {
+            when {
+                files.isEmpty() -> ""
+                files.any { it.facts != null } -> "Write a Termux build.sh for this."
+                else -> "Read this and tell me what it does."
+            }
+        }
         val attachments = pendingAttachments.toList()
         if ((text.isEmpty() && attachments.isEmpty()) || generating) return
         // "show me photos of apples": a Google Images card in the chat (needs no chat model)
-        if (attachments.isEmpty()) imageSearchQueryOf(text)?.takeIf { it.isNotBlank() }?.let { q -> openImageSearch(text, q); return }
+        if (attachments.isEmpty() && files.isEmpty()) imageSearchQueryOf(text)?.takeIf { it.isNotBlank() }?.let { q -> openImageSearch(text, q); return }
         val ready = engine.state.value as? EngineState.Ready
         if (ready == null) {
             // unloaded by an image model or the prompt helper: bring it back, then send
@@ -1353,6 +1397,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         input = ""
         pendingAttachments.clear()
+        pendingFiles.clear()
         val promptExtra = nextPromptExtra
         nextPromptExtra = null
         val toolTurn = nextToolTurn
@@ -1362,7 +1407,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             codeTools.request = text // recipes get checked against the project and version it names
         }
         val chatId = currentChatId ?: System.currentTimeMillis().toString().also { currentChatId = it }
-        val user = ChatMessage(nextId++, Role.User, text, attachments, tool = if (toolTurn) 1 else 0)
+        val shown = if (files.isEmpty()) text else text + "\n" + files.joinToString("\n") { "📎 ${it.name} · ${it.summary}" }
+        val user = ChatMessage(nextId++, Role.User, shown, attachments, tool = if (toolTurn) 1 else 0)
         messages += user
         val reply = ChatMessage(nextId++, Role.Assistant, "").apply { streaming = true }
         messages += reply
@@ -1428,7 +1474,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 user.prompt = text.ifEmpty {
                     if (media.any { it is DecodedMedia.Video }) "Describe this video." else "Describe this image."
                 }
-                if (promptExtra != null) user.prompt = text + "\n\n" + promptExtra
+                if (files.isNotEmpty()) {
+                    reply.status = "Reading ${files.joinToString(", ") { it.name }}…"
+                    val read = files.map { codeTools.uploadPrompt(it, text) }
+                    user.prompt = (read + text).joinToString("\n\n")
+                    log("read ${files.size} uploaded file(s): ${read.sumOf { it.length }} characters for the model")
+                }
+                if (promptExtra != null) user.prompt = user.prompt + "\n\n" + promptExtra
                 persistChat()
 
                 if (media.isEmpty()) reply.status = "Thinking…"

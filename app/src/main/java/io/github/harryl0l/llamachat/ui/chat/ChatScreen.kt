@@ -58,6 +58,15 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -148,6 +157,10 @@ fun ChatScreen(vm: ChatViewModel, onOpenModels: () -> Unit, onOpenTerminal: () -
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { uris ->
         vm.attach(uris)
     }
+    // any file: a source archive (unpacked and read), code or text
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.attachFile(uri)
+    }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var viewing by remember { mutableStateOf<Attachment?>(null) }
     viewing?.let { a -> ImageViewer(a, onSave = { vm.saveToGallery(a.uri) }, onDismiss = { viewing = null }) }
@@ -213,6 +226,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenModels: () -> Unit, onOpenTerminal: () -
                 onAttach = {
                     picker.launch(PickVisualMediaRequest(if (vm.imageMode) ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                 },
+                onAttachFile = { filePicker.launch(arrayOf("*/*")) },
             )
         },
     ) { padding ->
@@ -701,7 +715,7 @@ private fun ImageViewer(attachment: Attachment, onSave: () -> Unit, onDismiss: (
 }
 
 @Composable
-private fun Composer(vm: ChatViewModel, thinking: Boolean, enabled: Boolean, canAttach: Boolean, onAttach: () -> Unit) {
+private fun Composer(vm: ChatViewModel, thinking: Boolean, enabled: Boolean, canAttach: Boolean, onAttach: () -> Unit, onAttachFile: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -724,6 +738,47 @@ private fun Composer(vm: ChatViewModel, thinking: Boolean, enabled: Boolean, can
                                 onClick = { vm.removeAttachment(a) },
                                 modifier = Modifier.align(Alignment.TopEnd).size(24.dp),
                             ) { Icon(Icons.Rounded.Close, "Remove", Modifier.size(16.dp)) }
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = !vm.imageMode && (vm.pendingFiles.isNotEmpty() || vm.importingFile != null),
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+                exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut(),
+            ) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 10.dp),
+                ) {
+                    items(vm.pendingFiles.toList(), key = { "file:" + it.name }) { f ->
+                        InputChip(
+                            selected = false,
+                            onClick = {},
+                            label = {
+                                Column(Modifier.padding(vertical = 6.dp)) {
+                                    Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                                    Text(f.summary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Description, null, Modifier.size(InputChipDefaults.IconSize)) },
+                            trailingIcon = {
+                                Icon(Icons.Rounded.Close, "Remove", Modifier.size(InputChipDefaults.IconSize).clickable { vm.removeFile(f) })
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.widthIn(max = 280.dp).animateItem(),
+                        )
+                    }
+                    vm.importingFile?.let { name ->
+                        item(key = "importing") {
+                            AssistChip(
+                                onClick = {},
+                                label = { Text("Reading $name…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { LoadingIndicator(Modifier.size(AssistChipDefaults.IconSize)) },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.widthIn(max = 280.dp),
+                            )
                         }
                     }
                 }
@@ -784,13 +839,40 @@ private fun Composer(vm: ChatViewModel, thinking: Boolean, enabled: Boolean, can
                 )
             }
             Row(verticalAlignment = Alignment.Bottom) {
-                FilledTonalIconButton(
-                    onClick = onAttach,
-                    // Create image: a photo to edit, with a model that edits (FLUX.2 Klein)
-                    enabled = !vm.generating && if (vm.imageMode) vm.canEditPhotos else enabled && canAttach,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(56.dp),
-                ) { Icon(Icons.Rounded.AddPhotoAlternate, "Attach image or video") }
+                var attachMenu by remember { mutableStateOf(false) }
+                Box {
+                    FilledTonalIconButton(
+                        onClick = { if (vm.imageMode) onAttach() else attachMenu = true },
+                        // Create image: a photo to edit, with a model that edits (FLUX.2 Klein)
+                        enabled = !vm.generating && if (vm.imageMode) vm.canEditPhotos else enabled,
+                        shapes = IconButtonDefaults.shapes(),
+                        modifier = Modifier.size(56.dp),
+                    ) { Icon(if (vm.imageMode) Icons.Rounded.AddPhotoAlternate else Icons.Rounded.AttachFile, "Attach") }
+                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text("Image or video")
+                                    if (!canAttach) Text("Needs a model with vision", style = MaterialTheme.typography.labelSmall)
+                                }
+                            },
+                            onClick = { attachMenu = false; onAttach() },
+                            enabled = canAttach,
+                            leadingIcon = { Icon(Icons.Rounded.AddPhotoAlternate, null) },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text("File")
+                                    Text("Source archive (.tar.gz, .tar.xz, .zip), code or text", style = MaterialTheme.typography.labelSmall)
+                                }
+                            },
+                            onClick = { attachMenu = false; onAttachFile() },
+                            enabled = vm.importingFile == null,
+                            leadingIcon = { Icon(Icons.Rounded.Description, null) },
+                        )
+                    }
+                }
                 Spacer(Modifier.size(8.dp))
                 TextField(
                     value = vm.input,

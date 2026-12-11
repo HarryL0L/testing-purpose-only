@@ -1,0 +1,198 @@
+package io.github.harryl0l.llamachat.engine
+
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class ProjectScanTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun list(name: String) = File("src/main/assets/termux/$name").readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    private val lists by lazy { TermuxLint.Lists(list("packages.txt"), list("variables.txt"), list("steps.txt"), list("licenses.txt"), list("functions.txt")) }
+
+    private val GPL2 = "                    GNU GENERAL PUBLIC LICENSE\n                       Version 2, June 1991\n\n" +
+        "Copyright (C) 1989, 1991 Free Software Foundation, Inc.\n Everyone is permitted to copy... the GNU Lesser General Public License instead.\n"
+    private val MIT = "MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\n" +
+        "of this software ... THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND\n"
+
+    private fun tree(vararg files: Pair<String, String>): File {
+        val root = tmp.newFolder()
+        for ((p, t) in files) File(root, p).apply { parentFile!!.mkdirs(); writeText(t) }
+        return root
+    }
+
+    private fun tarGz(name: String, top: String, vararg files: Pair<String, String>): File {
+        val out = File(tmp.root, name)
+        TarArchiveOutputStream(GzipCompressorOutputStream(out.outputStream())).use { tar ->
+            for ((p, t) in files) {
+                val bytes = t.toByteArray()
+                tar.putArchiveEntry(TarArchiveEntry("$top/$p").apply { size = bytes.size.toLong() })
+                tar.write(bytes); tar.closeArchiveEntry()
+            }
+            // an entry that tries to leave the folder must not be written
+            val evil = "x".toByteArray()
+            tar.putArchiveEntry(TarArchiveEntry("../../evil.txt").apply { size = evil.size.toLong() })
+            tar.write(evil); tar.closeArchiveEntry()
+        }
+        return out
+    }
+
+    @Test fun unpacksAndScansACmakeProject() {
+        val archive = tarGz("tickle-1.2.3.tar.gz", "tickle-1.2.3",
+            "CMakeLists.txt" to """
+                cmake_minimum_required(VERSION 3.16)
+                project(tickle VERSION 1.2.3 LANGUAGES CXX HOMEPAGE_URL "https://example.org/tickle")
+                find_package(PkgConfig REQUIRED)
+                pkg_check_modules(NCURSES REQUIRED ncursesw)
+                find_package(ZLIB REQUIRED)
+                if(APPLE)
+                  find_library(COCOA Cocoa)
+                endif()
+                find_package(PNG)
+                option(WITH_SOUND "sound" OFF)
+            """.trimIndent(),
+            "COPYING" to GPL2,
+            "src/main.cpp" to "// SPDX-License-Identifier: GPL-2.0-or-later\nint main() {}\n",
+            "README.md" to "# tickle\n\nTickle is a tiny\nterminal clock.\n\n## Install\n",
+        )
+        val dest = File(tmp.root, "out")
+        val r = SourceArchive.extract(archive, dest)
+        assertEquals(4, r.files)
+        assertFalse(File(tmp.root.parentFile, "evil.txt").exists())
+        val root = ProjectScanner.projectRoot(dest)
+        assertEquals("tickle-1.2.3", root.name)
+        val f = ProjectScanner.scan(root, archive.name, SourceArchive.sha256(archive),
+            "build https://example.org/dl/tickle-1.2.3.tar.gz please", lists, "src/tickle-1.2.3")
+        assertEquals("tickle", f.name)
+        assertEquals("1.2.3", f.version)
+        assertEquals("cmake", f.buildSystem)
+        assertEquals(listOf("GPL-2.0-or-later"), f.licenses)
+        assertEquals("https://example.org/tickle", f.homepage)
+        assertEquals("Tickle is a tiny terminal clock", f.description)
+        assertEquals("https://example.org/dl/tickle-\${TERMUX_PKG_VERSION}.tar.gz", f.srcUrl)
+        assertTrue(f.depends.toString(), f.depends.containsAll(listOf("libc++", "ncurses", "zlib")))
+        assertFalse("PNG is optional", "libpng" in f.depends)
+        assertTrue(f.optional.toString(), f.optional.any { "PNG" in it })
+        assertFalse("Cocoa is Apple-only", f.depends.any { "ocoa" in it } || f.unmatched.any { "ocoa" in it })
+
+        // the draft passes the linter except for what only the user can know
+        val draft = f.draftRecipe()
+        val errors = TermuxLint.lint(draft, lists).filter { it.startsWith("error") }
+        assertTrue(errors.joinToString("\n"), errors.isEmpty())
+        assertTrue(draft, "TERMUX_PKG_SHA256=${f.sha256}" in draft)
+        assertTrue(f.promptText(null).contains("```file build.sh"))
+    }
+
+    @Test fun autotoolsOptionalLibsAndMissingConfigure() {
+        val root = tree(
+            "configure.ac" to """
+                AC_INIT([zap], [0.9])
+                PKG_CHECK_MODULES([NCURSES], [ncursesw])
+                AC_ARG_ENABLE([sensors], AS_HELP_STRING([--enable-sensors]))
+                if test "x${'$'}enable_sensors" = xyes; then
+                  AC_CHECK_LIB([sensors], [sensors_init])
+                fi
+            """.trimIndent(),
+            "Makefile.am" to "bin_PROGRAMS = zap\n",
+            "LICENSE" to MIT,
+        )
+        val f = ProjectScanner.scan(root, "zap-0.9.tar.gz", null, "", lists, null)
+        assertEquals("autotools-no-configure", f.buildSystem)
+        assertEquals(listOf("MIT"), f.licenses)
+        assertEquals(listOf("ncurses"), f.depends)
+        assertTrue(f.optional.toString(), f.optional.any { "sensors" in it })
+        assertTrue(f.draftRecipe(), Regex("""autoreconf|autogen""").containsMatchIn(f.draftRecipe()))
+    }
+
+    @Test fun cargoProject() {
+        val root = tree(
+            "Cargo.toml" to "[package]\nname = \"blip\"\nversion = \"0.4.1\"\ndescription = \"Blips in the terminal\"\nlicense = \"MIT OR Apache-2.0\"\nrepository = \"https://github.com/someone/blip\"\n",
+            "src/main.rs" to "fn main() {}\n",
+        )
+        val f = ProjectScanner.scan(root, "blip-0.4.1.tar.gz", null, "", lists, null)
+        assertEquals("cargo", f.buildSystem)
+        assertEquals("Blips in the terminal", f.description)
+        assertEquals("https://github.com/someone/blip", f.homepage)
+        assertEquals(listOf("MIT", "Apache-2.0"), f.licenses)
+        val draft = f.draftRecipe()
+        assertTrue(draft, "termux_setup_rust" in draft && "CARGO_TARGET_NAME" in draft)
+        assertTrue(TermuxLint.lint(draft, lists).filter { it.startsWith("error") }.joinToString("\n").let { it.isEmpty() || "SHA256" in it })
+    }
+
+    private fun facts() = ProjectFacts(
+        name = "tickle", version = "1.2.3", archive = "tickle-1.2.3.tar.gz", sha256 = "a".repeat(63) + "b",
+        srcUrl = "https://example.org/dl/tickle-\${TERMUX_PKG_VERSION}.tar.gz", homepage = "https://example.org/tickle",
+        description = "A clock", licenses = listOf("GPL-2.0-or-later"), licenseSource = "COPYING", buildSystem = "cmake",
+        depends = listOf("libc++", "ncurses"), buildDepends = emptyList(), optional = emptyList(), unmatched = emptyList(),
+        options = emptyList(), notes = emptyList(), sourceDir = null,
+    )
+
+    @Test fun autofixUsesTheScanAndConventions() {
+        val model = """
+            #!/bin/bash
+            set -e
+            export TERMUX_PKG_HOMEPAGE=https://example.org/tickle
+            TERMUX_PKG_DESCRIPTION="A clock"
+            TERMUX_PKG_LICENSE="MIT"
+            TERMUX_PKG_MAINTAINER="Your Name"
+            TERMUX_PKG_VERSION=1.2.0
+            TERMUX_PKG_SRCURL=https://example.org/dl/tickle-1.2.0.tar.gz
+            TERMUX_PKG_SHA256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+            TERMUX_PKG_DEPENDS="ncurses"
+            TERMUX_PKG_EXTRA_CONFIGURE_ARGS="-DCMAKE_INSTALL_PREFIX=${'$'}TERMUX_PREFIX -DWITH_SOUND=OFF"
+        """.trimIndent() + "\n"
+        val (fixed, done) = TermuxLint.autofix(model, facts())
+        assertFalse(fixed, fixed.startsWith("#!") || "set -e" in fixed || "export " in fixed)
+        assertTrue(fixed, "TERMUX_PKG_MAINTAINER=\"@termux\"" in fixed)
+        assertTrue(fixed, "TERMUX_PKG_VERSION=\"1.2.3\"" in fixed || "TERMUX_PKG_VERSION=1.2.3" in fixed)
+        assertTrue(fixed, "TERMUX_PKG_SHA256=${"a".repeat(63)}b" in fixed)
+        assertTrue(fixed, "TERMUX_PKG_LICENSE=\"GPL-2.0-or-later\"" in fixed)
+        assertTrue(fixed, "tickle-\${TERMUX_PKG_VERSION}.tar.gz" in fixed)
+        assertTrue(fixed, "TERMUX_PKG_DEPENDS=\"ncurses, libc++\"" in fixed)
+        assertTrue(fixed, "TERMUX_PKG_EXTRA_CONFIGURE_ARGS=\"-DWITH_SOUND=OFF\"" in fixed)
+        assertTrue(done.toString(), done.size >= 8)
+        // already right: nothing to do
+        assertEquals(emptyList<String>(), TermuxLint.autofix(fixed, facts()).second)
+    }
+
+    @Test fun autofixIgnoresFactsOfAnotherProject() {
+        val htop = javaClass.getResource("/htop_build.sh")!!.readText()
+        assertEquals(emptyList<String>(), TermuxLint.autofix(htop, facts()).second)
+    }
+
+    @Test fun autofixLeavesAGoodRecipeAlone() {
+        val htop = javaClass.getResource("/htop_build.sh")!!.readText()
+        val (fixed, done) = TermuxLint.autofix(htop, null)
+        assertEquals(emptyList<String>(), done)
+        assertEquals(TermuxLint.formatWhitespace(htop), fixed)
+    }
+
+    @Test fun recipeFinderPrefersTheOwnRecipeThenSimilar() {
+        val dir = tmp.newFolder()
+        fun recipe(name: String, text: String) = File(dir, "packages/$name/build.sh").apply { parentFile!!.mkdirs(); writeText(text) }
+        recipe("tickle", "TERMUX_PKG_HOMEPAGE=x\n")
+        recipe("clocky", "TERMUX_PKG_DEPENDS=\"libc++, ncurses\"\nTERMUX_PKG_EXTRA_CONFIGURE_ARGS=\"-DFOO=ON\"\n")
+        recipe("other", "TERMUX_PKG_DEPENDS=\"libpng, openssl, zlib\"\nTERMUX_PKG_EXTRA_CONFIGURE_ARGS=\"-DBAR=ON\"\n")
+        recipe("rusty", "termux_step_make() {\n\ttermux_setup_rust\n\tcargo build\n}\n")
+        assertEquals("the current Termux recipe of tickle", RecipeFinder.find(dir, facts())!!.first)
+        assertEquals("clocky", RecipeFinder.find(dir, facts().copy(name = "newclock"))!!.first)
+        assertEquals("rusty", RecipeFinder.find(dir, facts().copy(name = "x", buildSystem = "cargo", depends = emptyList()))!!.first)
+        assertNull(RecipeFinder.find(dir, facts().copy(name = "y", buildSystem = "zig")))
+    }
+
+    @Test fun urlFromTheRequest() {
+        assertEquals("https://download.kde.org/stable/release-service/\${TERMUX_PKG_VERSION}/src/kteatime-\${TERMUX_PKG_VERSION}.tar.xz",
+            ProjectScanner.urlFor("kteatime-26.12.0.tar.xz", "26.12.0", "from https://download.kde.org/stable/release-service/26.12.0/src/kteatime-26.12.0.tar.xz."))
+        assertNull(ProjectScanner.urlFor("a-1.0.tar.gz", "1.0", "no url here"))
+        assertNotNull(ProjectScanner.urlFor("a-1.0.tar.gz", null, "<https://x.org/a-1.0.tar.gz>"))
+    }
+}
