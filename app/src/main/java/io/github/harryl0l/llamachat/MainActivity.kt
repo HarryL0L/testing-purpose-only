@@ -26,18 +26,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             LlamaChatTheme {
-                var showModels by rememberSaveable { mutableStateOf(false) }
+                // 0 = chat, 1 = models & settings, 2 = terminal
+                var screen by rememberSaveable { mutableStateOf(0) }
+                androidx.activity.compose.BackHandler(enabled = screen != 0) { screen = 0 }
                 val spec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
                 AnimatedContent(
-                    targetState = showModels,
+                    targetState = screen,
                     transitionSpec = {
-                        if (targetState) slideInHorizontally(spec) { it } togetherWith slideOutHorizontally(spec) { -it / 3 }
+                        if (targetState != 0) slideInHorizontally(spec) { it } togetherWith slideOutHorizontally(spec) { -it / 3 }
                         else slideInHorizontally(spec) { -it / 3 } togetherWith slideOutHorizontally(spec) { it }
                     },
                     label = "screens",
-                ) { models ->
-                    if (models) ModelsScreen(vm, onBack = { showModels = false })
-                    else ChatScreen(vm, onOpenModels = { showModels = true })
+                ) { s ->
+                    when (s) {
+                        1 -> ModelsScreen(vm, onBack = { screen = 0 })
+                        2 -> io.github.harryl0l.llamachat.ui.chat.TerminalScreen(vm, onBack = { screen = 0 })
+                        else -> ChatScreen(vm, onOpenModels = { screen = 1 }, onOpenTerminal = { screen = 2 })
+                    }
                 }
             }
         }

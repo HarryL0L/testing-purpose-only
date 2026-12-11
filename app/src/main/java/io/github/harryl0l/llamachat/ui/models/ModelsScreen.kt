@@ -97,6 +97,7 @@ import io.github.harryl0l.llamachat.data.LocalModel
 import io.github.harryl0l.llamachat.data.MODEL_PRESETS
 import io.github.harryl0l.llamachat.data.ModelPreset
 import io.github.harryl0l.llamachat.data.PromptHelperModel
+import io.github.harryl0l.llamachat.MAX_FIX_ROUNDS
 import io.github.harryl0l.llamachat.engine.EngineState
 import kotlin.math.roundToInt
 
@@ -893,6 +894,25 @@ private fun SettingsCard(settings: AppSettings, vm: ChatViewModel) {
                     Switch(
                         checked = settings.autoLoad,
                         onCheckedChange = { on -> vm.updateSettings(reloadNeeded = false) { it.copy(autoLoad = on) } },
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            )
+            ListItem(
+                headlineContent = { Text("Check code with ShellCheck") },
+                supportingContent = {
+                    Text(
+                        if (vm.codeTools.available)
+                            "Shell scripts in replies are checked on the phone; problems go back to the model to fix " +
+                                "(up to $MAX_FIX_ROUNDS rounds). Scripts are saved in the workspace (see Terminal)."
+                        else "ShellCheck isn't included in this build."
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = settings.codeCheck,
+                        enabled = vm.codeTools.available,
+                        onCheckedChange = { on -> vm.updateSettings(reloadNeeded = false) { it.copy(codeCheck = on) } },
                     )
                 },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

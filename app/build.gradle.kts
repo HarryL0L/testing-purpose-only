@@ -1,3 +1,6 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -96,6 +99,43 @@ android {
         // so the .so files must be extracted to disk.
         jniLibs.useLegacyPackaging = true
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+}
+
+// ShellCheck for the on-device code checks (engine/CodeTools.kt): the official static arm64 Linux
+// build, pinned and checksum-verified, packaged as lib/arm64-v8a/libshellcheck.so. Android only runs
+// programs from the app's native library folder, hence the .so name (it's an executable, extracted
+// at install thanks to useLegacyPackaging). Extracting the .tar.xz needs `tar` with xz support.
+abstract class FetchShellcheck : DefaultTask() {
+    @get:Input abstract val version: Property<String>
+    @get:Input abstract val sha256: Property<String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun fetch() {
+        val v = version.get()
+        val work = temporaryDir.apply { deleteRecursively(); mkdirs() }
+        val archive = File(work, "shellcheck.tar.xz")
+        URI("https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.aarch64.tar.xz")
+            .toURL().openStream().use { input -> archive.outputStream().use { input.copyTo(it) } }
+        val digest = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        check(digest == sha256.get()) { "shellcheck download: SHA-256 $digest, expected ${sha256.get()}" }
+        val tar = ProcessBuilder("tar", "-xJf", archive.absolutePath, "-C", work.absolutePath).inheritIO().start()
+        check(tar.waitFor() == 0) { "shellcheck: extracting the .tar.xz failed (needs tar with xz support)" }
+        val out = outputDir.get().asFile.resolve("arm64-v8a").apply { deleteRecursively(); mkdirs() }
+        File(work, "shellcheck-v$v/shellcheck").copyTo(File(out, "libshellcheck.so"), overwrite = true).setExecutable(true)
+    }
+}
+
+val fetchShellcheck = tasks.register<FetchShellcheck>("fetchShellcheck") {
+    version.set("0.12.0")
+    sha256.set("ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491")
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(fetchShellcheck, FetchShellcheck::outputDir)
     }
 }
 

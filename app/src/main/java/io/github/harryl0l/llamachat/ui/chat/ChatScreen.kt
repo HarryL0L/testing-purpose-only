@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Eject
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -128,7 +129,7 @@ import io.github.harryl0l.llamachat.Role
 import io.github.harryl0l.llamachat.engine.EngineState
 
 @Composable
-fun ChatScreen(vm: ChatViewModel, onOpenModels: () -> Unit) {
+fun ChatScreen(vm: ChatViewModel, onOpenModels: () -> Unit, onOpenTerminal: () -> Unit) {
     val engineState by vm.engineState.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHost = remember { SnackbarHostState() }
@@ -192,6 +193,9 @@ fun ChatScreen(vm: ChatViewModel, onOpenModels: () -> Unit) {
                     }
                     IconButton(onClick = vm::newChat, shapes = IconButtonDefaults.shapes()) {
                         Icon(Icons.Rounded.EditNote, "New chat")
+                    }
+                    IconButton(onClick = onOpenTerminal, shapes = IconButtonDefaults.shapes()) {
+                        Icon(Icons.Rounded.Terminal, "Terminal")
                     }
                     IconButton(onClick = onOpenModels, shapes = IconButtonDefaults.shapes()) {
                         Icon(Icons.Rounded.Memory, "Models & settings")
@@ -484,6 +488,11 @@ private fun EmptyState(
 @Composable
 private fun MessageBubble(msg: ChatMessage, vm: ChatViewModel, onOpenImage: (Attachment) -> Unit) {
     val isUser = msg.role == Role.User
+    // ShellCheck and other tool runs: a terminal-style card
+    if (msg.tool != 0) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { ToolCard(msg) }
+        return
+    }
     // "show me photos of …": Google's page in a card
     if (!isUser && msg.webSearch && msg.prompt.isNotEmpty() && !msg.error) {
         GoogleImagesCard(msg.prompt, vm)

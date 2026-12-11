@@ -1,0 +1,193 @@
+package io.github.harryl0l.llamachat.ui.chat
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.harryl0l.llamachat.ChatMessage
+import io.github.harryl0l.llamachat.ChatViewModel
+
+private val Mono = FontFamily.Monospace
+
+/** A tool run in the chat (e.g. ShellCheck on the model's script), drawn like a terminal. Long output folds. */
+@Composable
+fun ToolCard(msg: ChatMessage) {
+    var open by remember(msg.id) { mutableStateOf(false) }
+    val lines = msg.text.lines()
+    val long = lines.size > 8
+    val shown = if (long && !open) lines.take(8).joinToString("\n") + "\n…" else msg.text
+    Surface(
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth().animateContentSize()
+            .then(if (long) Modifier.clickable { open = !open } else Modifier),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Terminal, null, Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    if (msg.tool == 1) "Checked with tools: sent to the model to fix" else "Checked with tools",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            Spacer(Modifier.size(6.dp))
+            SelectionContainer {
+                Text(shown, fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()))
+            }
+            if (long) {
+                Text(if (open) "Tap to fold" else "Tap to show all ${lines.size} lines",
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+/**
+ * The terminal: commands run with Android's shell in the app's workspace folder, where checked
+ * scripts are saved (build.sh, script.sh). `shellcheck` is available as a command. Not interactive:
+ * each command runs to completion (60 s at most) and its output is shown.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun TerminalScreen(vm: ChatViewModel, onBack: () -> Unit) {
+    var command by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    LaunchedEffect(vm.terminal.size) { if (vm.terminal.isNotEmpty()) listState.animateScrollToItem(vm.terminal.size - 1) }
+    fun submit() {
+        vm.runTerminal(command)
+        command = ""
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Terminal") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            Surface(
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (vm.terminal.isEmpty()) {
+                        item {
+                            Text(
+                                "Workspace: ${vm.codeTools.workspace.absolutePath}\n" +
+                                    "Scripts from the chat are saved here (build.sh, script.sh).\n" +
+                                    (if (vm.codeTools.available) "shellcheck is available.\n" else "shellcheck isn't in this build.\n") +
+                                    "Commands run to completion (no interactive programs); 'clear' clears.",
+                                fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                    items(vm.terminal) { r ->
+                        SelectionContainer {
+                            Column {
+                                Text("$ ${r.command}", fontFamily = Mono, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                if (r.output.isNotEmpty()) {
+                                    Text(r.output, fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp,
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()))
+                                }
+                                if (r.timedOut) Text("(stopped after the time limit)", fontFamily = Mono, fontSize = 11.sp)
+                                else if (r.exitCode != 0) Text("(exit code ${r.exitCode})", fontFamily = Mono, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    if (vm.terminalBusy) item { LoadingIndicator(Modifier.size(28.dp)) }
+                }
+            }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                items(listOf("ls -l", "cat build.sh", "shellcheck build.sh", "cat script.sh", "shellcheck script.sh")) { c ->
+                    AssistChip(onClick = { vm.runTerminal(c) }, label = { Text(c, fontFamily = Mono, fontSize = 12.sp) })
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+            ) {
+                OutlinedTextField(
+                    value = command,
+                    onValueChange = { command = it },
+                    placeholder = { Text("command", fontFamily = Mono) },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                    keyboardActions = KeyboardActions(onGo = { submit() }),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.size(8.dp))
+                FilledIconButton(onClick = { submit() }, enabled = command.isNotBlank() && !vm.terminalBusy) {
+                    Icon(Icons.Rounded.PlayArrow, "Run")
+                }
+            }
+        }
+    }
+}
