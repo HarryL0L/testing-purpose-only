@@ -58,4 +58,17 @@ class TermuxLintTest {
         assertEquals(1, p.size)
         assertTrue(p[0].startsWith("error: this is not a termux-packages recipe"))
     }
+
+    @Test fun buildStepsThatRedoTheDefaults() {
+        // what a small model wrote for htop (passed the first version of the checks)
+        val p = TermuxLint.lint(javaClass.getResource("/mellum_htop_build.sh")!!.readText(), lists)
+        fun has(s: String) = assertTrue("expected \"$s\" in:\n" + p.joinToString("\n"), p.any { s in it })
+        has("termux_step_pre_configure() runs ./configure")
+        has("termux_step_make() only runs make")
+        has("termux_step_make_install() only runs make install")
+        has("\$PKG_PREFIX isn't set")
+        has("use \$TERMUX_PREFIX (not \$PREFIX)")
+        has("GitHub /archive/ URL")
+        has("no #! line")
+    }
 }

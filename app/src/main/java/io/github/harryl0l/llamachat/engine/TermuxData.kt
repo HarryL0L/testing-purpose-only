@@ -119,6 +119,68 @@ object TermuxLint {
     private fun suggest(name: String, known: Set<String>): String =
         closest(name, known).takeIf { it.isNotEmpty() }?.let { " Did you mean: ${it.joinToString(", ")}?" } ?: ""
 
+    /** Bodies of the shell functions in a recipe (from "name() {" to the "}" that starts a line). */
+    fun functions(text: String): Map<String, List<String>> {
+        val out = LinkedHashMap<String, List<String>>()
+        val lines = text.lines()
+        var i = 0
+        while (i < lines.size) {
+            val m = Regex("""^(?:function[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{?[ \t]*$""").find(lines[i])
+            if (m == null) { i++; continue }
+            val body = mutableListOf<String>()
+            i++
+            while (i < lines.size && !lines[i].startsWith("}")) { body += lines[i]; i++ }
+            out.putIfAbsent(m.groupValues[1], body.map { it.trim() }.filter { it.isNotEmpty() && it != "{" && !it.startsWith("#") })
+            i++
+        }
+        return out
+    }
+
+    private val CONFIGURE_CALL = Regex("""(^|[;&|\s])(\./configure|\$\{?TERMUX_PKG_SRCDIR\}?/configure)\b""")
+    private val FOREIGN_VARS = Regex("""\$\{?(PKG_PREFIX|pkgdir|DESTDIR|PKGDIR)\b""")
+    private val PREFIX_VAR = Regex("""\$\{?PREFIX\b""")
+
+    /** What the build steps do wrong: things the build system already does, and other systems' variables. */
+    private fun lintSteps(text: String, values: Map<String, String>): List<String> {
+        val out = mutableListOf<String>()
+        val fns = functions(text)
+        for ((name, body) in fns) {
+            if (!name.startsWith("termux_step_")) continue
+            if (name in setOf("termux_step_pre_configure", "termux_step_post_configure", "termux_step_make", "termux_step_make_install") &&
+                body.any { CONFIGURE_CALL.containsMatchIn(it) }) {
+                out += "warning: $name() runs ./configure, but the build system runs it itself (after termux_step_pre_configure, " +
+                    "with --prefix=\$TERMUX_PREFIX and the cross-compile options). Put configure options in " +
+                    "TERMUX_PKG_EXTRA_CONFIGURE_ARGS instead. If the source has no configure script yet, run ./autogen.sh " +
+                    "(or autoreconf -fi) in termux_step_pre_configure."
+            }
+            if (name == "termux_step_make" && body.isNotEmpty() && body.all { Regex("""^make( +-j *\S+)?$""").matches(it) }) {
+                out += "warning: termux_step_make() only runs make, which the build system already does (with the right -j); remove it."
+            }
+            if (name == "termux_step_make_install" && body.isNotEmpty() && body.all { it.startsWith("make install") }) {
+                out += "warning: termux_step_make_install() only runs make install, which the build system already does " +
+                    "(into \$TERMUX_PREFIX); remove it."
+            }
+        }
+        val code = text.lines().map { it.trim() }.filter { !it.startsWith("#") && !it.startsWith("echo") }
+        code.flatMap { l -> FOREIGN_VARS.findAll(l).map { it.groupValues[1] }.toList() }.distinct().forEach { v ->
+            out += "error: \$$v isn't set in Termux builds (that's another build system's variable). Install into \$TERMUX_PREFIX; " +
+                "the build system packages what lands there."
+        }
+        if (code.any { PREFIX_VAR.containsMatchIn(it) && Regex("""--prefix|install|cmake|meson""").containsMatchIn(it) }) {
+            out += "error: use \$TERMUX_PREFIX (not \$PREFIX) in build steps; \$PREFIX only exists on the phone."
+        }
+        val url = values["TERMUX_PKG_SRCURL"] ?: ""
+        val autotools = CONFIGURE_CALL.containsMatchIn(text)
+        if (Regex("""github\.com/[^/]+/[^/]+/archive/""").containsMatchIn(url) && autotools &&
+            !Regex("""autogen|autoreconf|bootstrap|termux_step_configure""").containsMatchIn(text)) {
+            out += "warning: a GitHub /archive/ URL is a snapshot of the git tree, which usually has no ./configure script: " +
+                "either run ./autogen.sh (or autoreconf -fi) in termux_step_pre_configure, or use the project's release " +
+                "tarball (https://github.com/OWNER/REPO/releases/download/...), which includes it."
+        }
+        if (text.startsWith("#!")) out += "note: Termux recipes have no #! line (build-package.sh reads them); it can go."
+        return out
+    }
+
     /** Problems found, one per line ("error: …" must be fixed, "warning: …" should be). Empty = looks right. */
     fun lint(text: String, lists: Lists): List<String> {
         val out = mutableListOf<String>()
@@ -189,6 +251,7 @@ object TermuxLint {
             if ('@' !in it && "<" !in it) out += "warning: TERMUX_PKG_MAINTAINER is \"@termux\" for packages in termux-packages (or a GitHub @name)."
         }
         v["TERMUX_PKG_HOMEPAGE"]?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) out += "error: TERMUX_PKG_HOMEPAGE must be a URL." }
+        out += lintSteps(text, all)
         // removing the package's own program or manual page (name guessed from the source URL)
         val name = v["TERMUX_PKG_SRCURL"]?.let { url ->
             Regex("""github\.com/[^/]+/([^/]+)/""").find(url)?.groupValues?.get(1)
