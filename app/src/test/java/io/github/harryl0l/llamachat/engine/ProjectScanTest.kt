@@ -173,6 +173,22 @@ class ProjectScanTest {
         assertTrue(fixed, fixed.indexOf("TERMUX_PKG_") < fixed.indexOf("termux_step_post_make_install"))
     }
 
+    @Test fun topLevelBuildCommandsAndUnknownFacts() {
+        // what Mellum wrote for an uploaded tree: the default steps at the top level, no URLs
+        val f = facts().copy(homepage = null, srcUrl = null, description = null, buildSystem = "make", depends = emptyList())
+        val model = "cd \"\$TERMUX_PKG_SRCDIR\" || exit\n./configure --prefix=\"\$TERMUX_PREFIX\"\nmake\nmake install\n"
+        val (fixed, done) = TermuxLint.autofix(model, f)
+        assertTrue(done.toString(), done.any { "top-level" in it })
+        assertFalse(fixed, Regex("""(?m)^(cd|make|\./configure)""").containsMatchIn(fixed))
+        val problems = TermuxLint.lint(fixed, lists)
+        assertTrue(problems.joinToString("\n"), problems.none { it.startsWith("error") })
+        assertTrue(problems.joinToString("\n"), problems.any { "HOMEPAGE is TODO" in it } && problems.any { "SRCURL is TODO" in it })
+        // a command with real work stays, and the linter explains where it belongs
+        val custom = TermuxLint.autofix("gcc -o tick tick.c\n", f).first
+        assertTrue(custom, "gcc -o tick tick.c" in custom)
+        assertTrue(TermuxLint.lint(custom, lists).any { "outside any termux_step_" in it })
+    }
+
     @Test fun plainMakefile() {
         val root = tree(
             "Makefile" to "PREFIX=/usr/local\nCC ?= gcc\nMANDIR=/usr/share/man/man1\nall:\n\t$(CC) -o tick tick.c\n",

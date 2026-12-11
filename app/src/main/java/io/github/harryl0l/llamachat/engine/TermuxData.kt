@@ -338,6 +338,18 @@ object TermuxLint {
         if (Regex("""(?m)^set\s+-[a-z]*e[a-z]*\s*$""").containsMatchIn(text)) {
             text = text.replace(Regex("""(?m)^set\s+-[a-z]*e[a-z]*\s*\n"""), ""); done += "removed set -e"
         }
+        // configure / make / make install written at the top level: the default steps, run by the build system
+        run {
+            val kept = StringBuilder()
+            var removed = 0
+            val lines = text.split('\n')
+            val inside = insideFunctions(lines)
+            for ((i, line) in lines.withIndex()) {
+                if (!inside[i] && line == line.trimStart() && DEFAULT_STEP_LINE.matches(line.trim() + "\n")) removed++
+                else kept.append(line).append('\n')
+            }
+            if (removed > 0) { text = kept.toString().removeSuffix("\n"); done += "removed $removed top-level build command(s): the build system runs configure, make and make install itself" }
+        }
         // values written as arrays or computed are left as they are
         val v = values(text).first.filterValues { !it.startsWith("(") && !it.startsWith("\u0000") }
         // placeholders only: a real name stays (the linter still asks for an @)
@@ -375,7 +387,8 @@ object TermuxLint {
             val draft = values(facts.draftRecipe()).first
             val now = values(text).first
             for ((name, value) in draft) {
-                if (name in now || "TODO" in value || value.startsWith("\u0000")) continue
+                if (name in now || value.startsWith("\u0000")) continue
+                if ("TODO" in value && name.removePrefix("TERMUX_PKG_") !in REQUIRED) continue
                 if (name == "TERMUX_PKG_EXTRA_CONFIGURE_ARGS" && "termux_step_configure()" in text) continue
                 text = setValue(text, name, value.trim('\n')); done += "added $name from the app's draft"
             }
@@ -390,6 +403,18 @@ object TermuxLint {
             }
         }
         return formatWhitespace(text) to done
+    }
+
+    /** For each line: is it inside a function ("name() {" up to the "}" that starts a line)? */
+    private fun insideFunctions(lines: List<String>): BooleanArray {
+        val out = BooleanArray(lines.size)
+        var inFn = false
+        for ((i, l) in lines.withIndex()) {
+            if (!inFn && Regex("""^(?:function[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)[ \t]*\{?[ \t]*$""").matches(l)) { inFn = true; out[i] = true; continue }
+            out[i] = inFn
+            if (inFn && l.startsWith("}")) inFn = false
+        }
+        return out
     }
 
     /** Bodies of the shell functions in a recipe (from "name() {" to the "}" that starts a line). */
@@ -408,6 +433,10 @@ object TermuxLint {
         }
         return out
     }
+
+    private val TOP_LEVEL_COMMAND = Regex("""^(cd|make|\./configure|\./autogen\.sh|autoreconf|cmake|ninja|meson|cargo|go|gcc|cc|clang|g\+\+|install|cp|mv|rm|mkdir|tar|unzip|wget|curl|git|python3?|pip3?|npm|sh|bash)(\s|$)""")
+    /** the default steps written out at the top level: what the build system does anyway */
+    private val DEFAULT_STEP_LINE = Regex("""(?m)^(cd\s+\S+(\s*\|\|\s*(exit|return)( \d+)?)?|\./configure(\s+--prefix=\S+)?|make(\s+(-j\s*\S+|V=1|\$\{?TERMUX_PKG_EXTRA_MAKE_ARGS\}?|"\$\{?TERMUX_PKG_EXTRA_MAKE_ARGS\}?"))*(\s+install)?(\s+(\$\{?TERMUX_PKG_EXTRA_MAKE_ARGS\}?|"\$\{?TERMUX_PKG_EXTRA_MAKE_ARGS\}?"))?)[ \t]*\n""")
 
     private val CONFIGURE_CALL = Regex("""(^|[;&|\s])(\./configure|\$\{?TERMUX_PKG_SRCDIR\}?/configure)\b""")
     private val FOREIGN_VARS = Regex("""\$\{?(PKG_PREFIX|pkgdir|DESTDIR|PKGDIR)\b""")
@@ -454,18 +483,22 @@ object TermuxLint {
             }
         }
         // top level (outside functions): recipes only set variables
-        var depth = 0
-        for (raw in text.lines()) {
+        val allLines = text.lines()
+        val inside = insideFunctions(allLines)
+        for ((i, raw) in allLines.withIndex()) {
             val l = raw.trim()
-            if (depth == 0 && !l.startsWith("#")) {
+            if (!inside[i] && !l.startsWith("#")) {
                 if (Regex("""^(\.|source)\s+\S""").containsMatchIn(l)) {
                     out += "error: \"$l\": recipes don't load other files; build-package.sh provides everything (termux_setup_*, " +
                         "\$TERMUX_PREFIX, \$CC, …)."
                 }
                 if (Regex("""^set\s+-[a-z]*e""").containsMatchIn(l)) out += "warning: remove \"$l\"; build-package.sh sets the shell options."
+                if (TOP_LEVEL_COMMAND.containsMatchIn(l)) {
+                    out += "error: \"$l\" is outside any termux_step_* function, so it runs when the build system reads the recipe " +
+                        "(before the source is even downloaded). Put it in a step function, or remove it: configure, make and " +
+                        "make install are the default steps."
+                }
             }
-            depth += l.count { it == '{' } - l.count { it == '}' }
-            if (depth < 0) depth = 0
         }
         val code = text.lines().map { it.trim() }.filter { !it.startsWith("#") && !it.startsWith("echo") }
         code.flatMap { l -> FOREIGN_VARS.findAll(l).map { it.groupValues[1] }.toList() }.distinct().forEach { v ->
@@ -552,7 +585,8 @@ object TermuxLint {
             if (!ver.isNullOrEmpty() && ver.length >= 3 && ver in url && "TERMUX_PKG_VERSION" !in url) {
                 out += "warning: TERMUX_PKG_SRCURL has the version written out; use \${TERMUX_PKG_VERSION} so updates only change one line."
             }
-            if (!url.startsWith("https://") && !url.startsWith("http://") && !url.startsWith("git+")) out += "warning: TERMUX_PKG_SRCURL should be an https:// URL."
+            if (url == "TODO") out += "note: TERMUX_PKG_SRCURL is TODO: it isn't in the source; ask the user for it rather than guessing."
+            else if (!url.startsWith("https://") && !url.startsWith("http://") && !url.startsWith("git+")) out += "warning: TERMUX_PKG_SRCURL should be an https:// URL."
         }
         v["TERMUX_PKG_SHA256"]?.let { sha ->
             when {
@@ -575,7 +609,11 @@ object TermuxLint {
         v["TERMUX_PKG_MAINTAINER"]?.let {
             if ('@' !in it && "<" !in it) out += "warning: TERMUX_PKG_MAINTAINER is \"@termux\" for packages in termux-packages (or a GitHub @name)."
         }
-        v["TERMUX_PKG_HOMEPAGE"]?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) out += "error: TERMUX_PKG_HOMEPAGE must be a URL." }
+        v["TERMUX_PKG_HOMEPAGE"]?.let {
+            if (it == "TODO") out += "note: TERMUX_PKG_HOMEPAGE is TODO: it isn't in the source; ask the user for it rather than guessing."
+            else if (!it.startsWith("https://") && !it.startsWith("http://")) out += "error: TERMUX_PKG_HOMEPAGE must be a URL."
+        }
+        if (v["TERMUX_PKG_DESCRIPTION"] == "TODO") out += "note: TERMUX_PKG_DESCRIPTION is TODO: it isn't in the source; ask the user for it rather than guessing."
         out += lintSteps(text, all)
         // TERMUX_PKG_PLATFORM_INDEPENDENT: files for another target on purpose (e.g. Windows libraries of a cross toolchain)
         all["TERMUX_PKG_SRCURL"]?.takeIf { all["TERMUX_PKG_PLATFORM_INDEPENDENT"] != "true" }?.let { url ->
