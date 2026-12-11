@@ -22,7 +22,7 @@ class TermuxData(private val context: Context) {
     private fun list(name: String): Set<String> = asset(name).lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     val lists: TermuxLint.Lists by lazy {
-        TermuxLint.Lists(list("packages.txt"), list("variables.txt"), list("steps.txt"), list("licenses.txt"))
+        TermuxLint.Lists(list("packages.txt"), list("variables.txt"), list("steps.txt"), list("licenses.txt"), list("functions.txt"))
     }
 
     /** Unpacks the recipes and docs if needed; true when ready. */
@@ -59,7 +59,11 @@ class TermuxData(private val context: Context) {
  * runs it), so it's safe to apply to anything a model writes.
  */
 object TermuxLint {
-    class Lists(val packages: Set<String>, val variables: Set<String>, val steps: Set<String>, val licenses: Set<String>)
+    class Lists(
+        val packages: Set<String>, val variables: Set<String>, val steps: Set<String>, val licenses: Set<String>,
+        /** termux_* functions the build system (scripts/build) defines */
+        val functions: Set<String> = emptySet(),
+    )
 
     private val REQUIRED = listOf("HOMEPAGE", "DESCRIPTION", "LICENSE", "MAINTAINER", "VERSION", "SRCURL", "SHA256")
     /** names models invent, and what Termux really calls them */
@@ -111,7 +115,7 @@ object TermuxLint {
     fun closest(name: String, known: Set<String>, n: Int = 3): List<String> {
         val base = name.removePrefix("lib")
         return known.asSequence()
-            .map { it to minOf(distance(name, it), distance(base, it.removePrefix("lib"))) }
+            .map { it to if (it.startsWith(name) && name.length >= 6) 0 else minOf(distance(name, it), distance(base, it.removePrefix("lib"))) }
             .filter { it.second <= maxOf(2, name.length / 3) }
             .sortedBy { it.second }.take(n).map { it.first }.toList()
     }
@@ -123,6 +127,108 @@ object TermuxLint {
     fun looksMadeUp(sha: String): Boolean =
         sha.toSet().size < 10 || Regex("(.{1,4})\\1{5,}").containsMatchIn(sha) ||
             (1..32).any { p -> sha.indices.all { sha[it] == sha[it % p] } } || "0123456789" in sha || "abcdef0123" in sha
+
+    /** The licenses termux-packages' scripts/lint-packages.sh accepts (check_package_license). */
+    val OFFICIAL_LICENSES = setOf(
+        "AFL-2.1", "AFL-3.0", "APL-1.0", "APSL-2.0", "Apache-1.0", "Apache-1.1", "Apache-2.0", "Artistic-License-2.0", "Attribution",
+        "BSD", "BSD 2-Clause", "BSD 3-Clause", "BSD New", "BSD Simplified", "BSL-1.0", "Bouncy-Castle", "CA-TOSL-1.1", "CC0-1.0",
+        "CDDL-1.0", "CDDL-1.1", "CPAL-1.0", "CPL-1.0", "CPOL", "CPOL-1.02", "CUAOFFICE-1.0", "CeCILL-1", "CeCILL-2", "CeCILL-2.1",
+        "CeCILL-B", "CeCILL-C", "Codehaus", "Copyfree", "curl", "Day", "Day-Addendum", "ECL2", "EPL-1.0", "EPL-2.0", "EUDATAGRID",
+        "EUPL-1.1", "EUPL-1.2", "Eiffel-2.0", "Entessa-1.0", "Facebook-Platform", "Fair", "Frameworx-1.0",
+        "GPL-2.0", "GPL-2.0-only", "GPL-2.0-or-later", "AGPL-3.0", "AGPL-3.0-only", "AGPL-3.0-or-later",
+        "GPL-3.0", "GPL-3.0-only", "GPL-3.0-or-later", "Go", "hdparm", "HPND", "HSQLDB", "Historical", "IBMPL-1.0", "IJG", "IPAFont-1.0",
+        "ISC", "IU-Extreme-1.1.1", "ImageMagick", "JA-SIG", "JSON", "JTidy", "LGPL-2.0", "LGPL-2.0-only", "LGPL-2.0-or-later",
+        "LGPL-2.1", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0", "LGPL-3.0-only", "LGPL-3.0-or-later",
+        "LPPL-1.0", "Libpng", "Lucent-1.02", "MIT", "MPL-2.0", "MS-PL", "MS-RL", "MirOS", "Motosoto-0.9.1", "Mozilla-1.1", "Multics",
+        "NASA-1.3", "NAUMEN", "NCSA", "NOSL-3.0", "NTP", "NUnit-2.6.3", "NUnit-Test-Adapter-2.6.3", "Nethack", "Nokia-1.0a",
+        "OCLC-2.0", "OSL-3.0", "OpenLDAP", "OpenSSL", "OFL-1.1", "Opengroup", "PHP-3.0", "PHP-3.01", "PostgreSQL",
+        "Public Domain", "Public Domain - SUN", "PythonPL", "PythonSoftFoundation", "QTPL-1.0", "RPL-1.5", "Real-1.0", "RicohPL",
+        "SUNPublic-1.0", "Scala", "SimPL-2.0", "Sleepycat", "Sybase-1.0", "TMate", "UPL-1.0", "Unicode-DFS-2015", "Unlicense",
+        "UoI-NCSA", "VIM License", "VovidaPL-1.0", "W3C", "WTFPL", "wxWindows", "X11", "Xnet", "ZLIB", "ZPL-2.0",
+    )
+
+    private val HEREDOC = Regex("""[^(/%#]<<-?\s*['"]?([A-Za-z0-9_]+)['"]?""")
+
+    /**
+     * The whitespace rules of lint-packages.sh: tabs for indentation (spaces only to align arrays),
+     * no trailing whitespace, one newline at the end. Heredocs are left alone.
+     */
+    fun lintWhitespace(text: String): List<String> {
+        val out = mutableListOf<String>()
+        val spaces = mutableListOf<Int>(); val mixed = mutableListOf<Int>(); val trailing = mutableListOf<Int>()
+        var heredoc: String? = null
+        var inArray = false
+        text.removeSuffix("\n").lines().forEachIndexed { i, line ->
+            if (heredoc != null) { if (line.trim() == heredoc) heredoc = null; return@forEachIndexed }
+            if ("<<<" !in line) HEREDOC.find(line)?.let { heredoc = it.groupValues[1] }
+            if (Regex("""^(\t+ +| +\t+)""").containsMatchIn(line)) mixed += i + 1
+            if ("=(" in line) inArray = true
+            if (!inArray && line.startsWith(" ") && line.isNotBlank()) spaces += i + 1
+            if (line.endsWith(")")) inArray = false
+            if (line.endsWith(" ") || line.endsWith("\t")) trailing += i + 1
+        }
+        fun at(l: List<Int>) = l.take(5).joinToString(", ") + if (l.size > 5) ", …" else ""
+        if (spaces.isNotEmpty()) out += "warning: use tabs for indentation, not spaces (lines ${at(spaces)})."
+        if (mixed.isNotEmpty()) out += "warning: mixed tabs and spaces in the indentation (lines ${at(mixed)})."
+        if (trailing.isNotEmpty()) out += "warning: trailing whitespace (lines ${at(trailing)})."
+        if (text.isNotEmpty() && !text.endsWith("\n")) out += "warning: the file must end with a newline."
+        if (text.endsWith("\n\n")) out += "warning: blank lines at the end of the file."
+        return out
+    }
+
+    /**
+     * Fixes what lint-packages.sh would reject only for whitespace, so the model's fix rounds go to
+     * real problems: leading spaces become tabs (4 or 2 per level, outside heredocs and arrays),
+     * trailing whitespace goes, and the file ends with one newline.
+     */
+    fun formatWhitespace(text: String): String {
+        val lines = text.replace("\r\n", "\n").trimEnd('\n', ' ', '\t').lines()
+        val indents = lines.map { l -> l.takeWhile { it == ' ' }.length }.filter { it > 0 }
+        val unit = if (indents.isNotEmpty() && indents.all { it % 4 == 0 }) 4 else 2
+        var heredoc: String? = null
+        var inArray = false
+        val out = lines.map { line ->
+            if (heredoc != null) { if (line.trim() == heredoc) heredoc = null; return@map line }
+            var l = line.trimEnd(' ', '\t')
+            if ("<<<" !in l) HEREDOC.find(l)?.let { heredoc = it.groupValues[1] }
+            if ("=(" in l) inArray = true
+            if (!inArray && l.startsWith(" ")) {
+                val n = l.takeWhile { it == ' ' }.length
+                l = "\t".repeat((n + unit - 1) / unit) + l.drop(n)
+            }
+            if (l.endsWith(")")) inArray = false
+            l
+        }
+        return out.joinToString("\n") + "\n"
+    }
+
+    private val CALL = Regex("""(?<![\w${'$'}{./-])(termux_[a-z0-9_]+)(?=\s|;|$|\))""", RegexOption.MULTILINE)
+    private val TOOLCHAINS = listOf(
+        Regex("""(^|[\s;&|(])go (build|install|mod|get)\b""") to "termux_setup_golang",
+        Regex("""(^|[\s;&|(])cargo (build|install)\b""") to "termux_setup_rust",
+        Regex("""(^|[\s;&|(])meson (setup|compile)?\b""") to "termux_setup_meson",
+        Regex("""(^|[\s;&|(])zig build\b""") to "termux_setup_zig",
+    )
+
+    /** Build-system functions the recipe calls: they must exist, and toolchains need their termux_setup_*. */
+    private fun lintCalls(text: String, lists: Lists): List<String> {
+        if (lists.functions.isEmpty()) return emptyList()
+        val out = mutableListOf<String>()
+        val defined = functions(text).keys
+        val code = text.lines().filter { !it.trim().startsWith("#") }.joinToString("\n")
+        CALL.findAll(code).map { it.groupValues[1] }.distinct().forEach { f ->
+            if (f in lists.functions || f in defined || f in lists.steps) return@forEach
+            out += "error: $f isn't a function of the Termux build system.${suggest(f, lists.functions)} " +
+                "(termux_script lists them; termux_script NAME shows one.)"
+        }
+        for ((use, setup) in TOOLCHAINS) {
+            if (use.containsMatchIn(code) && setup !in code) {
+                out += "error: the recipe runs ${use.find(code)!!.value.trim()} but never calls $setup, which installs and " +
+                    "sets up that toolchain for cross-compiling; call it first in the step that builds."
+            }
+        }
+        return out
+    }
 
     /** Bodies of the shell functions in a recipe (from "name() {" to the "}" that starts a line). */
     fun functions(text: String): Map<String, List<String>> {
@@ -250,7 +356,8 @@ object TermuxLint {
             }
         }
         v["TERMUX_PKG_LICENSE"]?.let { lic ->
-            for (l in lic.split(',').map { it.trim() }.filter { it.isNotEmpty() }) if (l !in lists.licenses) {
+            val custom = "custom" in lic || lic == "non-free"
+            for (l in lic.split(',').map { it.trim() }.filter { it.isNotEmpty() }) if (!custom && l !in OFFICIAL_LICENSES) {
                 out += "error: license \"$l\" isn't used by any Termux package; use an SPDX name like GPL-2.0, GPL-3.0, MIT, " +
                     "Apache-2.0, BSD 3-Clause (check the project's COPYING / LICENSE file).${suggest(l, lists.licenses)}"
             }
@@ -284,11 +391,21 @@ object TermuxLint {
                     "checksum comes from the downloaded source (sha256sum), it can't be guessed."
             }
         }
+        v["TERMUX_PKG_DESCRIPTION"]?.let { if (it.length > 100) out += "note: TERMUX_PKG_DESCRIPTION is ${it.length} characters; keep it under 100." }
+        v["TERMUX_PKG_REVISION"]?.let { r ->
+            if (r.toLongOrNull()?.let { it in 1..999_999_999 } != true) out += "error: TERMUX_PKG_REVISION must be a number from 1 (or left out for the first build)."
+        }
+        for (b in listOf("BUILD_IN_SRC", "SKIP_SRC_EXTRACT", "METAPACKAGE", "ESSENTIAL", "NO_STATICSPLIT", "HAS_DEBUG",
+            "PLATFORM_INDEPENDENT", "HOSTBUILD", "FORCE_CMAKE", "AUTO_UPDATE")) {
+            v["TERMUX_PKG_$b"]?.let { if (it != "true" && it != "false") out += "error: TERMUX_PKG_$b must be true or false." }
+        }
+        out += lintWhitespace(text)
         v["TERMUX_PKG_MAINTAINER"]?.let {
             if ('@' !in it && "<" !in it) out += "warning: TERMUX_PKG_MAINTAINER is \"@termux\" for packages in termux-packages (or a GitHub @name)."
         }
         v["TERMUX_PKG_HOMEPAGE"]?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) out += "error: TERMUX_PKG_HOMEPAGE must be a URL." }
         out += lintSteps(text, all)
+        out += lintCalls(text, lists)
         // removing the package's own program or manual page (name guessed from the source URL)
         val name = v["TERMUX_PKG_SRCURL"]?.let { url ->
             Regex("""github\.com/[^/]+/([^/]+)/""").find(url)?.groupValues?.get(1)

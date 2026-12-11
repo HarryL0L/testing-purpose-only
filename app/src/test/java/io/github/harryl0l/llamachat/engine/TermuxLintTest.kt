@@ -7,7 +7,7 @@ import java.io.File
 
 class TermuxLintTest {
     private fun list(name: String) = File("src/main/assets/termux/$name").readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    private val lists = TermuxLint.Lists(list("packages.txt"), list("variables.txt"), list("steps.txt"), list("licenses.txt"))
+    private val lists = TermuxLint.Lists(list("packages.txt"), list("variables.txt"), list("steps.txt"), list("licenses.txt"), list("functions.txt"))
 
     @Test fun officialHtopRecipeIsClean() {
         val text = javaClass.getResource("/htop_build.sh")!!.readText()
@@ -94,5 +94,29 @@ class TermuxLintTest {
         has("recipes don't load other files")
         has("remove \"set -e\"")
         has("no TERMUX_PKG_DEPENDS")
+    }
+
+    @Test fun whitespaceRulesOfLintPackages() {
+        val text = "TERMUX_PKG_VERSION=1\ntermux_step_pre_configure() {\n    ./autogen.sh \n}\n\n"
+        val p = TermuxLint.lintWhitespace(text)
+        assertTrue(p.joinToString("\n"), p.any { "use tabs" in it } && p.any { "trailing" in it } && p.any { "blank lines at the end" in it })
+        val fixed = TermuxLint.formatWhitespace(text)
+        assertEquals("TERMUX_PKG_VERSION=1\ntermux_step_pre_configure() {\n\t./autogen.sh\n}\n", fixed)
+        assertEquals(emptyList<String>(), TermuxLint.lintWhitespace(fixed))
+    }
+
+    @Test fun officialLicenseNames() {
+        val base = javaClass.getResource("/htop_build.sh")!!.readText()
+        assertTrue(TermuxLint.lint(base.replace("\"GPL-2.0\"", "\"GPL-2\""), lists).any { "license \"GPL-2\"" in it })
+        assertEquals(emptyList<String>(), TermuxLint.lint(base.replace("\"GPL-2.0\"", "\"custom\""), lists))
+    }
+
+    @Test fun buildSystemFunctionsAndToolchains() {
+        val text = "TERMUX_PKG_VERSION=1\ntermux_step_make() {\n\ttermux_setup_go\n\tgo build\n\tcargo build --release\n\ttermux_setup_rust\n}\n"
+        val p = TermuxLint.lint(text, lists)
+        fun has(s: String) = assertTrue("expected \"$s\" in:\n" + p.joinToString("\n"), p.any { s in it })
+        has("termux_setup_go isn't a function of the Termux build system. Did you mean: termux_setup_golang")
+        has("runs go build but never calls termux_setup_golang")
+        assertTrue(p.none { "termux_setup_rust" in it && "never calls" in it })
     }
 }

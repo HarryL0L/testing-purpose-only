@@ -71,13 +71,13 @@ class CodeTools(context: Context) {
         val f = File(workspace, clean).canonicalFile
         if (!f.path.startsWith(workspace.canonicalPath + File.separator)) return@withContext null
         f.parentFile?.mkdirs()
-        f.writeText(content)
+        f.writeText(if (isRecipe(f.name, content)) TermuxLint.formatWhitespace(content) else content)
         f
     }
 
     /** Saves [code] in the workspace as [name] and returns the file. */
     suspend fun save(name: String, code: String): File = withContext(Dispatchers.IO) {
-        File(workspace, name).apply { writeText(code) }
+        File(workspace, name).apply { writeText(if (isRecipe(name, code)) TermuxLint.formatWhitespace(code) else code) }
     }
 
     /**
@@ -170,6 +170,15 @@ class CodeTools(context: Context) {
               if [ -n "${'$'}_f" ]; then head -c 6000 "${'$'}_td/docs/${'$'}_f"; echo; echo "(first 6000 characters; grep -n WORD ${'$'}_td/docs/${'$'}_f for more)"
               else grep -i -n -e "$1" "${'$'}_td/docs"/*.md | sed "s#^${'$'}_td/docs/##" | head -n 40; fi
             }
+            termux_script() {
+              if [ -z "$1" ]; then
+                echo '# Termux build-system functions (termux_script NAME shows one; the defaults run when a recipe does not define the step):'
+                grep -rhoE '^termux_[a-z0-9_]+\(\)' "${'$'}_td/scripts" | sed 's/()//' | sort -u | tr '\n' ' '; echo; return 0
+              fi
+              _f=${'$'}(grep -rlE "^$1\(\)" "${'$'}_td/scripts" | head -n 1)
+              [ -n "${'$'}_f" ] || { echo "No build-system function named $1. Run termux_script to list them."; return 1; }
+              echo "# ${'$'}{_f#${'$'}_td/}"; sed -n "/^$1()/,/^}/p" "${'$'}_f" | head -c 6000
+            }
         """.trimIndent() + "\n"
 
         private val FENCE = Regex("```([A-Za-z0-9_+-]*)[^\\n]*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
@@ -226,7 +235,8 @@ class CodeTools(context: Context) {
                 "ls, cat, grep, sed, awk, find…) and shellcheck. There is no internet, no package manager, and no bash, " +
                 "python or compilers. For Termux packages there are offline helpers: `recipe NAME` prints the real " +
                 "termux-packages build.sh of a package, `search_recipes WORD` finds packages and recipes, `termux_docs` " +
-                "lists the packaging guides (`termux_docs PAGE` reads one, `termux_docs WORD` searches them) and " +
+                "lists the packaging guides (`termux_docs PAGE` reads one, `termux_docs WORD` searches them), " +
+                "`termux_script NAME` shows a build-system function (e.g. termux_step_configure_cmake, termux_setup_rust) and " +
                 "`termux_lint build.sh` checks a recipe (variables, steps, dependency names, license). When writing a " +
                 "Termux build.sh, look at the recipe of a similar package first and copy its style. Use the terminal " +
                 "only when it helps the task."

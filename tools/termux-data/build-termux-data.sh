@@ -6,11 +6,16 @@
 #   variables.txt   every TERMUX_PKG_* variable used in recipes (catches invented ones)
 #   steps.txt       every termux_step_* function recipes define
 #   licenses.txt    every license name used in recipes
+#   functions.txt   every termux_* function the build system defines (scripts/build: steps, termux_setup_*, …)
+#   recipes.zip also holds scripts/build (the default build steps), scripts/properties.sh and
+#   scripts/lint-packages.sh, so the model can read what the build system does by default
 #   SOURCES.txt     where it all came from (commits / dates)
+# TERMUX_PACKAGES_REF=<commit> pins termux-packages to a commit (default: the latest).
 # Output: app/src/main/assets/termux/ (committed; re-run to refresh).
 # Needs: git, curl, zip, grep, sed, sort.
 #
-# Licensing: each recipe is under the license of the package it builds (termux-packages' LICENSE.md);
+# Licensing: each recipe is under the license of the package it builds; the scripts/ files are
+# Apache-2.0 (termux-packages' LICENSE.md, copied along);
 # the wiki pages are under their sites' licenses. Kept as reference material, unchanged.
 set -eu
 cd "$(dirname "$0")/../.."
@@ -18,15 +23,20 @@ OUT=app/src/main/assets/termux
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-git clone -q --depth 1 --filter=blob:none --sparse https://github.com/termux/termux-packages.git "$WORK/tp"
+git clone -q --filter=blob:none --sparse https://github.com/termux/termux-packages.git "$WORK/tp"
+[ -n "${TERMUX_PACKAGES_REF:-}" ] && (cd "$WORK/tp" && git checkout -q "$TERMUX_PACKAGES_REF")
 (cd "$WORK/tp" && git sparse-checkout set --no-cone \
+    '/scripts/build/' '/scripts/updates/' '/scripts/properties.sh' '/scripts/lint-packages.sh' \
     '/packages/*/build.sh' '/packages/*/*.subpackage.sh' \
     '/x11-packages/*/build.sh' '/x11-packages/*/*.subpackage.sh' \
     '/root-packages/*/build.sh' '/root-packages/*/*.subpackage.sh' '/LICENSE.md')
 git clone -q --depth 1 https://github.com/termux/termux-packages.wiki.git "$WORK/wiki"
 
 rm -rf "$OUT" && mkdir -p "$OUT/docs"
-(cd "$WORK/tp" && find packages x11-packages root-packages \( -name build.sh -o -name '*.subpackage.sh' \) | sort | zip -q -9 -X -@ "$OLDPWD/$OUT/recipes.zip")
+(cd "$WORK/tp" && { find packages x11-packages root-packages \( -name build.sh -o -name '*.subpackage.sh' \)
+                    find scripts/build -name '*.sh'; echo scripts/properties.sh; echo scripts/lint-packages.sh; } \
+    | sort | zip -q -9 -X -@ "$OLDPWD/$OUT/recipes.zip")
+(cd "$WORK/tp" && grep -rhoE '^termux_[a-z0-9_]+[[:space:]]*\(\)' scripts/build scripts/updates | sed 's/[[:space:]]*()//' | sort -u) > "$OUT/functions.txt"
 
 # package names: folder names + subpackage file names
 (cd "$WORK/tp" && { find packages x11-packages root-packages -name build.sh | sed 's#^[^/]*/\([^/]*\)/build.sh$#\1#'
