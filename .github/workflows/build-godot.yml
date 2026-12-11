@@ -1,4 +1,4 @@
-name: Build Godot APK
+name: Build The Greywater Tapes
 
 on:
   push:
@@ -53,13 +53,50 @@ jobs:
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
-      - name: Export APK
+      - name: Version code from the run number
+        run: sed -i "s/^version\/code=.*/version\/code=$((100 + GITHUB_RUN_NUMBER))/" godot/export_presets.cfg
+      - name: Export test APK
         run: |
           mkdir -p out
           ~/godot-bin/godot --headless --path godot --import || true
-          ~/godot-bin/godot --headless --path godot --export-debug Android ../out/DeadAirGodot.apk
+          ~/godot-bin/godot --headless --path godot --export-debug Android ../out/TheGreywaterTapes-test.apk
           ls -lh out/
       - uses: actions/upload-artifact@v4
         with:
-          name: DeadAir-godot-apk
-          path: out/DeadAirGodot.apk
+          name: TheGreywaterTapes-test-apk
+          path: out/TheGreywaterTapes-test.apk
+
+      # ---- Google Play release: signed app bundle (AAB) built with Gradle ----
+      # Needs repository secrets RELEASE_KEYSTORE_BASE64 and RELEASE_KEYSTORE_PASSWORD (alias "upload").
+      # Without them the bundle is signed with a throwaway key, only to check the build works:
+      # that file is named NOT-FOR-PLAY and Google Play would reject it as an update.
+      - name: Prepare the release signing key
+        env:
+          KS_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > ~/upload.jks
+            echo "KS_PASS=$KS_PASS" >> $GITHUB_ENV; echo "AAB_NAME=TheGreywaterTapes-release" >> $GITHUB_ENV
+          else
+            keytool -genkeypair -keystore ~/upload.jks -storepass throwaway -keypass throwaway -alias upload \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=CI test key"
+            echo "KS_PASS=throwaway" >> $GITHUB_ENV; echo "AAB_NAME=TheGreywaterTapes-NOT-FOR-PLAY" >> $GITHUB_ENV
+          fi
+      - name: Android SDK packages and Gradle build template
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | head -1)/sdkmanager
+          yes | $SDKM --licenses > /dev/null || true
+          $SDKM "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          ~/godot-bin/godot --headless --path godot --install-android-build-template
+      - name: Export release AAB
+        run: |
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$HOME/upload.jks
+          export GODOT_ANDROID_KEYSTORE_RELEASE_USER=upload
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$KS_PASS"
+          ~/godot-bin/godot --headless --path godot --export-release "Android Release" ../out/$AAB_NAME.aab
+          ls -lh out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.AAB_NAME }}
+          path: out/${{ env.AAB_NAME }}.aab

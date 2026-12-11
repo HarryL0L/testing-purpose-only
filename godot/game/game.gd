@@ -1,5 +1,5 @@
 extends Node
-## DEAD AIR: engine (rooms, scripting, puzzles, menus, killer AI, lighting, VHS post-processing).
+## THE GREYWATER TAPES: engine (rooms, scripting, puzzles, menus, killer AI, lighting, VHS post-processing).
 ## Port of the web build's engine.js. Story data comes from data/chapters.json; all art is drawn
 ## by the Art autoload through Ctx. Scripts are coroutines: an aborted script returns ABORT.
 
@@ -1319,8 +1319,9 @@ func draw_title() -> void:
 	if sin(t * 0.37) > 0.97: Art.killer(g, 250.0, 150.0, t, {"jitter": true, "dir": -1.0, "glow": true})
 	present()
 	var fl := 0.3 if randf() < 0.04 else 1.0
-	T("DEAD AIR", 160 + (3 if randf() < 0.05 else 0), 24, 26, Color(200 / 255.0, 30 / 255.0, 30 / 255.0, fl), "center", true)
-	T("THE GREYWATER TAPES", 160, 56, 7, "#a89888", "center")
+	T("THE", 160, 20, 8, Color(200 / 255.0, 30 / 255.0, 30 / 255.0, fl * 0.85), "center", true)
+	T("GREYWATER TAPES", 160 + (3 if randf() < 0.05 else 0), 30, 19, Color(200 / 255.0, 30 / 255.0, 30 / 255.0, fl), "center", true)
+	T("NO VOICES WERE RECORDED", 160, 56, 6, "#a89888", "center")
 	var pg: String = ti.page; sans = true
 	if pg == "main":
 		panel(104, 72, 112, ti.opts.size() * 13 + 8)
@@ -1919,7 +1920,7 @@ func render() -> void:
 	if fade > 0: g.fillStyle = Color(0, 0, 0, fade); g.fillRect(0, 0, W, H)
 	present(); draw_ui()
 
-const CREDITS := ["DEAD AIR", "THE GREYWATER TAPES", "", "A psychological horror in twenty chapters", "", "STORY · ART · CODE · MUSIC", "procedurally generated, frame by frame", "", "DETECTIVE ELIAS MARR", "DET. DANA REYES", "DR. VICTOR HALLOWAY", "CAPTAIN ROY HOLLIS", "DR. MIRIAM AMES", "LOU PENNER, WGRY 1340 AM", "", "IN MEMORY OF", "CLARA MARR · 1964 – 1971", "", "No voices were recorded.", "Only static.", "", "THANK YOU FOR LISTENING"]
+const CREDITS := ["THE GREYWATER TAPES", "", "A psychological horror in twenty chapters", "", "STORY · ART · CODE · MUSIC", "procedurally generated, frame by frame", "", "DETECTIVE ELIAS MARR", "DET. DANA REYES", "DR. VICTOR HALLOWAY", "CAPTAIN ROY HOLLIS", "DR. MIRIAM AMES", "LOU PENNER, WGRY 1340 AM", "", "IN MEMORY OF", "CLARA MARR · 1964 – 1971", "", "No voices were recorded.", "Only static.", "", "THANK YOU FOR LISTENING"]
 func draw_credits() -> void:
 	Art.drawShot(g, "static" if credEnding == "B" else "dawn", t, null); g.fillStyle = "rgba(0,0,0,0.6)"; g.fillRect(0, 0, W, H); present()
 	var y0 := H + 10 - credT * 14
