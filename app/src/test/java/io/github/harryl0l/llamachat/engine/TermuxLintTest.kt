@@ -85,4 +85,14 @@ class TermuxLintTest {
         assertTrue(p.none { "not a termux-packages recipe" in it })
         assertTrue(p.any { "termux_step_install() is not a Termux build step" in it })
     }
+
+    @Test fun emptyInstallStepAndTopLevelCode() {
+        val text = "#!/bin/sh\nset -e\n. \"${'$'}{PREFIX}/share/termux-build-framework\"\nTERMUX_PKG_VERSION=1\ntermux_step_make_install() {\n    :\n}\n"
+        val p = TermuxLint.lint(text, lists)
+        fun has(s: String) = assertTrue("expected \"$s\" in:\n" + p.joinToString("\n"), p.any { s in it })
+        has("termux_step_make_install() is empty")
+        has("recipes don't load other files")
+        has("remove \"set -e\"")
+        has("no TERMUX_PKG_DEPENDS")
+    }
 }

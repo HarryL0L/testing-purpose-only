@@ -79,7 +79,7 @@ object TermuxLint {
     private val PHASE_NAMES = setOf("build", "configure", "install", "prepare", "package", "make", "check", "compile",
         "src_configure", "src_compile", "src_install", "src_prepare", "fetch", "download", "extract", "patch", "main")
     private val DEP_VARS = listOf("TERMUX_PKG_DEPENDS", "TERMUX_PKG_BUILD_DEPENDS", "TERMUX_PKG_RECOMMENDS", "TERMUX_PKG_SUGGESTS")
-    private val ASSIGN = Regex("""^[ \t]*(?:export[ \t]+)?(TERMUX_PKG_[A-Z0-9_]+)\+?=(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s#]*))""", setOf(RegexOption.MULTILINE))
+    private val ASSIGN = Regex("""^[ \t]*(?:export[ \t]+)?(TERMUX_PKG_[A-Z0-9_]+)\+?=(?:"((?:[^"\\]++|\\.)*+)"|'([^']*)'|([^\s#]*))""", setOf(RegexOption.MULTILINE))
     private val FUNC = Regex("""^[ \t]*(?:function[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{?""", RegexOption.MULTILINE)
 
     /** Top-level TERMUX_PKG_* assignments (the first one of each name) and every name assigned anywhere. */
@@ -166,6 +166,29 @@ object TermuxLint {
                     "(into \$TERMUX_PREFIX); remove it."
             }
         }
+        for ((name, body) in fns) {
+            if (name != "termux_step_make_install") continue // an empty make/configure is how recipes skip a step
+            if (body.all { it == ":" || it == "true" || it == "return" || it == "return 0" }) {
+                out += if (name == "termux_step_make_install") {
+                    "error: termux_step_make_install() is empty, so nothing gets installed. Remove it (the default runs make install) " +
+                        "or install the files into \$TERMUX_PREFIX."
+                } else "warning: $name() is empty, which skips that step. Remove it unless the step really must be skipped."
+            }
+        }
+        // top level (outside functions): recipes only set variables
+        var depth = 0
+        for (raw in text.lines()) {
+            val l = raw.trim()
+            if (depth == 0 && !l.startsWith("#")) {
+                if (Regex("""^(\.|source)\s+\S""").containsMatchIn(l)) {
+                    out += "error: \"$l\": recipes don't load other files; build-package.sh provides everything (termux_setup_*, " +
+                        "\$TERMUX_PREFIX, \$CC, …)."
+                }
+                if (Regex("""^set\s+-[a-z]*e""").containsMatchIn(l)) out += "warning: remove \"$l\"; build-package.sh sets the shell options."
+            }
+            depth += l.count { it == '{' } - l.count { it == '}' }
+            if (depth < 0) depth = 0
+        }
         val code = text.lines().map { it.trim() }.filter { !it.startsWith("#") && !it.startsWith("echo") }
         code.flatMap { l -> FOREIGN_VARS.findAll(l).map { it.groupValues[1] }.toList() }.distinct().forEach { v ->
             out += "error: \$$v isn't set in Termux builds (that's another build system's variable). Install into \$TERMUX_PREFIX; " +
@@ -190,7 +213,7 @@ object TermuxLint {
     fun lint(text: String, lists: Lists): List<String> {
         val out = mutableListOf<String>()
         val (all, names) = values(text)
-        if (Regex("""^[ \t]*export[ \t]+TERMUX_PKG_""", RegexOption.MULTILINE).containsMatchIn(text)) {
+        if (Regex("""^export[ \t]+TERMUX_PKG_""", RegexOption.MULTILINE).containsMatchIn(text)) {
             out += "warning: don't export TERMUX_PKG_* variables; write them as plain assignments (TERMUX_PKG_VERSION=1.0)."
         }
         if (names.isEmpty()) {
@@ -199,6 +222,10 @@ object TermuxLint {
                 "TERMUX_PKG_SRCURL, TERMUX_PKG_SHA256, TERMUX_PKG_DEPENDS, …) and, only when needed, termux_step_* functions; " +
                 "the build system does configure/make/install itself. Run `recipe NAME` with a similar package (for example " +
                 "`recipe nano`) to see one.")
+        }
+        if ("TERMUX_PKG_DEPENDS" !in all && "TERMUX_PKG_VERSION" in all) {
+            out += "note: no TERMUX_PKG_DEPENDS: if the program links to libraries (ncurses for terminal UIs, openssl, zlib, " +
+                "libc++ for C++…), list them (search_recipes NAME shows the package names)."
         }
         val noSource = all["TERMUX_PKG_METAPACKAGE"] == "true" || all["TERMUX_PKG_SKIP_SRC_EXTRACT"] == "true"
         val gitSource = all["TERMUX_PKG_SRCURL"]?.startsWith("git+") == true
