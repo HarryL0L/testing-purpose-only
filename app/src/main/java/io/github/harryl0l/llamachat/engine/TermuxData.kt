@@ -371,6 +371,14 @@ object TermuxLint {
                 fix("TERMUX_PKG_LICENSE", facts.licenses.joinToString(", "), "license")
             }
             fix("TERMUX_PKG_SRCURL", facts.srcUrl, "download URL")
+            // what the model left out of the app's draft (only values the scan knows, not TODOs)
+            val draft = values(facts.draftRecipe()).first
+            val now = values(text).first
+            for ((name, value) in draft) {
+                if (name in now || "TODO" in value || value.startsWith("\u0000")) continue
+                if (name == "TERMUX_PKG_EXTRA_CONFIGURE_ARGS" && "termux_step_configure()" in text) continue
+                text = setValue(text, name, value.trim('\n')); done += "added $name from the app's draft"
+            }
             // dependencies the scan found must be listed
             if (facts.depends.isNotEmpty()) {
                 val have = cur["TERMUX_PKG_DEPENDS"]?.split(',')?.map { it.trim().substringBefore(' ') }?.filter { it.isNotEmpty() } ?: emptyList()

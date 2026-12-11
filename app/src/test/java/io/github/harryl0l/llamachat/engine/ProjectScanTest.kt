@@ -129,7 +129,7 @@ class ProjectScanTest {
     }
 
     private fun facts() = ProjectFacts(
-        name = "tickle", version = "1.2.3", archive = "tickle-1.2.3.tar.gz", sha256 = "a".repeat(63) + "b",
+        name = "tickle", version = "1.2.3", archive = "tickle-1.2.3.tar.gz", sha256 = "20f759a1625250532102c726b8477079a46255459abf22831d96337df61f8baa",
         srcUrl = "https://example.org/dl/tickle-\${TERMUX_PKG_VERSION}.tar.gz", homepage = "https://example.org/tickle",
         description = "A clock", licenses = listOf("GPL-2.0-or-later"), licenseSource = "COPYING", buildSystem = "cmake",
         depends = listOf("libc++", "ncurses"), buildDepends = emptyList(), optional = emptyList(), unmatched = emptyList(),
@@ -154,7 +154,7 @@ class ProjectScanTest {
         assertFalse(fixed, fixed.startsWith("#!") || "set -e" in fixed || "export " in fixed)
         assertTrue(fixed, "TERMUX_PKG_MAINTAINER=\"@termux\"" in fixed)
         assertTrue(fixed, "TERMUX_PKG_VERSION=\"1.2.3\"" in fixed || "TERMUX_PKG_VERSION=1.2.3" in fixed)
-        assertTrue(fixed, "TERMUX_PKG_SHA256=${"a".repeat(63)}b" in fixed)
+        assertTrue(fixed, "TERMUX_PKG_SHA256=20f759a1625250532102c726b8477079a46255459abf22831d96337df61f8baa" in fixed)
         assertTrue(fixed, "TERMUX_PKG_LICENSE=\"GPL-2.0-or-later\"" in fixed)
         assertTrue(fixed, "tickle-\${TERMUX_PKG_VERSION}.tar.gz" in fixed)
         assertTrue(fixed, "TERMUX_PKG_DEPENDS=\"ncurses, libc++\"" in fixed)
@@ -162,6 +162,27 @@ class ProjectScanTest {
         assertTrue(done.toString(), done.size >= 8)
         // already right: nothing to do
         assertEquals(emptyList<String>(), TermuxLint.autofix(fixed, facts()).second)
+    }
+
+    @Test fun autofixRestoresWhatTheModelLeftOut() {
+        val f = facts().copy(buildSystem = "make", makeArgs = "PREFIX=\$TERMUX_PREFIX CC=\$CC")
+        val (fixed, _) = TermuxLint.autofix("termux_step_post_make_install() {\n\tinstall -Dm600 -t \"\$TERMUX_PREFIX/share/doc/tickle\" README\n}\n", f)
+        val errors = TermuxLint.lint(fixed, lists).filter { it.startsWith("error") }
+        assertTrue(fixed + errors, errors.isEmpty())
+        assertTrue(fixed, "TERMUX_PKG_EXTRA_MAKE_ARGS=\"PREFIX=\$TERMUX_PREFIX CC=\$CC\"" in fixed && "TERMUX_PKG_BUILD_IN_SRC=true" in fixed)
+        assertTrue(fixed, fixed.indexOf("TERMUX_PKG_") < fixed.indexOf("termux_step_post_make_install"))
+    }
+
+    @Test fun plainMakefile() {
+        val root = tree(
+            "Makefile" to "PREFIX=/usr/local\nCC ?= gcc\nMANDIR=/usr/share/man/man1\nall:\n\t$(CC) -o tick tick.c\n",
+            "tick.c" to "int main(){}\n", "LICENSE" to MIT,
+            "README" to "I wrote this tool a long time ago because I needed something to count seconds while waiting.\n",
+        )
+        val f = ProjectScanner.scan(root, "tick-1.0.tar.gz", null, "", lists, null)
+        assertEquals("make", f.buildSystem)
+        assertEquals("PREFIX=\$TERMUX_PREFIX MANDIR=\$TERMUX_PREFIX/share/man/man1", f.makeArgs)
+        assertNull("first-person README text is no description", f.description)
     }
 
     @Test fun autofixIgnoresFactsOfAnotherProject() {

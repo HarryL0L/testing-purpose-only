@@ -106,6 +106,8 @@ data class ProjectFacts(
     val notes: List<String>,
     /** folder (inside the workspace) holding the source */
     val sourceDir: String?,
+    /** TERMUX_PKG_EXTRA_MAKE_ARGS a plain Makefile needs (it sets PREFIX, CC… itself) */
+    val makeArgs: String? = null,
 )
 
 /** The draft recipe the app writes from [ProjectFacts]: everything that is known for certain. */
@@ -120,6 +122,7 @@ fun ProjectFacts.draftRecipe(): String = buildString {
     appendLine("TERMUX_PKG_SHA256=" + (sha256 ?: "TODO"))
     if (depends.isNotEmpty()) appendLine("TERMUX_PKG_DEPENDS=" + q(depends.joinToString(", ")))
     if (buildDepends.isNotEmpty()) appendLine("TERMUX_PKG_BUILD_DEPENDS=" + q(buildDepends.joinToString(", ")))
+    if (makeArgs != null) appendLine("TERMUX_PKG_EXTRA_MAKE_ARGS=" + q(makeArgs))
     when (buildSystem) {
         "make", "cargo", "go" -> appendLine("TERMUX_PKG_BUILD_IN_SRC=true")
     }
@@ -408,10 +411,21 @@ object ProjectScanner {
             toml(pyproject, "project", "description")?.let { notes += "description:$it" }
             Regex("""(?m)^license\s*=\s*(?:\{\s*text\s*=\s*)?"([^"]+)"""").find(pyproject)?.let { notes += "license:" + it.groupValues[1] }
         }
+        var makeArgs: String? = null
         if (buildSystem == "make" && makefile != null) {
             val mk = read(makefile)
             val vars = listOf("PREFIX", "prefix", "DESTDIR", "CC", "CFLAGS", "LDFLAGS", "MANDIR").filter { Regex("""(?m)^\s*$it\s*[?:]?=""").containsMatchIn(mk) }
-            if (vars.isNotEmpty()) notes += "The Makefile sets ${vars.joinToString(", ")}: pass the Termux values in TERMUX_PKG_EXTRA_MAKE_ARGS (e.g. PREFIX=\$TERMUX_PREFIX CC=\"\$CC\")."
+            // make arguments beat the Makefile's own values (the environment doesn't, except for ?=)
+            val args = mutableListOf<String>()
+            fun set(v: String) = Regex("""(?m)^\s*$v\s*:?=\s*(.*)$""").find(mk)?.groupValues?.get(1)?.trim()
+            listOf("PREFIX", "prefix").firstOrNull { set(it) != null }?.let { args += "$it=\$TERMUX_PREFIX" }
+            if (set("CC") != null) args += "CC=\$CC"
+            for (v in listOf("MANDIR", "mandir", "MAN_DIR")) {
+                val cur = set(v) ?: continue
+                if ('$' !in cur && cur.startsWith("/")) args += "$v=\$TERMUX_PREFIX/share/man" + (if (cur.trimEnd('/').endsWith("man1")) "/man1" else "")
+            }
+            if (args.isNotEmpty()) makeArgs = args.joinToString(" ")
+            if (vars.isNotEmpty()) notes += "The Makefile sets ${vars.joinToString(", ")}: the Termux values are in TERMUX_PKG_EXTRA_MAKE_ARGS (the build system passes them to make and make install)."
             if (Regex("""\bncurses|lcurses\b""").containsMatchIn(mk) && "ncurses" in pkgs) add("ncurses", "curses")
             if (hasCxxSources(root)) add("libc++", "C++")
         }
@@ -447,6 +461,7 @@ object ProjectScanner {
             depends = wanted.sorted(), buildDepends = (buildOnly - wanted).sorted(),
             optional = optional.toList().take(25), unmatched = unmatched.toList().take(20), options = options.distinct().take(25), notes = notes.distinct(),
             sourceDir = sourceDir,
+            makeArgs = makeArgs,
         )
     }
 
@@ -572,8 +587,9 @@ object ProjectScanner {
         } ?: return null
         val plain = p.replace(Regex("""\[([^\]]*)]\([^)]*\)"""), "$1").replace(Regex("""[`*_]"""), "")
         val sentence = plain.split(Regex("""(?<=[a-z0-9)])\.\s""")).first().removeSuffix(".").trim()
-        if ("http" in sentence || sentence.length < 15) return null
-        return if (sentence.length <= 120) sentence else sentence.take(117).substringBeforeLast(' ') + "…"
+        // a description is short and about the program, not the author ("I wrote…")
+        if ("http" in sentence || sentence.length !in 15..100 || Regex("""\b(I|I'm|I've|my|we)\b""").containsMatchIn(sentence)) return null
+        return sentence
     }
 
     /** SPDX names of the project's licenses, main one first, and where they were read. */
