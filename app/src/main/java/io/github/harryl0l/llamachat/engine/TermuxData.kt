@@ -123,6 +123,13 @@ object TermuxLint {
     fun lint(text: String, lists: Lists): List<String> {
         val out = mutableListOf<String>()
         val (all, names) = values(text)
+        if (names.isEmpty()) {
+            return listOf("error: this is not a termux-packages recipe. A Termux build.sh only sets TERMUX_PKG_* variables " +
+                "(TERMUX_PKG_HOMEPAGE, TERMUX_PKG_DESCRIPTION, TERMUX_PKG_LICENSE, TERMUX_PKG_MAINTAINER, TERMUX_PKG_VERSION, " +
+                "TERMUX_PKG_SRCURL, TERMUX_PKG_SHA256, TERMUX_PKG_DEPENDS, …) and, only when needed, termux_step_* functions; " +
+                "the build system does configure/make/install itself. Run `recipe NAME` with a similar package (for example " +
+                "`recipe nano`) to see one.")
+        }
         val noSource = all["TERMUX_PKG_METAPACKAGE"] == "true" || all["TERMUX_PKG_SKIP_SRC_EXTRACT"] == "true"
         val gitSource = all["TERMUX_PKG_SRCURL"]?.startsWith("git+") == true
         for (k in REQUIRED) if ("TERMUX_PKG_$k" !in all) {

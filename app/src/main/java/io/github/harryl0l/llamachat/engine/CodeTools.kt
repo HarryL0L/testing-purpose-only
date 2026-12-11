@@ -90,7 +90,7 @@ class CodeTools(context: Context) {
         val text = runCatching { file.readText() }.getOrDefault("")
         val args = mutableListOf(shellcheck.absolutePath, "-S", "warning", "-f", "gcc")
         if (!text.startsWith("#!")) args += listOf("-s", "bash")
-        if ("TERMUX_PKG_" in text) args += listOf("-e", "SC2034")
+        if (isRecipe(file.name, text)) args += listOf("-e", "SC2034")
         args += file.name
         exec(args, "shellcheck ${file.name}", 30)
     }
@@ -102,7 +102,7 @@ class CodeTools(context: Context) {
     suspend fun check(file: File): ToolResult = withContext(Dispatchers.IO) {
         val sc = shellcheck(file)
         val text = runCatching { file.readText() }.getOrDefault("")
-        if ("TERMUX_PKG_" !in text) return@withContext sc
+        if (!isRecipe(file.name, text)) return@withContext sc
         val lint = lint(file.name)
         val scProblems = sc.output.isNotBlank() || !sc.ok
         val output = listOf(sc.output, lint.output).filter { it.isNotBlank() }.joinToString("\n")
@@ -223,6 +223,9 @@ class CodeTools(context: Context) {
                 "`termux_lint build.sh` checks a recipe (variables, steps, dependency names, license). When writing a " +
                 "Termux build.sh, look at the recipe of a similar package first and copy its style. Use the terminal " +
                 "only when it helps the task."
+
+        /** A Termux recipe, or meant to be one (Termux names it build.sh): gets the Termux checks. */
+        fun isRecipe(name: String, text: String): Boolean = "TERMUX_PKG_" in text || name == "build.sh"
 
         /** The workspace file name for a script. */
         fun fileNameFor(script: String): String = if ("TERMUX_PKG_" in script) "build.sh" else "script.sh"

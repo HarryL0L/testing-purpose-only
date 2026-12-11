@@ -52,4 +52,10 @@ class TermuxLintTest {
         assertTrue(p.any { it == "error: missing TERMUX_PKG_SRCURL." })
         assertTrue(p.any { it.startsWith("note:") && "SHA256" in it })
     }
+
+    @Test fun genericScriptIsNotARecipe() {
+        val p = TermuxLint.lint("#!/bin/bash\npkg_name=htop\nbuild() {\n  make\n}\n", lists)
+        assertEquals(1, p.size)
+        assertTrue(p[0].startsWith("error: this is not a termux-packages recipe"))
+    }
 }
