@@ -76,6 +76,7 @@ class TermuxLintTest {
         assertTrue(TermuxLint.looksMadeUp("d2a8c3e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"))
         assertTrue(TermuxLint.looksMadeUp("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"))
         assertTrue(TermuxLint.looksMadeUp("a".repeat(64)))
+        assertTrue(TermuxLint.looksMadeUp("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b9317a53f20cd89d71e53"))
         assertTrue(!TermuxLint.looksMadeUp("a8b164386494cb85bb255a415a3f5f80afe7a0c4491da5d113b3a0f951087e65"))
     }
 
@@ -118,5 +119,10 @@ class TermuxLintTest {
         has("termux_setup_go isn't a function of the Termux build system. Did you mean: termux_setup_golang")
         has("runs go build but never calls termux_setup_golang")
         assertTrue(p.none { "termux_setup_rust" in it && "never calls" in it })
+    }
+
+    @Test fun unpackingTheSourceByHand() {
+        val p = TermuxLint.lint("TERMUX_PKG_VERSION=1\ntermux_step_make() {\n\ttar -xf v${'$'}{TERMUX_PKG_VERSION}.tar.gz\n\tmake\n}\n", lists)
+        assertTrue(p.joinToString("\n"), p.any { "downloads or unpacks the source itself" in it })
     }
 }

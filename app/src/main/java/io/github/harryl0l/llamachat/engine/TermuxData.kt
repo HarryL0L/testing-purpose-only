@@ -125,7 +125,8 @@ object TermuxLint {
 
     /** A checksum a model invented: real SHA-256 digests use most of the 16 hex digits and don't repeat runs. */
     fun looksMadeUp(sha: String): Boolean =
-        sha.toSet().size < 10 || Regex("(.{1,4})\\1{5,}").containsMatchIn(sha) ||
+        sha.startsWith("e3b0c44298fc1c14") || // the checksum of an empty file, which models remember
+            sha.toSet().size < 10 || Regex("(.{1,4})\\1{5,}").containsMatchIn(sha) ||
             (1..32).any { p -> sha.indices.all { sha[it] == sha[it % p] } } || "0123456789" in sha || "abcdef0123" in sha
 
     /** The licenses termux-packages' scripts/lint-packages.sh accepts (check_package_license). */
@@ -263,6 +264,16 @@ object TermuxLint {
                     "with --prefix=\$TERMUX_PREFIX and the cross-compile options). Put configure options in " +
                     "TERMUX_PKG_EXTRA_CONFIGURE_ARGS instead. If the source has no configure script yet, run ./autogen.sh " +
                     "(or autoreconf -fi) in termux_step_pre_configure."
+            }
+            if (name in setOf("termux_step_pre_configure", "termux_step_configure", "termux_step_make") &&
+                body.any { Regex("""(^|[\s;&|])(tar\s+-?[a-zA-Z]*x|unzip\s|wget\s|curl\s.*-[a-zA-Z]*O|git\s+clone)""").containsMatchIn(it) &&
+                    ("TERMUX_PKG_VERSION" in it || "TERMUX_PKG_SRCURL" in it) }) {
+                out += "warning: $name() downloads or unpacks the source itself, but the build system already downloads " +
+                    "TERMUX_PKG_SRCURL, checks TERMUX_PKG_SHA256 and unpacks it, and the steps run inside the unpacked source."
+            }
+            if (name == "termux_step_make" && body.all { it == ":" || it == "true" }) {
+                out += "note: termux_step_make() is empty, so nothing gets compiled. That's only right for packages with " +
+                    "nothing to build (scripts, data); otherwise remove it and let the build system run make/cmake/ninja."
             }
             if (name == "termux_step_make" && body.isNotEmpty() && body.all { Regex("""^make( +-j *\S+)?$""").matches(it) }) {
                 out += "warning: termux_step_make() only runs make, which the build system already does (with the right -j); remove it."
