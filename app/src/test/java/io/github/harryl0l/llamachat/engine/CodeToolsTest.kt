@@ -66,4 +66,9 @@ class CodeToolsTest {
         assertNull(CodeTools.extractShell("```python\nimport os\nprint(1)\nprint(2)\n```"))
         assertNull(CodeTools.extractShell("No code here, just text."))
     }
+
+    @Test fun splitFileBlock() {
+        val reply = "```file htop/build.sh```\n\n```sh\nTERMUX_PKG_VERSION=1\nTERMUX_PKG_LICENSE=MIT\nx=1\n```\n\nDone."
+        assertEquals(listOf("htop/build.sh" to "TERMUX_PKG_VERSION=1\nTERMUX_PKG_LICENSE=MIT\nx=1\n"), CodeTools.extractFiles(reply))
+    }
 }

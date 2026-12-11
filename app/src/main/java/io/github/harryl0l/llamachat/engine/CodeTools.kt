@@ -181,7 +181,7 @@ class CodeTools(context: Context) {
          * counts too. Tiny snippets (one-liners) are left alone.
          */
         fun extractShell(reply: String): String? {
-            val text = reply.replace(Regex("(?s)<think>.*?</think>"), "")
+            val text = normalize(reply)
             val blocks = FENCE.findAll(text).mapNotNull { m ->
                 val lang = m.groupValues[1].lowercase()
                 val body = m.groupValues[2]
@@ -194,6 +194,13 @@ class CodeTools(context: Context) {
             return best?.trimEnd()?.takeIf { it.lines().size >= 3 }?.plus("\n")
         }
 
+        // ```file NAME``` on its own line followed by a separate ```sh block: what small models often write
+        private val SPLIT_FILE = Regex("```file[ :]+([^\\n`]+?)[ \\t]*```[ \\t]*\\n\\s*```[A-Za-z0-9_+-]*[ \\t]*\\n")
+
+        /** The reply without its thinking, with split file blocks joined into one ```file block. */
+        fun normalize(reply: String): String =
+            reply.replace(Regex("(?s)<think>.*?</think>"), "").replace(SPLIT_FILE) { "```file " + it.groupValues[1].trim() + "\n" }
+
         private val RUN = Regex("```(?:run|terminal)[ \\t]*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
         private val FILE = Regex("```file[ :]+([^\\n`]+)\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
         // an absolute path outside the harmless system ones, or "..": reaches beyond the workspace
@@ -201,11 +208,11 @@ class CodeTools(context: Context) {
 
         /** The first command the model asked to run (a ```run block), or null. */
         fun extractCommand(reply: String): String? =
-            RUN.find(reply.replace(Regex("(?s)<think>.*?</think>"), ""))?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+            RUN.find(normalize(reply))?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
 
         /** Files the model wrote (```file NAME blocks): (path, content). */
         fun extractFiles(reply: String): List<Pair<String, String>> =
-            FILE.findAll(reply.replace(Regex("(?s)<think>.*?</think>"), "")).map { it.groupValues[1].trim() to it.groupValues[2] }.toList()
+            FILE.findAll(normalize(reply)).map { it.groupValues[1].trim() to it.groupValues[2] }.toList()
 
         /** Whether a command reaches outside the workspace folder (shown as a warning before running). */
         fun touchesOutside(command: String): Boolean = OUTSIDE.containsMatchIn(command)
