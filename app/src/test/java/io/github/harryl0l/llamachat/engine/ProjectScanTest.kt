@@ -202,6 +202,24 @@ class ProjectScanTest {
         assertEquals(emptyList<String>(), TermuxLint.lintFacts(recipe.replace("example.org/tickle", "example.org/other"), f))
     }
 
+    @Test fun copiedOptionList() {
+        val opts = listOf("--enable-static", "--enable-pcp", "--enable-unicode", "--with-curses", "--enable-affinity", "--enable-hwloc")
+        val f = facts().copy(buildSystem = "autotools", options = opts, optional = listOf("libpcp"))
+        val recipe = "TERMUX_PKG_HOMEPAGE=https://example.org/tickle\nTERMUX_PKG_EXTRA_CONFIGURE_ARGS=\"${opts.joinToString(" ")}\"\n"
+        val w = TermuxLint.lintFacts(recipe, f)
+        assertTrue(w.joinToString("\n"), w.any { "turns on 6 of the options" in it })
+        assertTrue(w.joinToString("\n"), w.any { "--enable-pcp needs libpcp, which isn't packaged" in it })
+        // one deliberate option is fine
+        assertEquals(emptyList<String>(), TermuxLint.lintFacts(recipe.replace(opts.joinToString(" "), "--enable-unicode"), f))
+    }
+
+    @Test fun misspelledPrefix() {
+        val w = TermuxLint.lint("TERMUX_PKG_HOMEPAGE=https://x.org\nexport TERUX_PKG_VERSION=\"3.5.3\"\nTERMUX_PGK_SRCURL=x\nMY_PKG_DIR=y\n", lists)
+        assertTrue(w.joinToString("\n"), w.any { "TERUX_PKG_VERSION is misspelled" in it && "TERMUX_PKG_VERSION" in it })
+        assertTrue(w.joinToString("\n"), w.any { "TERMUX_PGK_SRCURL is misspelled" in it })
+        assertFalse(w.joinToString("\n"), w.any { "MY_PKG_DIR" in it })
+    }
+
     @Test fun homepageIsNotADownload() {
         val text = "TERMUX_PKG_HOMEPAGE=https://github.com/htop-dev/htop/releases/download/3.5.3/htop-3.5.3.tar.xz\n"
         assertTrue(TermuxLint.lint(text, lists).any { "download link" in it })

@@ -447,11 +447,21 @@ object TermuxLint {
         val lower = text.lowercase()
         for (o in facts.optional) {
             val upstream = o.substringBefore(" →").trim().lowercase()
-            val pkg = o.substringAfter("→ ", "").trim().ifEmpty { null } ?: continue
-            if (pkg in deps) continue
-            val keys = setOf(upstream, upstream.removePrefix("lib"), pkg.removePrefix("lib")).filter { it.length >= 3 }
+            val pkg = o.substringAfter("→ ", "").trim().ifEmpty { null }
+            if (pkg != null && pkg in deps) continue
+            val keys = setOfNotNull(upstream, upstream.removePrefix("lib"), pkg?.removePrefix("lib")).filter { it.length >= 3 }
             val opt = keys.firstNotNullOfOrNull { k -> Regex("""--(enable|with)-${Regex.escape(k)}\b(?!=no)""").find(lower)?.value } ?: continue
-            out += "warning: $opt turns on $upstream, which the source only uses as an option: add $pkg to TERMUX_PKG_DEPENDS, or leave the option out."
+            out += if (pkg != null) "warning: $opt turns on $upstream, which the source only uses as an option: add $pkg to TERMUX_PKG_DEPENDS, or leave the option out."
+            else "warning: $opt needs $upstream, which isn't packaged in Termux: leave the option out."
+        }
+        // the source's whole option list pasted in: those are choices, not what Termux needs
+        val known = facts.options.map { it.trim().substringBefore('=').substringBefore(' ') }.filter { it.startsWith("--") || it.startsWith("-D") }.toSet()
+        val given = Regex("""(--(?:enable|with)-[\w-]+|-D[A-Za-z0-9_]+)""").findAll(v["TERMUX_PKG_EXTRA_CONFIGURE_ARGS"].orEmpty() + "\n" +
+            functions(text).values.flatten().filter { "configure" in it || "cmake" in it || "meson" in it }.joinToString("\n")).map { it.value }.toSet()
+        val copied = given intersect known
+        if (copied.size >= 4) {
+            out += "warning: the recipe turns on ${copied.size} of the options the source offers (${copied.take(5).joinToString(" ")}…). The defaults are " +
+                "what Termux builds; keep only options the package needs (each extra feature may need another library)."
         }
         return out
     }
@@ -593,6 +603,16 @@ object TermuxLint {
         }
         // values worked out by the script itself (arrays, ${'$'}{…}) aren't checked
         val v = all.filter { (k, x) -> x != "\u0000array" && ('$' !in x || k == "TERMUX_PKG_SRCURL" || k in DEP_VARS) }
+        // TERMUX_PKG_ misspelled (TERUX_PKG_VERSION, TERMUX_PGK_…): the build system never sees it
+        Regex("""(?m)^(?:export[ \t]+)?([A-Z][A-Z0-9]*_P[A-Z]{1,3}_[A-Z0-9_]+)=""").findAll(text).map { it.groupValues[1] }.distinct()
+            .filter { !it.startsWith("TERMUX_PKG_") && !it.startsWith("TERMUX_PKGS_") }
+            .forEach { n ->
+                val prefix = n.substring(0, n.indexOf('_', n.indexOf('_') + 1) + 1)
+                if (distance(prefix, "TERMUX_PKG_") <= 2) {
+                    val fixed = "TERMUX_PKG_" + n.removePrefix(prefix)
+                    out += "error: $n is misspelled, so the build system ignores it; it should be $fixed."
+                }
+            }
         for (n in names.distinct()) if (n !in lists.variables) {
             val hint = MIXUPS[n]?.let { " Use $it." } ?: suggest(n, lists.variables)
             out += "error: $n is not a variable Termux recipes use.$hint"

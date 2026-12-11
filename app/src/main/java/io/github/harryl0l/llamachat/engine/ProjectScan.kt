@@ -189,7 +189,7 @@ fun ProjectFacts.promptText(similar: Pair<String, String>?): String = buildStrin
     if (licenses.isNotEmpty()) appendLine("- license: ${licenses.joinToString(", ")} (from $licenseSource)")
     if (unmatched.isNotEmpty()) appendLine("- needed but not found among Termux packages (check by hand): ${unmatched.joinToString(", ")}")
     if (optional.isNotEmpty()) appendLine("- optional or other-platform libraries (leave them out unless needed): ${optional.take(12).joinToString(", ")}")
-    if (options.isNotEmpty()) appendLine("- build options: ${options.take(12).joinToString("; ")}")
+    if (options.isNotEmpty()) appendLine("- options the source offers (the defaults are what Termux builds; don't copy this list into the recipe, add one only for a reason): ${options.take(12).joinToString("; ")}")
     notes.forEach { appendLine("- $it") }
     appendLine()
     appendLine("Recipe the app wrote from these facts (keep its values; add steps or options only where the build needs them):")
