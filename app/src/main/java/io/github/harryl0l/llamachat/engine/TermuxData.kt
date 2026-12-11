@@ -119,6 +119,11 @@ object TermuxLint {
     private fun suggest(name: String, known: Set<String>): String =
         closest(name, known).takeIf { it.isNotEmpty() }?.let { " Did you mean: ${it.joinToString(", ")}?" } ?: ""
 
+    /** A checksum a model invented: real SHA-256 digests use most of the 16 hex digits and don't repeat runs. */
+    fun looksMadeUp(sha: String): Boolean =
+        sha.toSet().size < 10 || Regex("(.{1,4})\\1{5,}").containsMatchIn(sha) ||
+            (1..32).any { p -> sha.indices.all { sha[it] == sha[it % p] } } || "0123456789" in sha || "abcdef0123" in sha
+
     /** Bodies of the shell functions in a recipe (from "name() {" to the "}" that starts a line). */
     fun functions(text: String): Map<String, List<String>> {
         val out = LinkedHashMap<String, List<String>>()
@@ -245,6 +250,8 @@ object TermuxLint {
                 sha == "TODO" || sha.isEmpty() -> out += "note: TERMUX_PKG_SHA256 still needs the real checksum (sha256sum of the source tarball)."
                 sha == "SKIP_CHECKSUM" -> {}
                 !Regex("^[0-9a-f]{64}$").matches(sha) -> out += "error: TERMUX_PKG_SHA256 must be 64 hex digits (or TODO until you have it)."
+                looksMadeUp(sha) -> out += "error: TERMUX_PKG_SHA256 looks made up (repeating digits). Write TODO: the real " +
+                    "checksum comes from the downloaded source (sha256sum), it can't be guessed."
             }
         }
         v["TERMUX_PKG_MAINTAINER"]?.let {

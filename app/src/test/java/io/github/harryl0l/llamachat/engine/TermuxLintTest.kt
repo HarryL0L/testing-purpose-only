@@ -71,4 +71,11 @@ class TermuxLintTest {
         has("GitHub /archive/ URL")
         has("no #! line")
     }
+
+    @Test fun madeUpChecksums() {
+        assertTrue(TermuxLint.looksMadeUp("d2a8c3e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"))
+        assertTrue(TermuxLint.looksMadeUp("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"))
+        assertTrue(TermuxLint.looksMadeUp("a".repeat(64)))
+        assertTrue(!TermuxLint.looksMadeUp("a8b164386494cb85bb255a415a3f5f80afe7a0c4491da5d113b3a0f951087e65"))
+    }
 }
