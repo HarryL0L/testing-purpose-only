@@ -60,9 +60,62 @@ import io.github.harryl0l.llamachat.ChatViewModel
 
 private val Mono = FontFamily.Monospace
 
+/** A command the model asked to run: shown with Run / Skip, runs only after the user's OK. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CommandCard(msg: ChatMessage, vm: ChatViewModel) {
+    val outside = io.github.harryl0l.llamachat.engine.CodeTools.touchesOutside(msg.text)
+    Surface(
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Terminal, null, Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    when (msg.cmdState) {
+                        0 -> "The model wants to run this in the workspace:"
+                        1 -> "Ran in the workspace"
+                        else -> "Not run"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            Spacer(Modifier.size(6.dp))
+            SelectionContainer {
+                Text("$ " + msg.text, fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()))
+            }
+            if (outside && msg.cmdState == 0) {
+                Text(
+                    "⚠ This reaches outside the workspace folder (absolute path or ..). It could read or change the " +
+                        "app's other files. Only run it if you understand it.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (msg.cmdState == 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    androidx.compose.material3.Button(onClick = { vm.approveCommand(msg) }, enabled = !vm.generating) {
+                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Run")
+                    }
+                    androidx.compose.material3.OutlinedButton(onClick = { vm.skipCommand(msg) }) { Text("Skip") }
+                }
+            }
+        }
+    }
+}
+
 /** A tool run in the chat (e.g. ShellCheck on the model's script), drawn like a terminal. Long output folds. */
 @Composable
-fun ToolCard(msg: ChatMessage) {
+fun ToolCard(msg: ChatMessage, vm: ChatViewModel) {
+    if (msg.tool == 3) { CommandCard(msg, vm); return }
     var open by remember(msg.id) { mutableStateOf(false) }
     val lines = msg.text.lines()
     val long = lines.size > 8
@@ -79,7 +132,7 @@ fun ToolCard(msg: ChatMessage) {
                 Icon(Icons.Rounded.Terminal, null, Modifier.size(16.dp))
                 Spacer(Modifier.size(6.dp))
                 Text(
-                    if (msg.tool == 1) "Checked with tools: sent to the model to fix" else "Checked with tools",
+                    if (msg.tool == 1) "Tool output: sent to the model" else "Tools",
                     style = MaterialTheme.typography.labelMedium,
                 )
             }

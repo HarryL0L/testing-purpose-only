@@ -490,7 +490,7 @@ private fun MessageBubble(msg: ChatMessage, vm: ChatViewModel, onOpenImage: (Att
     val isUser = msg.role == Role.User
     // ShellCheck and other tool runs: a terminal-style card
     if (msg.tool != 0) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { ToolCard(msg) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { ToolCard(msg, vm) }
         return
     }
     // "show me photos of …": Google's page in a card

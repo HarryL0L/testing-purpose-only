@@ -93,6 +93,9 @@ fun imageSearchQueryOf(text: String): String? {
     return m.groupValues[1].trim()
 }
 
+/** most commands the model may run for one request from the user */
+const val MAX_MODEL_COMMANDS = 8
+
 /** most automatic ShellCheck fix rounds per script */
 const val MAX_FIX_ROUNDS = 3
 
@@ -116,11 +119,14 @@ class ChatMessage(
      */
     val webSearch: Boolean = false,
     /**
-     * a developer-tool card (shown like a terminal): 1 = tool output sent to the model to fix its
-     * code (part of the conversation), 2 = information only (never given to the model)
+     * a developer-tool card (shown like a terminal): 1 = tool output sent to the model (part of the
+     * conversation), 2 = information only (never given to the model), 3 = a command the model asked to
+     * run, waiting for the user's OK (not given to the model either)
      */
     val tool: Int = 0,
 ) {
+    /** a command the model asked to run (tool 3): 0 = waiting for the user, 1 = ran, 2 = skipped */
+    var cmdState by mutableStateOf(0)
     /** 0..1 while an image is being created */
     var progress by mutableStateOf<Float?>(null)
     var text by mutableStateOf(text)          // assistant: raw reply, "<think>…</think>" included
@@ -365,7 +371,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 markGpuInUse(if (BuildConfig.GPU_EXPERIMENTAL) s.gpuMode else io.github.harryl0l.llamachat.engine.GPU_CPU)
                 engine.load(
-                    spec, s.contextSize, s.effectiveThreads, s.sampling, s.systemPrompt, s.thinking, s.repack,
+                    spec, s.contextSize, s.effectiveThreads, s.sampling, effectiveSystemPrompt(s), s.thinking, s.repack,
                     gpuMode = if (BuildConfig.GPU_EXPERIMENTAL) s.gpuMode else io.github.harryl0l.llamachat.engine.GPU_CPU,
                 )
             } catch (e: CancellationException) {
@@ -740,7 +746,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 withContext(NonCancellable) {
                     if (engine.state.value is EngineState.Ready) {
-                        engine.updateSampling(s.sampling, s.systemPrompt)
+                        engine.updateSampling(s.sampling, effectiveSystemPrompt(s))
                         engine.setThinking(s.thinking)
                         if (!temporary) {
                             engine.resetChat()
@@ -951,7 +957,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val m = s.modelPath
                 if (m != null && engine.state.value is EngineState.Ready) load(m, s.mmprojPath)
             } else {
-                engine.updateSampling(s.sampling, s.systemPrompt)
+                engine.updateSampling(s.sampling, effectiveSystemPrompt(s))
             }
         }
     }
@@ -1165,8 +1171,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     savedMedia = m.media,
                     imageRequest = m.kind == "image",
                     webSearch = m.kind == "websearch",
-                    tool = when (m.kind) { "tool" -> 1; "toolinfo" -> 2; else -> 0 },
-                )
+                    tool = when (m.kind) { "tool" -> 1; "toolinfo" -> 2; "toolcmd" -> 3; else -> 0 },
+                ).apply {
+                    // a command still waiting when the chat was saved can't be approved any more
+                    if (tool == 3) cmdState = m.prompt.toIntOrNull()?.takeIf { it != 0 } ?: 2
+                }
             }
             if (engine.state.value is EngineState.Ready) restoreIntoEngine()
         }
@@ -1188,7 +1197,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // only complete turns: a user message whose media failed to decode (or that was stopped
         // before any reply) would otherwise come back as an empty / dangling user turn
         // image-creation prompts and results aren't part of the conversation with the chat model
-        val chatTurns = messages.filter { !it.imageRequest && !it.webSearch && it.tool != 2 }
+        val chatTurns = messages.filter { !it.imageRequest && !it.webSearch && it.tool != 2 && it.tool != 3 }
         val restored = chatTurns.filterIndexed { i, m ->
             if (m.role == Role.User) answered(chatTurns.getOrNull(i + 1)) else answered(m)
         }.map { m ->
@@ -1219,10 +1228,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     SavedMessage(
                         role = if (m.role == Role.User) "user" else "assistant",
                         text = m.text,
-                        prompt = m.prompt,
+                        prompt = if (m.tool == 3) m.cmdState.toString() else m.prompt,
                         media = m.savedMedia,
                         kind = if (m.imageRequest) "image" else if (m.webSearch) "websearch"
-                            else if (m.tool == 1) "tool" else if (m.tool == 2) "toolinfo" else "",
+                            else if (m.tool == 1) "tool" else if (m.tool == 2) "toolinfo" else if (m.tool == 3) "toolcmd" else "",
                     )
                 },
             )
@@ -1348,6 +1357,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         nextPromptExtra = null
         val toolTurn = nextToolTurn
         nextToolTurn = false
+        if (!toolTurn) commandsThisRequest = 0 // a new request from the user: the command budget starts over
         val chatId = currentChatId ?: System.currentTimeMillis().toString().also { currentChatId = it }
         val user = ChatMessage(nextId++, Role.User, text, attachments, tool = if (toolTurn) 1 else 0)
         messages += user
@@ -1483,7 +1493,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(NonCancellable) { runCatching { persistChat() } }
             }
             // a finished reply with a shell script: check it with ShellCheck (and have it fixed)
-            if (!reply.error && reply.status != "Stopped") startCodeCheck(reply, if (toolTurn) codeRound else 0)
+            if (!reply.error && reply.status != "Stopped") afterReply(reply, toolTurn)
         }
     }
 
@@ -1502,11 +1512,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      * checked the same way: up to [MAX_FIX_ROUNDS] rounds. A clean result is a short card that isn't
      * part of the conversation.
      */
-    private fun startCodeCheck(reply: ChatMessage, round: Int) {
+    private fun startCodeCheck(reply: ChatMessage, round: Int, written: java.io.File? = null) {
         if (!settings.value.codeCheck || !codeTools.available) return
-        val script = io.github.harryl0l.llamachat.engine.CodeTools.extractShell(reply.text) ?: return
+        val script = if (written != null) "" else io.github.harryl0l.llamachat.engine.CodeTools.extractShell(reply.text) ?: return
         viewModelScope.launch {
-            val file = codeTools.save(io.github.harryl0l.llamachat.engine.CodeTools.fileNameFor(script), script)
+            val file = written ?: codeTools.save(io.github.harryl0l.llamachat.engine.CodeTools.fileNameFor(script), script)
             val r = codeTools.shellcheck(file)
             terminal += r
             fun info(text: String) {
@@ -1528,6 +1538,79 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** the model's commands since the user's last message */
+    private var commandsThisRequest = 0
+
+    /** What the model is told: the user's system prompt, plus the terminal tools when it may use them. */
+    private fun effectiveSystemPrompt(s: AppSettings): String =
+        if (!s.modelCommands) s.systemPrompt
+        else listOf(s.systemPrompt, io.github.harryl0l.llamachat.engine.CodeTools.TOOLS_PROMPT).filter { it.isNotBlank() }.joinToString("\n\n")
+
+    /**
+     * After a reply: files the model wrote (```file blocks) are saved in the workspace; a command it
+     * asked to run (```run block) waits for the user's OK; otherwise a shell script in the reply (or a
+     * written .sh file) gets the ShellCheck check.
+     */
+    private fun afterReply(reply: ChatMessage, toolTurn: Boolean) {
+        val s = settings.value
+        val round = if (toolTurn) codeRound else 0
+        if (!s.modelCommands) { startCodeCheck(reply, round); return }
+        viewModelScope.launch {
+            val written = io.github.harryl0l.llamachat.engine.CodeTools.extractFiles(reply.text).map { (path, body) ->
+                path to codeTools.writeFile(path, body)
+            }
+            if (written.isNotEmpty()) {
+                messages += ChatMessage(nextId++, Role.User, written.joinToString("\n") { (path, f) ->
+                    if (f != null) "wrote $path (${f.readLines().size} lines)" else "not written: $path (must be a relative path inside the workspace)"
+                }, tool = 2)
+            }
+            val command = io.github.harryl0l.llamachat.engine.CodeTools.extractCommand(reply.text)
+            if (command != null) {
+                requestCommand(command)
+            } else {
+                startCodeCheck(reply, round, written.mapNotNull { it.second }.firstOrNull { it.name.endsWith(".sh") })
+            }
+            runCatching { persistChat() }
+        }
+    }
+
+    private fun requestCommand(command: String) {
+        if (commandsThisRequest >= MAX_MODEL_COMMANDS) {
+            messages += ChatMessage(nextId++, Role.User,
+                "The model asked to run another command, but it has used $MAX_MODEL_COMMANDS for this request. " +
+                    "Send a message to let it continue.", tool = 2)
+            return
+        }
+        val card = ChatMessage(nextId++, Role.User, command, tool = 3)
+        messages += card
+        val s = settings.value
+        if (s.autoRunCommands && !io.github.harryl0l.llamachat.engine.CodeTools.touchesOutside(command)) approveCommand(card)
+    }
+
+    /** The user OK'd the model's command: run it, then hand the output back to the model. */
+    fun approveCommand(card: ChatMessage) {
+        if (card.tool != 3 || card.cmdState != 0 || generating) return
+        card.cmdState = 1
+        viewModelScope.launch {
+            val r = codeTools.run(card.text)
+            terminal += r
+            commandsThisRequest++
+            val status = if (r.timedOut) "stopped after the time limit" else "exit code ${r.exitCode}"
+            codeRound = 0
+            input = "$ ${r.command}\n${r.output.ifEmpty { "(no output)" }}" + if (r.exitCode != 0 || r.timedOut) "\n($status)" else ""
+            nextToolTurn = true
+            nextPromptExtra = "That is the output of the command you asked to run ($status). Continue the task: run " +
+                "another command if needed, or give your final answer."
+            send()
+        }
+    }
+
+    fun skipCommand(card: ChatMessage) {
+        if (card.tool != 3 || card.cmdState != 0) return
+        card.cmdState = 2
+        viewModelScope.launch { runCatching { persistChat() } }
     }
 
     /** commands run in the terminal screen (and the automatic checks), newest last */

@@ -98,6 +98,7 @@ import io.github.harryl0l.llamachat.data.MODEL_PRESETS
 import io.github.harryl0l.llamachat.data.ModelPreset
 import io.github.harryl0l.llamachat.data.PromptHelperModel
 import io.github.harryl0l.llamachat.MAX_FIX_ROUNDS
+import io.github.harryl0l.llamachat.MAX_MODEL_COMMANDS
 import io.github.harryl0l.llamachat.engine.EngineState
 import kotlin.math.roundToInt
 
@@ -917,6 +918,41 @@ private fun SettingsCard(settings: AppSettings, vm: ChatViewModel) {
                 },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             )
+            ListItem(
+                headlineContent = { Text("Let the model run commands") },
+                supportingContent = {
+                    Text(
+                        "The model can run commands in the app's workspace folder (Android's shell, shellcheck) and " +
+                            "create files there; you approve each command, and its output goes back to the model " +
+                            "(up to $MAX_MODEL_COMMANDS per request). Applies to new chats."
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = settings.modelCommands,
+                        onCheckedChange = { on -> vm.updateSettings(reloadNeeded = false) { it.copy(modelCommands = on) } },
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            )
+            if (settings.modelCommands) {
+                ListItem(
+                    headlineContent = { Text("Run its commands without asking") },
+                    supportingContent = {
+                        Text(
+                            "Risky: commands run as soon as the model writes them. Commands that reach outside the " +
+                                "workspace still ask first. A command can still delete files in the workspace."
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = settings.autoRunCommands,
+                            onCheckedChange = { on -> vm.updateSettings(reloadNeeded = false) { it.copy(autoRunCommands = on) } },
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                )
+            }
             ListItem(
                 headlineContent = { Text("Repack weights for speed") },
                 supportingContent = {

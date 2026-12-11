@@ -59,6 +59,20 @@ class CodeTools(context: Context) {
         return ToolResult(shown, if (done) p.exitValue() else -1, text.trimEnd(), timedOut = !done)
     }
 
+    /**
+     * Writes a file the model created (a ```file block) inside the workspace: [path] must be relative
+     * and stay inside it. Returns the file, or null when the path is rejected.
+     */
+    suspend fun writeFile(path: String, content: String): File? = withContext(Dispatchers.IO) {
+        val clean = path.trim().trim('`', '"', '\'')
+        if (clean.isEmpty() || clean.startsWith("/") || clean.split('/').any { it == ".." }) return@withContext null
+        val f = File(workspace, clean).canonicalFile
+        if (!f.path.startsWith(workspace.canonicalPath + File.separator)) return@withContext null
+        f.parentFile?.mkdirs()
+        f.writeText(content)
+        f
+    }
+
     /** Saves [code] in the workspace as [name] and returns the file. */
     suspend fun save(name: String, code: String): File = withContext(Dispatchers.IO) {
         File(workspace, name).apply { writeText(code) }
@@ -110,6 +124,31 @@ class CodeTools(context: Context) {
                 ?: text.trim().takeIf { it.startsWith("TERMUX_PKG_") || it.startsWith("#!") }
             return best?.trimEnd()?.takeIf { it.lines().size >= 3 }?.plus("\n")
         }
+
+        private val RUN = Regex("```(?:run|terminal)[ \\t]*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
+        private val FILE = Regex("```file[ :]+([^\\n`]+)\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
+        // an absolute path outside the harmless system ones, or "..": reaches beyond the workspace
+        private val OUTSIDE = Regex("(^|[\\s'\"=<>|;&(])(\\.\\.(/|\\s|$)|/(?!system/|dev/null\\b|proc/self\\b)[A-Za-z])")
+
+        /** The first command the model asked to run (a ```run block), or null. */
+        fun extractCommand(reply: String): String? =
+            RUN.find(reply.replace(Regex("(?s)<think>.*?</think>"), ""))?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+
+        /** Files the model wrote (```file NAME blocks): (path, content). */
+        fun extractFiles(reply: String): List<Pair<String, String>> =
+            FILE.findAll(reply.replace(Regex("(?s)<think>.*?</think>"), "")).map { it.groupValues[1].trim() to it.groupValues[2] }.toList()
+
+        /** Whether a command reaches outside the workspace folder (shown as a warning before running). */
+        fun touchesOutside(command: String): Boolean = OUTSIDE.containsMatchIn(command)
+
+        /** What the model is told when it may use the terminal (added to the system prompt). */
+        const val TOOLS_PROMPT =
+            "You can use a terminal on this phone. To run a command, write it in a block that starts with ```run " +
+                "and then stop: the user approves it and the output comes back to you. Use one command (or a short " +
+                "script) per block. To create or replace a file, write a block that starts with ```file NAME (a relative " +
+                "path) containing the whole file. Commands run in a private workspace folder with Android's shell (sh, " +
+                "ls, cat, grep, sed, awk, find…) and shellcheck. There is no internet, no package manager, and no bash, " +
+                "python or compilers. Use the terminal only when it helps the task."
 
         /** The workspace file name for a script. */
         fun fileNameFor(script: String): String = if ("TERMUX_PKG_" in script) "build.sh" else "script.sh"

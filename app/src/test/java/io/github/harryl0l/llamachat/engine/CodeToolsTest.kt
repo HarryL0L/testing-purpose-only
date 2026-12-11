@@ -36,6 +36,31 @@ class CodeToolsTest {
     }
 
     @Test
+    fun runBlockIsTheCommand() {
+        val reply = "Let me check the file.\n```run\nshellcheck -s bash build.sh\n```\n"
+        assertEquals("shellcheck -s bash build.sh", CodeTools.extractCommand(reply))
+        assertNull(CodeTools.extractCommand("```bash\necho not a run block\necho x\necho y\n```"))
+        // a command inside the model's thinking is not a request
+        assertNull(CodeTools.extractCommand("<think>```run\nrm -rf x\n```</think>Done."))
+        // a run block isn't treated as a script to ShellCheck
+        assertNull(CodeTools.extractShell("```run\nls\ncat a\ncat b\n```"))
+    }
+
+    @Test
+    fun fileBlocks() {
+        val reply = "```file build.sh\nTERMUX_PKG_VERSION=1\n```\nand\n```file: src/main.sh\necho hi\n```"
+        assertEquals(listOf("build.sh" to "TERMUX_PKG_VERSION=1\n", "src/main.sh" to "echo hi\n"), CodeTools.extractFiles(reply))
+    }
+
+    @Test
+    fun outsideTheWorkspace() {
+        listOf("ls", "cat build.sh", "shellcheck build.sh 2>/dev/null", "ls ~", "sh -n script.sh", "ls /system/bin")
+            .forEach { assertTrue("should be inside: $it", !CodeTools.touchesOutside(it)) }
+        listOf("rm -rf ../models", "cat /data/data/x", "ls /sdcard", "cd ..", "cp a /storage/emulated/0/")
+            .forEach { assertTrue("should warn: $it", CodeTools.touchesOutside(it)) }
+    }
+
+    @Test
     fun oneLinersAndOtherLanguagesAreLeftAlone() {
         assertNull(CodeTools.extractShell("Run:\n```bash\nls -l\n```"))
         assertNull(CodeTools.extractShell("```python\nimport os\nprint(1)\nprint(2)\n```"))

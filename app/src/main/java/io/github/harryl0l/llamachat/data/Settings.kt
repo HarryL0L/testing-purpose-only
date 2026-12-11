@@ -42,6 +42,10 @@ data class AppSettings(
     val imageGpu: Boolean = false,
     /** shell scripts in replies are checked with ShellCheck and sent back to the model to fix */
     val codeCheck: Boolean = true,
+    /** the model may run commands in the workspace terminal (each one approved by the user) */
+    val modelCommands: Boolean = true,
+    /** run the model's commands without asking (still asks for ones that reach outside the workspace) */
+    val autoRunCommands: Boolean = false,
     val linkedFolders: Set<String> = emptySet(),
     val contextSize: Int = 4096,
     /** 0 = Auto: the fast cores (see CpuInfo) */
@@ -91,6 +95,8 @@ class SettingsStore(private val context: Context) {
         val vulkanCompat = booleanPreferencesKey("vulkan_compat")
         val imageGpu = booleanPreferencesKey("image_gpu")
         val codeCheck = booleanPreferencesKey("code_check")
+        val modelCommands = booleanPreferencesKey("model_commands")
+        val autoRunCommands = booleanPreferencesKey("auto_run_commands")
         val folders = stringSetPreferencesKey("folders")
     }
 
@@ -113,6 +119,8 @@ class SettingsStore(private val context: Context) {
             vulkanCompat = p[K.vulkanCompat] ?: d.vulkanCompat,
             imageGpu = p[K.imageGpu] ?: d.imageGpu,
             codeCheck = p[K.codeCheck] ?: d.codeCheck,
+            modelCommands = p[K.modelCommands] ?: d.modelCommands,
+            autoRunCommands = p[K.autoRunCommands] ?: d.autoRunCommands,
             linkedFolders = p[K.folders] ?: d.linkedFolders,
             contextSize = p[K.ctx] ?: d.contextSize,
             threads = p[K.threads] ?: d.threads,
@@ -166,6 +174,8 @@ class SettingsStore(private val context: Context) {
             p[K.vulkanCompat] = n.vulkanCompat
             p[K.imageGpu] = n.imageGpu
             p[K.codeCheck] = n.codeCheck
+            p[K.modelCommands] = n.modelCommands
+            p[K.autoRunCommands] = n.autoRunCommands
             p[K.folders] = n.linkedFolders
         }
     }
