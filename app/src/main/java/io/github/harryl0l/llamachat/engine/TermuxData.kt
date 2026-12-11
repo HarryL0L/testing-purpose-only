@@ -79,7 +79,7 @@ object TermuxLint {
     private val PHASE_NAMES = setOf("build", "configure", "install", "prepare", "package", "make", "check", "compile",
         "src_configure", "src_compile", "src_install", "src_prepare", "fetch", "download", "extract", "patch", "main")
     private val DEP_VARS = listOf("TERMUX_PKG_DEPENDS", "TERMUX_PKG_BUILD_DEPENDS", "TERMUX_PKG_RECOMMENDS", "TERMUX_PKG_SUGGESTS")
-    private val ASSIGN = Regex("""^[ \t]*(TERMUX_PKG_[A-Z0-9_]+)\+?=(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s#]*))""", setOf(RegexOption.MULTILINE))
+    private val ASSIGN = Regex("""^[ \t]*(?:export[ \t]+)?(TERMUX_PKG_[A-Z0-9_]+)\+?=(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s#]*))""", setOf(RegexOption.MULTILINE))
     private val FUNC = Regex("""^[ \t]*(?:function[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{?""", RegexOption.MULTILINE)
 
     /** Top-level TERMUX_PKG_* assignments (the first one of each name) and every name assigned anywhere. */
@@ -190,6 +190,9 @@ object TermuxLint {
     fun lint(text: String, lists: Lists): List<String> {
         val out = mutableListOf<String>()
         val (all, names) = values(text)
+        if (Regex("""^[ \t]*export[ \t]+TERMUX_PKG_""", RegexOption.MULTILINE).containsMatchIn(text)) {
+            out += "warning: don't export TERMUX_PKG_* variables; write them as plain assignments (TERMUX_PKG_VERSION=1.0)."
+        }
         if (names.isEmpty()) {
             return listOf("error: this is not a termux-packages recipe. A Termux build.sh only sets TERMUX_PKG_* variables " +
                 "(TERMUX_PKG_HOMEPAGE, TERMUX_PKG_DESCRIPTION, TERMUX_PKG_LICENSE, TERMUX_PKG_MAINTAINER, TERMUX_PKG_VERSION, " +

@@ -78,4 +78,11 @@ class TermuxLintTest {
         assertTrue(TermuxLint.looksMadeUp("a".repeat(64)))
         assertTrue(!TermuxLint.looksMadeUp("a8b164386494cb85bb255a415a3f5f80afe7a0c4491da5d113b3a0f951087e65"))
     }
+
+    @Test fun exportedVariablesAreStillRead() {
+        val p = TermuxLint.lint("export TERMUX_PKG_VERSION=2.3.2\nexport TERMUX_PKG_LICENSE=\"GPL-3.0\"\ntermux_step_install() {\n  :\n}\n", lists)
+        assertTrue(p.joinToString("\n"), p.any { "don't export" in it })
+        assertTrue(p.none { "not a termux-packages recipe" in it })
+        assertTrue(p.any { "termux_step_install() is not a Termux build step" in it })
+    }
 }
