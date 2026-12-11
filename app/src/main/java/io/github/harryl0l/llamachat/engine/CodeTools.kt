@@ -20,6 +20,8 @@ class ToolResult(val command: String, val exitCode: Int, val output: String, val
  * files from app storage), which is why ShellCheck is packaged like a native library.
  */
 class CodeTools(context: Context) {
+    /** offline termux-packages recipes, docs and the linter's lists */
+    val termux = TermuxData(context)
     val workspace: File = File(context.filesDir, "workspace").apply { mkdirs() }
     private val tmp: File = File(context.cacheDir, "workspace-tmp").apply { mkdirs() }
     private val shellcheck: File = File(context.applicationInfo.nativeLibraryDir, "libshellcheck.so")
@@ -94,15 +96,82 @@ class CodeTools(context: Context) {
     }
 
     /**
-     * A command typed in the terminal: Android's shell in the workspace folder, with `shellcheck`
-     * available as a command. No input (not interactive), 60 s limit.
+     * The checks for a script the model wrote: ShellCheck, plus [TermuxLint] for a Termux recipe.
+     * exitCode 0 = nothing to fix (notes, like a checksum still to fill in, may still be shown).
+     */
+    suspend fun check(file: File): ToolResult = withContext(Dispatchers.IO) {
+        val sc = shellcheck(file)
+        val text = runCatching { file.readText() }.getOrDefault("")
+        if ("TERMUX_PKG_" !in text) return@withContext sc
+        val lint = lint(file.name)
+        val scProblems = sc.output.isNotBlank() || !sc.ok
+        val output = listOf(sc.output, lint.output).filter { it.isNotBlank() }.joinToString("\n")
+        ToolResult("shellcheck ${file.name}; termux_lint ${file.name}", if (scProblems || !lint.ok) 1 else 0, output, sc.timedOut)
+    }
+
+    /** [TermuxLint] on a workspace file, as `termux_lint NAME` prints it. */
+    suspend fun lint(name: String): ToolResult = withContext(Dispatchers.IO) {
+        val shown = "termux_lint $name"
+        val f = File(workspace, name).canonicalFile
+        if (!f.path.startsWith(workspace.canonicalPath + File.separator) || !f.isFile) {
+            return@withContext ToolResult(shown, 2, "termux_lint: $name: no such file in the workspace")
+        }
+        val problems = runCatching { TermuxLint.lint(f.readText(), termux.lists) }
+            .getOrElse { return@withContext ToolResult(shown, 2, "termux_lint: couldn't read the Termux data (${it.message})") }
+        val fix = problems.count { !it.startsWith("note:") }
+        ToolResult(shown, if (fix > 0) 1 else 0, problems.joinToString("\n") { "${f.name}: $it" })
+    }
+
+    /**
+     * A command typed in the terminal (or asked for by the model): Android's shell in the workspace
+     * folder, with `shellcheck` and the Termux helpers (recipe, search_recipes, termux_docs) defined
+     * as shell functions. `termux_lint FILE` on its own runs [lint]. No input, 60 s limit.
      */
     suspend fun run(command: String): ToolResult = withContext(Dispatchers.IO) {
-        val prelude = if (available) "shellcheck() { '${shellcheck.absolutePath}' \"\$@\"; }; " else ""
+        LINT_CMD.matchEntire(command.trim())?.let { return@withContext lint(it.groupValues[1].trim('"', '\'')) }
+        val data = termux.ensure()
+        val prelude = buildString {
+            if (available) append("shellcheck() { '${shellcheck.absolutePath}' \"\$@\"; }\n")
+            if (data) append("_td='${termux.dir.absolutePath}'\n").append(HELPERS)
+            append("termux_lint() { echo 'termux_lint: run it as a command on its own (termux_lint build.sh)'; return 2; }\n")
+        }
         exec(listOf("/system/bin/sh", "-c", prelude + command), command, 60)
     }
 
     companion object {
+        private val LINT_CMD = Regex("termux_lint[ \\t]+([^\\s;&|]+)")
+
+        /** Shell functions over the unpacked Termux data ($_td), for Android's mksh and toybox. */
+        private val HELPERS = """
+            recipe() {
+              [ -n "$1" ] || { echo 'usage: recipe NAME (a Termux package, e.g. recipe htop)'; return 2; }
+              for _d in packages x11-packages root-packages; do
+                if [ -f "${'$'}_td/${'$'}_d/$1/build.sh" ]; then
+                  echo "# ${'$'}_d/$1/build.sh"; cat "${'$'}_td/${'$'}_d/$1/build.sh"
+                  for _s in "${'$'}_td/${'$'}_d/$1"/*.subpackage.sh; do
+                    [ -f "${'$'}_s" ] && { echo; echo "# ${'$'}{_s#${'$'}_td/}"; cat "${'$'}_s"; }
+                  done
+                  return 0
+                fi
+              done
+              echo "No Termux package named $1. Try: search_recipes $1"; return 1
+            }
+            search_recipes() {
+              [ -n "$1" ] || { echo 'usage: search_recipes WORD (package names, then recipes that mention it)'; return 2; }
+              echo "# packages named like $1:"
+              ls "${'$'}_td/packages" "${'$'}_td/x11-packages" "${'$'}_td/root-packages" 2>/dev/null | grep -i -F -e "$1" | sort -u | head -n 20
+              echo "# recipes that mention $1:"
+              grep -r -l -i -F -e "$1" "${'$'}_td/packages" "${'$'}_td/x11-packages" "${'$'}_td/root-packages" 2>/dev/null |
+                sed -e "s#^${'$'}_td/[^/]*/##" -e 's#/.*##' | sort -u | head -n 30
+            }
+            termux_docs() {
+              if [ -z "$1" ]; then echo '# Termux packaging guides (termux_docs PAGE to read one, termux_docs WORD to search):'; ls "${'$'}_td/docs" | sed 's/\.md${'$'}//'; return 0; fi
+              _f=${'$'}(ls "${'$'}_td/docs" | grep -i -F -e "$1" | head -n 1)
+              if [ -n "${'$'}_f" ]; then head -c 6000 "${'$'}_td/docs/${'$'}_f"; echo; echo "(first 6000 characters; grep -n WORD ${'$'}_td/docs/${'$'}_f for more)"
+              else grep -i -n -e "$1" "${'$'}_td/docs"/*.md | sed "s#^${'$'}_td/docs/##" | head -n 40; fi
+            }
+        """.trimIndent() + "\n"
+
         private val FENCE = Regex("```([A-Za-z0-9_+-]*)[^\\n]*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
         private val SHELL_LANGS = setOf("bash", "sh", "shell", "zsh", "ksh", "console-script")
 
@@ -148,7 +217,12 @@ class CodeTools(context: Context) {
                 "script) per block. To create or replace a file, write a block that starts with ```file NAME (a relative " +
                 "path) containing the whole file. Commands run in a private workspace folder with Android's shell (sh, " +
                 "ls, cat, grep, sed, awk, find…) and shellcheck. There is no internet, no package manager, and no bash, " +
-                "python or compilers. Use the terminal only when it helps the task."
+                "python or compilers. For Termux packages there are offline helpers: `recipe NAME` prints the real " +
+                "termux-packages build.sh of a package, `search_recipes WORD` finds packages and recipes, `termux_docs` " +
+                "lists the packaging guides (`termux_docs PAGE` reads one, `termux_docs WORD` searches them) and " +
+                "`termux_lint build.sh` checks a recipe (variables, steps, dependency names, license). When writing a " +
+                "Termux build.sh, look at the recipe of a similar package first and copy its style. Use the terminal " +
+                "only when it helps the task."
 
         /** The workspace file name for a script. */
         fun fileNameFor(script: String): String = if ("TERMUX_PKG_" in script) "build.sh" else "script.sh"

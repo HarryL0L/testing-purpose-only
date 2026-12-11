@@ -1,0 +1,55 @@
+package io.github.harryl0l.llamachat.engine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class TermuxLintTest {
+    private fun list(name: String) = File("src/main/assets/termux/$name").readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    private val lists = TermuxLint.Lists(list("packages.txt"), list("variables.txt"), list("steps.txt"), list("licenses.txt"))
+
+    @Test fun officialHtopRecipeIsClean() {
+        val text = javaClass.getResource("/htop_build.sh")!!.readText()
+        assertEquals(emptyList<String>(), TermuxLint.lint(text, lists))
+    }
+
+    @Test fun typicalModelMistakes() {
+        val bad = """
+            TERMUX_PKG_HOMEPAGE=https://htop.dev/
+            TERMUX_PKG_DESCRIPTION="Interactive process viewer"
+            TERMUX_PKG_LICENSE="GPLv2"
+            TERMUX_PKG_MAINTAINER="Your Name"
+            TERMUX_PKG_VERSION="v3.5.3"
+            TERMUX_PKG_SRCURL=https://github.com/htop-dev/htop/archive/3.5.3.tar.gz
+            TERMUX_PKG_SHA256=abc
+            TERMUX_PKG_DEPENDS="ncursesw, libandroid-support (>= 1)"
+            TERMUX_PKG_CONFIGURE_OPTS="--enable-unicode"
+            TERMUX_PKG_RM_AFTER_INSTALL="bin/htop"
+            termux_step_configre() {
+              ./configure
+            }
+            build() { make; }
+        """.trimIndent()
+        val p = TermuxLint.lint(bad, lists)
+        fun has(s: String) = assertTrue("expected \"$s\" in:\n" + p.joinToString("\n"), p.any { s in it })
+        has("license \"GPLv2\"")
+        has("MAINTAINER")
+        has("no \"v\" prefix")
+        has("version written out")
+        has("64 hex digits")
+        has("\"ncursesw\" is not a Termux package")
+        has("TERMUX_PKG_CONFIGURE_OPTS is not a variable")
+        has("TERMUX_PKG_EXTRA_CONFIGURE_ARGS")
+        has("termux_step_configre() is not a Termux build step")
+        has("build() isn't a Termux build step")
+        has("removes \"bin/htop\"")
+        assertTrue(p.none { "libandroid-support" in it && "not a Termux package" in it })
+    }
+
+    @Test fun missingFieldsAndTodoChecksum() {
+        val p = TermuxLint.lint("TERMUX_PKG_VERSION=1.0\nTERMUX_PKG_SHA256=TODO\n", lists)
+        assertTrue(p.any { it == "error: missing TERMUX_PKG_SRCURL." })
+        assertTrue(p.any { it.startsWith("note:") && "SHA256" in it })
+    }
+}

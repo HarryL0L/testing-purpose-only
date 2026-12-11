@@ -1,0 +1,4 @@
+termux-packages d84dc2723af9296a3d5cabddaf4b85de71898bbc 2026-12-11
+termux-packages.wiki 80518d33463f22c2a25418b45898a062f6d10454 2026-11-05
+wiki.termux.dev pages fetched 2026-12-11
+recipes: 3752 package names

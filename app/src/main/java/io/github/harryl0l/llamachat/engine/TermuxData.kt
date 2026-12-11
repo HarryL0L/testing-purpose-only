@@ -1,0 +1,199 @@
+package io.github.harryl0l.llamachat.engine
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.zip.ZipInputStream
+
+/**
+ * Offline Termux reference for the code tools (built by tools/termux-data/build-termux-data.sh into
+ * assets/termux): every termux-packages recipe, the packaging guides, and the lists the linter
+ * checks against (package names, TERMUX_PKG_* variables, termux_step_* functions, licenses).
+ * Unpacked to files/termux-data on first use (again when the bundled data changes).
+ */
+class TermuxData(private val context: Context) {
+    val dir: File = File(context.filesDir, "termux-data")
+    private val mutex = Mutex()
+
+    private fun asset(name: String): String = context.assets.open("termux/$name").bufferedReader().use { it.readText() }
+    private fun list(name: String): Set<String> = asset(name).lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+    val lists: TermuxLint.Lists by lazy {
+        TermuxLint.Lists(list("packages.txt"), list("variables.txt"), list("steps.txt"), list("licenses.txt"))
+    }
+
+    /** Unpacks the recipes and docs if needed; true when ready. */
+    suspend fun ensure(): Boolean = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val sources = asset("SOURCES.txt")
+                val stamp = File(dir, "SOURCES.txt")
+                if (stamp.isFile && stamp.readText() == sources) return@runCatching true
+                dir.deleteRecursively()
+                dir.mkdirs()
+                ZipInputStream(context.assets.open("termux/recipes.zip").buffered()).use { zip ->
+                    while (true) {
+                        val e = zip.nextEntry ?: break
+                        val out = File(dir, e.name).canonicalFile
+                        if (!out.path.startsWith(dir.canonicalPath + File.separator) || e.isDirectory) continue
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { zip.copyTo(it) }
+                    }
+                }
+                val docs = File(dir, "docs").apply { mkdirs() }
+                context.assets.list("termux/docs")?.forEach { name ->
+                    context.assets.open("termux/docs/$name").use { input -> File(docs, name).outputStream().use { input.copyTo(it) } }
+                }
+                stamp.writeText(sources) // last: a half-unpacked folder is redone next time
+                true
+            }.getOrDefault(false)
+        }
+    }
+}
+
+/**
+ * Checks a termux-packages build.sh against what the real recipes use. It only reads the text (never
+ * runs it), so it's safe to apply to anything a model writes.
+ */
+object TermuxLint {
+    class Lists(val packages: Set<String>, val variables: Set<String>, val steps: Set<String>, val licenses: Set<String>)
+
+    private val REQUIRED = listOf("HOMEPAGE", "DESCRIPTION", "LICENSE", "MAINTAINER", "VERSION", "SRCURL", "SHA256")
+    /** names models invent, and what Termux really calls them */
+    private val MIXUPS = mapOf(
+        "TERMUX_PKG_CONFIGURE_OPTS" to "TERMUX_PKG_EXTRA_CONFIGURE_ARGS",
+        "TERMUX_PKG_CONFIGURE_ARGS" to "TERMUX_PKG_EXTRA_CONFIGURE_ARGS",
+        "TERMUX_PKG_CONFIGURE_FLAGS" to "TERMUX_PKG_EXTRA_CONFIGURE_ARGS",
+        "TERMUX_PKG_CMAKE_ARGS" to "TERMUX_PKG_EXTRA_CONFIGURE_ARGS (it is passed to cmake too)",
+        "TERMUX_PKG_MAKE_ARGS" to "TERMUX_PKG_EXTRA_MAKE_ARGS",
+        "TERMUX_PKG_URL" to "TERMUX_PKG_SRCURL",
+        "TERMUX_PKG_SOURCE" to "TERMUX_PKG_SRCURL",
+        "TERMUX_PKG_CHECKSUM" to "TERMUX_PKG_SHA256",
+        "TERMUX_PKG_NAME" to "nothing: the package name is the folder name",
+        "TERMUX_PKG_BUILD_DEPS" to "TERMUX_PKG_BUILD_DEPENDS",
+    )
+    /** build-phase function names from other build systems (PKGBUILD, ebuild, …) that Termux never calls */
+    private val PHASE_NAMES = setOf("build", "configure", "install", "prepare", "package", "make", "check", "compile",
+        "src_configure", "src_compile", "src_install", "src_prepare", "fetch", "download", "extract", "patch", "main")
+    private val DEP_VARS = listOf("TERMUX_PKG_DEPENDS", "TERMUX_PKG_BUILD_DEPENDS", "TERMUX_PKG_RECOMMENDS", "TERMUX_PKG_SUGGESTS")
+    private val ASSIGN = Regex("""^[ \t]*(TERMUX_PKG_[A-Z0-9_]+)\+?=(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s#]*))""", setOf(RegexOption.MULTILINE))
+    private val FUNC = Regex("""^[ \t]*(?:function[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{?""", RegexOption.MULTILINE)
+
+    /** Top-level TERMUX_PKG_* assignments (the first one of each name) and every name assigned anywhere. */
+    fun values(text: String): Pair<Map<String, String>, List<String>> {
+        val first = LinkedHashMap<String, String>()
+        val names = mutableListOf<String>()
+        ASSIGN.findAll(text).forEach { m ->
+            val name = m.groupValues[1]
+            names += name
+            val v = m.groups[2]?.value ?: m.groups[3]?.value ?: m.groups[4]?.value ?: ""
+            if (!v.startsWith("(")) first.putIfAbsent(name, v) // arrays (several sources) aren't checked
+            else first.putIfAbsent(name, "\u0000array")
+        }
+        return first to names
+    }
+
+    private fun distance(a: String, b: String): Int {
+        val prev = IntArray(b.length + 1) { it }
+        val cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            cur.copyInto(prev)
+        }
+        return prev[b.length]
+    }
+
+    /** Up to [n] names from [known] closest to [name] (for "did you mean"). */
+    fun closest(name: String, known: Set<String>, n: Int = 3): List<String> {
+        val base = name.removePrefix("lib")
+        return known.asSequence()
+            .map { it to minOf(distance(name, it), distance(base, it.removePrefix("lib"))) }
+            .filter { it.second <= maxOf(2, name.length / 3) }
+            .sortedBy { it.second }.take(n).map { it.first }.toList()
+    }
+
+    private fun suggest(name: String, known: Set<String>): String =
+        closest(name, known).takeIf { it.isNotEmpty() }?.let { " Did you mean: ${it.joinToString(", ")}?" } ?: ""
+
+    /** Problems found, one per line ("error: …" must be fixed, "warning: …" should be). Empty = looks right. */
+    fun lint(text: String, lists: Lists): List<String> {
+        val out = mutableListOf<String>()
+        val (all, names) = values(text)
+        val noSource = all["TERMUX_PKG_METAPACKAGE"] == "true" || all["TERMUX_PKG_SKIP_SRC_EXTRACT"] == "true"
+        val gitSource = all["TERMUX_PKG_SRCURL"]?.startsWith("git+") == true
+        for (k in REQUIRED) if ("TERMUX_PKG_$k" !in all) {
+            if ((k == "SRCURL" || k == "SHA256") && noSource) continue
+            if (k == "SHA256" && gitSource) continue
+            out += "error: missing TERMUX_PKG_$k."
+        }
+        // values worked out by the script itself (arrays, ${'$'}{…}) aren't checked
+        val v = all.filter { (k, x) -> x != "\u0000array" && ('$' !in x || k == "TERMUX_PKG_SRCURL" || k in DEP_VARS) }
+        for (n in names.distinct()) if (n !in lists.variables) {
+            val hint = MIXUPS[n]?.let { " Use $it." } ?: suggest(n, lists.variables)
+            out += "error: $n is not a variable Termux recipes use.$hint"
+        }
+        for (m in FUNC.findAll(text)) {
+            val f = m.groupValues[1]
+            if (f.startsWith("termux_step_")) {
+                if (f !in lists.steps) out += "error: $f() is not a Termux build step.${suggest(f, lists.steps)}"
+            } else if (f.lowercase().removePrefix("do_").removePrefix("pre_").removePrefix("post_") in PHASE_NAMES) {
+                out += "warning: $f() isn't a Termux build step; recipes use termux_step_* functions " +
+                    "(e.g. termux_step_pre_configure, termux_step_make, termux_step_post_make_install)."
+            }
+        }
+        v["TERMUX_PKG_LICENSE"]?.let { lic ->
+            for (l in lic.split(',').map { it.trim() }.filter { it.isNotEmpty() }) if (l !in lists.licenses) {
+                out += "error: license \"$l\" isn't used by any Termux package; use an SPDX name like GPL-2.0, GPL-3.0, MIT, " +
+                    "Apache-2.0, BSD 3-Clause (check the project's COPYING / LICENSE file).${suggest(l, lists.licenses)}"
+            }
+        }
+        for (dv in DEP_VARS) {
+            val deps = v[dv] ?: continue
+            for (alt in deps.split(',').flatMap { it.split('|') }) {
+                val dep = alt.replace(Regex("""\(.*?\)"""), "").trim()
+                if (dep.isEmpty() || '$' in dep || dep in lists.packages || dep.removeSuffix("-static") in lists.packages) continue
+                val level = if (dv.endsWith("DEPENDS")) "error" else "warning"
+                out += "$level: $dv: \"$dep\" is not a Termux package.${suggest(dep, lists.packages)}"
+            }
+        }
+        v["TERMUX_PKG_VERSION"]?.let { ver ->
+            if (ver.startsWith("v") || ver.startsWith("V")) out += "error: TERMUX_PKG_VERSION=\"$ver\": no \"v\" prefix (write the number, e.g. ${ver.drop(1)})."
+            if (ver.any { it.isWhitespace() }) out += "error: TERMUX_PKG_VERSION contains spaces."
+        }
+        val ver = v["TERMUX_PKG_VERSION"]?.removePrefix("v")?.removePrefix("V")?.substringAfter(':')
+        v["TERMUX_PKG_SRCURL"]?.let { url ->
+            if (!ver.isNullOrEmpty() && ver.length >= 3 && ver in url && "TERMUX_PKG_VERSION" !in url) {
+                out += "warning: TERMUX_PKG_SRCURL has the version written out; use \${TERMUX_PKG_VERSION} so updates only change one line."
+            }
+            if (!url.startsWith("https://") && !url.startsWith("http://") && !url.startsWith("git+")) out += "warning: TERMUX_PKG_SRCURL should be an https:// URL."
+        }
+        v["TERMUX_PKG_SHA256"]?.let { sha ->
+            when {
+                sha == "TODO" || sha.isEmpty() -> out += "note: TERMUX_PKG_SHA256 still needs the real checksum (sha256sum of the source tarball)."
+                sha == "SKIP_CHECKSUM" -> {}
+                !Regex("^[0-9a-f]{64}$").matches(sha) -> out += "error: TERMUX_PKG_SHA256 must be 64 hex digits (or TODO until you have it)."
+            }
+        }
+        v["TERMUX_PKG_MAINTAINER"]?.let {
+            if ('@' !in it && "<" !in it) out += "warning: TERMUX_PKG_MAINTAINER is \"@termux\" for packages in termux-packages (or a GitHub @name)."
+        }
+        v["TERMUX_PKG_HOMEPAGE"]?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) out += "error: TERMUX_PKG_HOMEPAGE must be a URL." }
+        // removing the package's own program or manual page (name guessed from the source URL)
+        val name = v["TERMUX_PKG_SRCURL"]?.let { url ->
+            Regex("""github\.com/[^/]+/([^/]+)/""").find(url)?.groupValues?.get(1)
+                ?: Regex("""/([A-Za-z0-9_.+-]+?)-\$\{?TERMUX_PKG_VERSION""").find(url)?.groupValues?.get(1)
+        }?.lowercase()
+        if (name != null) {
+            for (path in (v["TERMUX_PKG_RM_AFTER_INSTALL"] ?: "").split(Regex("\\s+")).filter { it.isNotEmpty() }) {
+                if (path == "bin/$name" || path == "share/man/man1/$name.1") {
+                    out += "error: TERMUX_PKG_RM_AFTER_INSTALL removes \"$path\", the package's own file."
+                }
+            }
+        }
+        return out
+    }
+}

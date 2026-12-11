@@ -217,7 +217,7 @@ fun TerminalScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                items(listOf("ls -l", "cat build.sh", "shellcheck build.sh", "cat script.sh", "shellcheck script.sh")) { c ->
+                items(listOf("ls -l", "cat build.sh", "shellcheck build.sh", "termux_lint build.sh", "cat script.sh", "shellcheck script.sh", "termux_docs")) { c ->
                     AssistChip(onClick = { vm.runTerminal(c) }, label = { Text(c, fontFamily = Mono, fontSize = 12.sp) })
                 }
             }

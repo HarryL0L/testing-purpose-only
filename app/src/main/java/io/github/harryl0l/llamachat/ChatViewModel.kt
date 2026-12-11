@@ -1517,7 +1517,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val script = if (written != null) "" else io.github.harryl0l.llamachat.engine.CodeTools.extractShell(reply.text) ?: return
         viewModelScope.launch {
             val file = written ?: codeTools.save(io.github.harryl0l.llamachat.engine.CodeTools.fileNameFor(script), script)
-            val r = codeTools.shellcheck(file)
+            val r = codeTools.check(file)
             terminal += r
             fun info(text: String) {
                 messages += ChatMessage(nextId++, Role.User, text, tool = 2)
@@ -1525,14 +1525,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             when {
                 r.timedOut || r.exitCode < 0 -> info("$ ${r.command}\n${r.output.ifEmpty { "ShellCheck didn't finish" }}")
-                r.output.isBlank() -> info("$ ${r.command}\n✓ no problems (saved as ${file.name} in the workspace)")
+                r.exitCode == 0 -> info("$ ${r.command}\n${r.output.ifBlank { "✓ no problems" }}\n(saved as ${file.name} in the workspace)")
                 round >= MAX_FIX_ROUNDS -> info("$ ${r.command}\n${r.output}\n\nStill not clean after $MAX_FIX_ROUNDS fix rounds: check these by hand.")
                 generating -> {}
                 else -> {
                     codeRound = round + 1
                     input = "$ ${r.command}\n${r.output}"
                     nextToolTurn = true
-                    nextPromptExtra = "ShellCheck found these problems in your script (saved as ${file.name}). Fix them " +
+                    nextPromptExtra = "The checks found these problems in your script (saved as ${file.name}). Fix them " +
                         "and reply with the complete corrected script in one code block."
                     send()
                 }
