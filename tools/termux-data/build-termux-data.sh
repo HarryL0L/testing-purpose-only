@@ -22,7 +22,7 @@ git clone -q --depth 1 --filter=blob:none --sparse https://github.com/termux/ter
 (cd "$WORK/tp" && git sparse-checkout set --no-cone \
     '/packages/*/build.sh' '/packages/*/*.subpackage.sh' \
     '/x11-packages/*/build.sh' '/x11-packages/*/*.subpackage.sh' \
-    '/root-packages/*/build.sh' '/root-packages/*/*.subpackage.sh')
+    '/root-packages/*/build.sh' '/root-packages/*/*.subpackage.sh' '/LICENSE.md')
 git clone -q --depth 1 https://github.com/termux/termux-packages.wiki.git "$WORK/wiki"
 
 rm -rf "$OUT" && mkdir -p "$OUT/docs"
@@ -53,5 +53,7 @@ done
     echo "wiki.termux.dev pages fetched $(date -u +%Y-%m-%d)"
     echo "recipes: $(grep -c . "$OUT/packages.txt") package names"
 } > "$OUT/SOURCES.txt"
+# each recipe has the license of the package it builds (see this file)
+cp "$WORK/tp/LICENSE.md" "$OUT/LICENSE-termux-packages.md"
 cat "$OUT/SOURCES.txt"
 du -sh "$OUT"
