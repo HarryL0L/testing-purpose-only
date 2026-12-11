@@ -200,7 +200,7 @@ class CodeTools(context: Context) {
         if (!f.path.startsWith(workspace.canonicalPath + File.separator) || !f.isFile) {
             return@withContext ToolResult(shown, 2, "termux_lint: $name: no such file in the workspace")
         }
-        val problems = runCatching { f.readText().let { TermuxLint.lint(it, termux.lists) + TermuxLint.lintRequest(it, request) } }
+        val problems = runCatching { f.readText().let { TermuxLint.lint(it, termux.lists) + TermuxLint.lintRequest(it, request) + TermuxLint.lintFacts(it, facts) } }
             .getOrElse { return@withContext ToolResult(shown, 2, "termux_lint: couldn't read the Termux data (${it.message})") }
         val fix = problems.count { !it.startsWith("note:") }
         ToolResult(shown, if (fix > 0) 1 else 0, problems.joinToString("\n") { "${f.name}: $it" })

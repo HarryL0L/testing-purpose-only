@@ -438,7 +438,9 @@ object ProjectScanner {
         val homepage = Regex("""<url type="homepage">([^<]+)</url>""").find(appdata)?.groupValues?.get(1)
             ?: notes.firstOrNull { it.startsWith("homepage:") }?.substringAfter(':')
             ?: notes.firstOrNull { it.startsWith("repository:") }?.substringAfter(':')
-            ?: request.let { Regex("""https?://(?:github\.com|gitlab\.com|codeberg\.org|invent\.kde\.org)/[^\s)]+""").find(it)?.value?.removeSuffix(".git") }
+            // a forge URL in the request (even a download link): the project page is https://host/owner/repo
+            ?: request.let { Regex("""https?://(github\.com|gitlab\.com|codeberg\.org|invent\.kde\.org)/([\w.-]+)/([\w.-]+)""").find(it) }
+                ?.let { m -> "https://${m.groupValues[1]}/${m.groupValues[2]}/${m.groupValues[3].removeSuffix(".git")}" }
         val description = Regex("""<summary>([^<]+)</summary>""").find(appdata)?.groupValues?.get(1)
             ?: notes.firstOrNull { it.startsWith("description:") }?.substringAfter(':')
             ?: readmeSummary(root)

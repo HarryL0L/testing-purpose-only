@@ -189,6 +189,27 @@ class ProjectScanTest {
         assertTrue(TermuxLint.lint(custom, lists).any { "outside any termux_step_" in it })
     }
 
+    @Test fun checksThatNeedTheScan() {
+        val f = facts().copy(buildSystem = "autotools", optional = listOf("hwloc → hwloc", "libunwind → libunwind"), depends = listOf("ncurses"))
+        val recipe = "TERMUX_PKG_HOMEPAGE=https://example.org/tickle\nTERMUX_PKG_DEPENDS=\"ncurses\"\n\n" +
+            "termux_step_configure() {\n\t./configure --enable-hwloc --with-libunwind --enable-unicode\n}\n"
+        val w = TermuxLint.lintFacts(recipe, f)
+        assertTrue(w.joinToString("\n"), w.any { "autotools project" in it })
+        assertTrue(w.joinToString("\n"), w.any { "--enable-hwloc" in it } && w.any { "--with-libunwind" in it })
+        assertFalse(w.joinToString("\n"), w.any { "unicode" in it })
+        // with the library in DEPENDS the option is fine; another project's recipe isn't checked
+        assertFalse(TermuxLint.lintFacts(recipe.replace("\"ncurses\"", "\"ncurses, hwloc\""), f).any { "hwloc" in it })
+        assertEquals(emptyList<String>(), TermuxLint.lintFacts(recipe.replace("example.org/tickle", "example.org/other"), f))
+    }
+
+    @Test fun homepageIsNotADownload() {
+        val text = "TERMUX_PKG_HOMEPAGE=https://github.com/htop-dev/htop/releases/download/3.5.3/htop-3.5.3.tar.xz\n"
+        assertTrue(TermuxLint.lint(text, lists).any { "download link" in it })
+        val root = tree("main.c" to "int main(){}\n", "Makefile" to "all:\n")
+        assertEquals("https://github.com/htop-dev/htop",
+            ProjectScanner.scan(root, "htop-3.5.3.tar.xz", null, "from https://github.com/htop-dev/htop/releases/download/3.5.3/htop-3.5.3.tar.xz", lists, null).homepage)
+    }
+
     @Test fun plainMakefile() {
         val root = tree(
             "Makefile" to "PREFIX=/usr/local\nCC ?= gcc\nMANDIR=/usr/share/man/man1\nall:\n\t$(CC) -o tick tick.c\n",

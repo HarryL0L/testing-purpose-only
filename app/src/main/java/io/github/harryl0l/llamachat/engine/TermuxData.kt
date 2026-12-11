@@ -325,11 +325,7 @@ object TermuxLint {
     fun autofix(text0: String, facts0: ProjectFacts?): Pair<String, List<String>> {
         var text = text0
         // the facts are for one project: a recipe for something else keeps its own values
-        val facts = facts0?.takeIf { f ->
-            val v = values(text0).first
-            val about = listOfNotNull(v["TERMUX_PKG_SRCURL"], v["TERMUX_PKG_HOMEPAGE"]).joinToString(" ")
-            about.isEmpty() || about.contains(f.name, ignoreCase = true) || (f.homepage != null && about.contains(f.homepage))
-        }
+        val facts = facts0?.takeIf { aboutProject(text0, it) }
         val done = mutableListOf<String>()
         if (text.startsWith("#!")) { text = text.substringAfter('\n'); done += "removed the #! line" }
         if (Regex("""(?m)^export[ \t]+TERMUX_PKG_""").containsMatchIn(text)) {
@@ -402,7 +398,22 @@ object TermuxLint {
                 }
             }
         }
+        orderHeader(text)?.let { text = it }
         return formatWhitespace(text) to done
+    }
+
+    private val ORDER = listOf("HOMEPAGE", "DESCRIPTION", "LICENSE", "LICENSE_FILE", "MAINTAINER", "VERSION", "REVISION", "SRCURL", "SHA256")
+
+    /** The usual order for the first lines (HOMEPAGE, DESCRIPTION, … SHA256 first), when they are one-line assignments. */
+    private fun orderHeader(text: String): String? {
+        val lines = text.split('\n')
+        val simple = Regex("""^TERMUX_PKG_([A-Z0-9_]+)=(?:"[^"\n]*"|'[^'\n]*'|[^\s"'(]*)\s*$""")
+        val n = lines.indexOfFirst { !simple.matches(it) }.let { if (it < 0) lines.size else it }
+        // only a jumbled header (HOMEPAGE not first); real recipes have their own reasons for small variations
+        if (n < 2 || lines[0].startsWith("TERMUX_PKG_HOMEPAGE=")) return null
+        val head = lines.subList(0, n)
+        val sorted = head.withIndex().sortedWith(compareBy({ ORDER.indexOf(simple.find(it.value)!!.groupValues[1]).let { i -> if (i < 0) ORDER.size else i } }, { it.index })).map { it.value }
+        return if (sorted == head) null else (sorted + lines.subList(n, lines.size)).joinToString("\n")
     }
 
     /** For each line: is it inside a function ("name() {" up to the "}" that starts a line)? */
@@ -415,6 +426,41 @@ object TermuxLint {
             if (inFn && l.startsWith("}")) inFn = false
         }
         return out
+    }
+
+    /**
+     * Checks that need the scan of the uploaded source: steps the project's build system makes
+     * unnecessary, and options that turn on libraries the recipe doesn't depend on.
+     */
+    fun lintFacts(text: String, facts: ProjectFacts?): List<String> {
+        if (facts == null || !aboutProject(text, facts)) return emptyList()
+        val out = mutableListOf<String>()
+        val bs = facts.buildSystem
+        if ((bs.startsWith("autotools") || bs.startsWith("cmake") || bs == "meson") && "termux_step_configure" in functions(text)) {
+            val tool = when { bs.startsWith("cmake") -> "cmake"; bs == "meson" -> "meson"; else -> "./configure" }
+            out += "warning: this is a${if (bs == "autotools" || bs == "autotools-no-configure") "n autotools" else " " + bs.substringBefore('+')} project, so the build " +
+                "system runs $tool itself with the cross-compile options; a termux_step_configure() of your own loses them. Remove it " +
+                "and put options in TERMUX_PKG_EXTRA_CONFIGURE_ARGS."
+        }
+        val v = values(text).first
+        val deps = listOfNotNull(v["TERMUX_PKG_DEPENDS"], v["TERMUX_PKG_BUILD_DEPENDS"]).flatMap { it.split(',') }.map { it.trim().substringBefore(' ') }.toSet()
+        val lower = text.lowercase()
+        for (o in facts.optional) {
+            val upstream = o.substringBefore(" →").trim().lowercase()
+            val pkg = o.substringAfter("→ ", "").trim().ifEmpty { null } ?: continue
+            if (pkg in deps) continue
+            val keys = setOf(upstream, upstream.removePrefix("lib"), pkg.removePrefix("lib")).filter { it.length >= 3 }
+            val opt = keys.firstNotNullOfOrNull { k -> Regex("""--(enable|with)-${Regex.escape(k)}\b(?!=no)""").find(lower)?.value } ?: continue
+            out += "warning: $opt turns on $upstream, which the source only uses as an option: add $pkg to TERMUX_PKG_DEPENDS, or leave the option out."
+        }
+        return out
+    }
+
+    /** Is [text] a recipe for the project [facts] describes? (Facts from an upload apply only to that.) */
+    fun aboutProject(text: String, facts: ProjectFacts): Boolean {
+        val v = values(text).first
+        val about = listOfNotNull(v["TERMUX_PKG_SRCURL"], v["TERMUX_PKG_HOMEPAGE"]).filter { it != "TODO" }.joinToString(" ")
+        return about.isEmpty() || about.contains(facts.name, ignoreCase = true) || (facts.homepage != null && about.contains(facts.homepage))
     }
 
     /** Bodies of the shell functions in a recipe (from "name() {" to the "}" that starts a line). */
@@ -612,6 +658,9 @@ object TermuxLint {
         v["TERMUX_PKG_HOMEPAGE"]?.let {
             if (it == "TODO") out += "note: TERMUX_PKG_HOMEPAGE is TODO: it isn't in the source; ask the user for it rather than guessing."
             else if (!it.startsWith("https://") && !it.startsWith("http://")) out += "error: TERMUX_PKG_HOMEPAGE must be a URL."
+            else if (Regex("""/releases/download/|\.(tar\.(gz|xz|bz2|zst)|tgz|zip)$""").containsMatchIn(it)) {
+                out += "error: TERMUX_PKG_HOMEPAGE is a download link; it should be the project's page (e.g. https://github.com/OWNER/REPO)."
+            }
         }
         if (v["TERMUX_PKG_DESCRIPTION"] == "TODO") out += "note: TERMUX_PKG_DESCRIPTION is TODO: it isn't in the source; ask the user for it rather than guessing."
         out += lintSteps(text, all)
