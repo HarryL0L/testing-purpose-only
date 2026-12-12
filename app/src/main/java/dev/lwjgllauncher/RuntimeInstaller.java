@@ -103,7 +103,8 @@ final class RuntimeInstaller {
         File dir = f.getParentFile();
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
         try (InputStream in = ctx.getAssets().open(asset); OutputStream out = new FileOutputStream(f)) {
-            copy(in, out, Long.MAX_VALUE);
+            byte[] buf = new byte[65536];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
         }
         return f;
     }
@@ -233,10 +234,7 @@ final class RuntimeInstaller {
         byte[] buf = new byte[65536];
         while (n > 0) {
             int r = in.read(buf, 0, (int) Math.min(buf.length, n));
-            if (r < 0) {
-                if (n == Long.MAX_VALUE) return;
-                throw new EOFException("archive ends early");
-            }
+            if (r < 0) throw new EOFException("archive ends early");
             out.write(buf, 0, r);
             n -= r;
         }

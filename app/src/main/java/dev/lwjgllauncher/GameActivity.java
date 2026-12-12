@@ -39,6 +39,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     private SurfaceView view;
     private boolean started;
     private boolean javaMode;
+    /** Why the Java test could not start; shown instead of the Java status. */
+    private String javaError;
     private String selfTestNote = "";
 
     /*
@@ -69,6 +71,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         @Override
         public void run() {
             if (started) overlay.setText(NativeBridge.status() + selfTestNote);
+            else if (javaError != null) overlay.setText(javaError);
             else if (javaMode) overlay.setText(new String(NativeBridge.javaStatus(), StandardCharsets.UTF_8));
             handler.postDelayed(this, 500);
         }
@@ -115,14 +118,16 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         overlay.setTypeface(android.graphics.Typeface.MONOSPACE);
         File home = Components.runtime(this, RuntimeInstaller.JDK21);
         if (!RuntimeInstaller.installed(this, RuntimeInstaller.JDK21)) {
-            overlay.setText("The Java runtime is not installed.");
+            javaError = "The Java runtime is not installed.";
+            Log.e("GameActivity", javaError);
             return;
         }
         File jar;
         try {
             jar = RuntimeInstaller.copyAsset(this, "javatest.jar", "tests/javatest.jar");
         } catch (Exception e) {
-            overlay.setText("Could not unpack the test jar: " + e);
+            javaError = "Could not unpack the test jar: " + e;
+            Log.e("GameActivity", javaError, e);
             return;
         }
         File crashDir = Components.jvmCrashDir(this);
