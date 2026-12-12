@@ -206,8 +206,11 @@ JNIEXPORT void JNICALL JNI(setSurface)(JNIEnv *env, jclass cls, jobject jsurface
              * the old one */
             double t0 = now_s();
             int ok = gl4all.SetSurfaceWindow(surface, win);
-            LOGI("window %s: %dx%d, %s in %.1f ms", win ? "attached" : "detached", w, h,
-                 ok ? "ok" : "FAILED", (now_s() - t0) * 1e3);
+            if (win)
+                LOGI("window attached: %dx%d, %s in %.1f ms", w, h, ok ? "ok" : "FAILED",
+                     (now_s() - t0) * 1e3);
+            else
+                LOGI("window detached: %s in %.1f ms", ok ? "ok" : "FAILED", (now_s() - t0) * 1e3);
             if (attached_window)
                 ANativeWindow_release(attached_window);
             attached_window = win; /* reference from ANativeWindow_fromSurface */

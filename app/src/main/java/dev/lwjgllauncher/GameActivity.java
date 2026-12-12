@@ -27,12 +27,38 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView overlay;
+    private SurfaceView view;
     private boolean started;
+    private String selfTestNote = "";
+
+    /*
+     * Window self-test: hides and shows the SurfaceView, which destroys its window
+     * and creates a new one, the same detach/reattach path as Home and return.
+     * The GL context must survive and rendering must continue in the new window.
+     * Cycle 1: hidden 6 s -> 11 s. Cycle 2: a quick 300 ms toggle at 16 s.
+     */
+    private static final long[][] SELF_TEST = {{6000, 5000}, {16000, 300}};
+
+    private void scheduleSelfTest() {
+        for (long[] step : SELF_TEST) {
+            final long hideAt = step[0], hiddenFor = step[1];
+            handler.postDelayed(() -> {
+                Log.i("GameActivity", "self-test: hiding the window for " + hiddenFor + " ms");
+                selfTestNote = "\nself-test: window hidden";
+                view.setVisibility(View.INVISIBLE);
+            }, hideAt);
+            handler.postDelayed(() -> {
+                Log.i("GameActivity", "self-test: showing the window again");
+                selfTestNote = "\nself-test: window shown again at " + (hideAt + hiddenFor) / 1000.0 + " s";
+                view.setVisibility(View.VISIBLE);
+            }, hideAt + hiddenFor);
+        }
+    }
 
     private final Runnable updateOverlay = new Runnable() {
         @Override
         public void run() {
-            if (started) overlay.setText(NativeBridge.status());
+            if (started) overlay.setText(NativeBridge.status() + selfTestNote);
             handler.postDelayed(this, 500);
         }
     };
@@ -43,7 +69,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         FrameLayout root = new FrameLayout(this);
-        SurfaceView view = new SurfaceView(this);
+        view = new SurfaceView(this);
         view.getHolder().addCallback(this);
         root.addView(view);
         overlay = new TextView(this);
@@ -65,6 +91,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         }
         NativeBridge.startTest(getIntent().getIntExtra(EXTRA_TEST, NativeBridge.TEST_CORE));
         started = true;
+        scheduleSelfTest();
     }
 
     @Override
@@ -114,7 +141,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
 
     @Override
     protected void onDestroy() {
-        handler.removeCallbacks(updateOverlay);
+        handler.removeCallbacksAndMessages(null); // overlay updates and pending self-test steps
         if (started) NativeBridge.stop();
         super.onDestroy();
         if (isFinishing()) {
