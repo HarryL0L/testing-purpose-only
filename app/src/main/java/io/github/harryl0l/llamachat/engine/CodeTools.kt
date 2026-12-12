@@ -54,6 +54,8 @@ class CodeTools(context: Context) {
         val dir = File(workspace, "uploads").apply { mkdirs() }
         val file = File(dir, name)
         var size = 0L
+        // copied and hashed in one pass: the file isn't read a second time for its SHA-256
+        val md = java.security.MessageDigest.getInstance("SHA-256")
         input.use { i -> file.outputStream().use { o ->
             val buf = ByteArray(1 shl 16)
             while (true) {
@@ -62,13 +64,23 @@ class CodeTools(context: Context) {
                 size += n
                 if (size > 1L shl 30) throw java.io.IOException("$name is over 1 GB")
                 o.write(buf, 0, n)
+                md.update(buf, 0, n)
             }
         } }
-        val sha = SourceArchive.sha256(file)
+        val sha = md.digest().joinToString("") { "%02x".format(it) }
         if (SourceArchive.isArchive(name)) {
             val rel = "src/" + SourceArchive.baseName(name)
-            val dest = File(workspace, rel).apply { deleteRecursively() }
-            val r = SourceArchive.extract(file, dest)
+            val dest = File(workspace, rel)
+            // the same archive again (a retry): its unpacked tree is reused, not decompressed again
+            val mark = File(dir, "$name.unpacked")
+            val known = mark.takeIf { it.isFile }?.readLines()
+            val r = if (known != null && known.size == 2 && known[0] == sha && dest.isDirectory) {
+                SourceArchive.Result(known[1].toIntOrNull() ?: 0, 0, 0, false)
+            } else {
+                mark.delete()
+                dest.deleteRecursively()
+                SourceArchive.extract(file, dest).also { if (!it.truncated) mark.writeText("$sha\n${it.files}") }
+            }
             val root = ProjectScanner.projectRoot(dest)
             val ready = termux.ensure()
             val f = ProjectScanner.scan(root, name, sha, "", if (ready) termux.lists else null, root.relativeTo(workspace).path)
