@@ -6,7 +6,7 @@ against Android's own C library (Bionic) like any other app library.
 
 | Runtime | For Minecraft | Status |
 |---------|---------------|--------|
-| JDK 21  | 1.20.5 and later, also runs 1.17 to 1.20.4 | arm64 builds and runs (see below) |
+| JDK 21  | 1.20.5 and later, also runs 1.17 to 1.20.4 | arm64 runs on a phone; 32-bit ARM runs under emulation (see below) |
 | JDK 17  | 1.17 to 1.20.4 | next |
 | JDK 8   | 1.7 to 1.16 | later |
 | JDK 25  | if a future version needs it | later |
@@ -14,7 +14,7 @@ against Android's own C library (Bionic) like any other app library.
 ## Building
 
 ```
-scripts/jdk/build-jdk.sh arm64 build-jdk
+scripts/jdk/build-jdk.sh arm64 build-jdk   # or: arm (32-bit, armeabi-v7a)
 ```
 
 The script:
@@ -31,11 +31,11 @@ The script:
 3. configures a headless, release, server-VM build with clang from the NDK.
    It targets API 26 and bundles zlib, libpng, freetype, harfbuzz and the rest.
 4. runs `make images`, then `jlink`s a runtime. The result is
-   `jdk21-android-<arch>.tar.xz`: 76 MB unpacked, 46 MB packed for arm64.
+   `jdk21-android-<arch>.tar.xz`: 76 MB unpacked, 46 MB packed for arm64; 60 MB and 45 MB for arm.
 
 GitHub Actions runs it too (`.github/workflows/jdk.yml`). It runs when
 `scripts/jdk/` changes, or by hand (Actions → jdk → Run workflow), and
-uploads the `jdk21-android-arm64` artifact. The result is cached until the
+uploads the `jdk21-android-arm64` and `jdk21-android-arm` artifacts. The result is cached until the
 script or patches change.
 
 It needs a boot JDK 21 (`BOOT_JDK`) and the NDK (`ANDROID_NDK_HOME`, or the
@@ -52,7 +52,10 @@ newest under `$ANDROID_HOME/ndk`). A full build takes about an hour on 4 cores.
 | `jni_util_md.c` | no `__xpg_strerror_r`: wraps Bionic's GNU `strerror_r` |
 | `EncodingSupport_md.c`, `utf_util.c` | no `iconv` before API 28. The platform encoding is UTF-8 anyway |
 | `net_util_md.h` | needs `<netinet/in.h>` for `sockaddr_in` |
-| `flags-cflags.m4` | Android's linker ignores `DT_RPATH`: link with `DT_RUNPATH` instead |
+| `flags-cflags.m4` | Android's linker ignores `DT_RPATH`: link with `DT_RUNPATH` instead. Keeps `$ORIGIN` on 32-bit ARM. Adds the ARM flags for clang (`-DARM -fsigned-char -mfloat-abi=softfp`), which upstream only sets for gcc |
+| `linux_arm_32.S` | written in the old divided assembly syntax; clang only takes unified syntax |
+| `os_linux_arm.cpp` | no `<fpu_control.h>`; inline assembly without `%r0`. `current_stack_pointer` reads `sp` through an asm operand: with clang, the local register variable returned garbage, and the VM failed with `StackOverflowError` while starting |
+| `icache_arm.cpp`, `UnixNativeDispatcher.c` | casts for clang; Bionic already defines `__uint32_t` and friends |
 
 Configure has no switch to leave out the Serviceability Agent, which needs
 glibc's core-file structures. The script turns it off in `spec.gmk` instead.
@@ -83,6 +86,13 @@ A test program also passed:
 
 Starting a child process can't be tested under qemu, because qemu can't exec a
 second arm64 binary. That one needs a device.
+
+The 32-bit ARM runtime (built with `--with-abi-profile=arm-vfp-sflt`) was
+tested the same way with `qemu-arm-static`. There is no 32-bit emulator image
+for API 26 or later, so it used Android 7.0's (API 24). For that test only,
+a small preloaded library stubbed the API 26 functions it lacks (`shm*` and
+`nl_langinfo`). `java -version` and the same test program passed, except the
+child process and HTTPS, which need a device.
 
 ## In the launcher
 

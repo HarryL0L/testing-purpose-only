@@ -193,10 +193,10 @@ index ac60d6aa9..9b864c518 100644
  	.size _ZN10JavaThread25aarch64_get_thread_helperEv, .-_ZN10JavaThread25aarch64_get_thread_helperEv
 +#endif // __ANDROID__
 diff --git a/src/hotspot/os_cpu/linux_arm/linux_arm_32.S b/src/hotspot/os_cpu/linux_arm/linux_arm_32.S
-index eb560d8f0..c8be2aaac 100644
+index eb560d8f0..d0a14008d 100644
 --- a/src/hotspot/os_cpu/linux_arm/linux_arm_32.S
 +++ b/src/hotspot/os_cpu/linux_arm/linux_arm_32.S
-@@ -22,6 +22,11 @@
+@@ -22,14 +22,19 @@
  #
  
  
@@ -208,6 +208,16 @@ index eb560d8f0..c8be2aaac 100644
          # NOTE WELL!  The _Copy functions are called directly
  	# from server-compiler-generated code via CallLeafNoFP,
  	# which means that they *must* either not use floating
+ 	# point or use it in the same manner as does the server
+ 	# compiler.
+ 
+-        .globl _Copy_conjoint_bytes
+-	.type _Copy_conjoint_bytes, %function
++        # (_Copy_conjoint_bytes was declared here but never defined or used: LLVM's
++        # assembler would turn it into an undefined symbol of libjvm.so.)
+         .globl _Copy_arrayof_conjoint_bytes
+ 	.type _Copy_arrayof_conjoint_bytes, %function
+ 	.globl _Copy_disjoint_words
 @@ -88,7 +93,7 @@ dw_f2b_loop_32:
          stmia to!, {r3 - r9, ip}
          bgt     dw_f2b_loop_32
@@ -329,7 +339,7 @@ index eb560d8f0..c8be2aaac 100644
          cmp     r2, #16
  	blt	cl_b2f_copy_8
 diff --git a/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp b/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
-index 3726aca8a..ec45de04d 100644
+index 3726aca8a..2bbaf9689 100644
 --- a/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
 +++ b/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
 @@ -72,7 +72,9 @@
@@ -342,7 +352,23 @@ index 3726aca8a..ec45de04d 100644
  # include <asm/ptrace.h>
  
  #define SPELL_REG_SP  "sp"
-@@ -433,8 +435,8 @@ void os::setup_fpu() {
+@@ -90,8 +92,15 @@ enum {
+ #endif
+ 
+ address os::current_stack_pointer() {
++#ifdef __clang__
++  // clang reads a local register variable reliably only as an asm operand
++  address sp;
++  __asm__ volatile ("mov %0, sp" : "=r" (sp));
++  return sp;
++#else
+   register address sp __asm__ (SPELL_REG_SP);
+   return sp;
++#endif
+ }
+ 
+ char* os::non_memory_address_word() {
+@@ -433,8 +442,8 @@ void os::setup_fpu() {
  #if !defined(__SOFTFP__) && defined(__VFP_FP__)
    // Turn on IEEE-754 compliant VFP mode
    __asm__ volatile (
