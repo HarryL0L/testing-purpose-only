@@ -13,10 +13,14 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /** Launcher home screen (main process): device info, component status, test launchers. */
 public class LauncherActivity extends Activity {
+    private static final int REQUEST_STORAGE = 1;
+
     private LinearLayout column;
+    private volatile String lastLog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -28,6 +32,15 @@ public class LauncherActivity extends Activity {
         column.setPadding(pad, pad, pad, pad);
         scroll.addView(column);
         setContentView(scroll);
+        // Android 8-9: logs go to Download/ only with the storage permission (asked once)
+        if (savedInstanceState == null && LogExporter.needsPermission(this)) {
+            requestPermissions(new String[] {android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_STORAGE);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        render();
     }
 
     @Override
@@ -63,6 +76,33 @@ public class LauncherActivity extends Activity {
         button(getString(R.string.test_core), gl4all, v -> startGame(NativeBridge.TEST_CORE));
         button(getString(R.string.test_compat), gl4all, v -> startGame(NativeBridge.TEST_COMPAT));
         button(getString(R.string.launch_game), false, null);
+
+        section("Logs");
+        line("Saved to Download/" + LogExporter.FOLDER + "/ when a test ends, or with the button"
+                + " (e.g. after a crash)."
+                + (LogExporter.needsPermission(this)
+                        ? " Storage permission not granted: saved under Android/data/"
+                                + getPackageName() + "/files/logs/ instead."
+                        : ""));
+        if (lastLog != null) line("Last saved: " + lastLog);
+        button("Save logs now", true, v -> saveLogs());
+    }
+
+    private void saveLogs() {
+        new Thread(() -> {
+            String msg;
+            try {
+                lastLog = LogExporter.save(this, "saved from the launcher");
+                msg = "Log saved: " + lastLog;
+            } catch (Exception e) {
+                msg = "Could not save the log: " + e.getMessage();
+            }
+            String text = msg;
+            runOnUiThread(() -> {
+                Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+                render();
+            });
+        }, "save-logs").start();
     }
 
     private void startGame(int test) {

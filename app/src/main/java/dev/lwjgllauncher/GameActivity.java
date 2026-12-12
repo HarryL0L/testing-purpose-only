@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -117,6 +118,13 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         if (started) NativeBridge.stop();
         super.onDestroy();
         if (isFinishing()) {
+            // Save this session's log before the process goes away.
+            try {
+                String where = LogExporter.save(this, "test " + getIntent().getIntExtra(EXTRA_TEST, 0) + " ended");
+                Log.i("GameActivity", "log saved to " + where);
+            } catch (Exception e) {
+                Log.e("GameActivity", "could not save the log", e);
+            }
             // One game per process: the next launch starts a fresh :game process.
             Process.killProcess(Process.myPid());
         }

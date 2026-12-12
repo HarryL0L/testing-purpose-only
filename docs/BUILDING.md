@@ -87,4 +87,17 @@ Things to check in each test:
 3. Press **Back**: the `:game` process exits (`adb shell pidof dev.lwjgllauncher:game`
    prints nothing), and the next test starts in a fresh process.
 
-To send results, include the overlay text and `adb logcat -s gamebridge GL4ALL`.
+## Logs without adb
+
+The app saves its own log (both processes: launcher, `gamebridge`, `GL4ALL`, crash
+lines, with a device-info header) as a text file in **Download/LWJGL-Launcher/**:
+
+- automatically each time you leave a test with Back;
+- with **Save logs now** on the launcher, e.g. after the game process crashed
+  (Android keeps the lines in its log buffer for a while).
+
+Android 10 and newer need no permission. On Android 8 and 9 the launcher asks for the
+storage permission once; without it, logs go to
+`Android/data/dev.lwjgllauncher/files/logs/`.
+
+To send results, include the overlay text and the newest log file.

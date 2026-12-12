@@ -3,6 +3,11 @@
 
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 
+    <!-- Only to save logs into Download/ on Android 8-9; 10+ uses MediaStore. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
