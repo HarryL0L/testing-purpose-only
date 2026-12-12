@@ -43,6 +43,37 @@ public class JavaTest {
         }
     }
 
+    /** Checks Math against known values (to 1e-15 relative); null if all match. */
+    private static String mathRound(double one) {
+        double[][] cases = {
+                {Math.sqrt(2 * one), 1.4142135623730951},
+                {Math.sin(one), 0.8414709848078965},
+                {Math.cos(one), 0.5403023058681398},
+                {Math.tan(one), 1.5574077246549023},
+                {Math.log(2 * one), 0.6931471805599453},
+                {Math.log10(1000 * one), 3.0},
+                {Math.exp(one), 2.718281828459045},
+                {Math.pow(2 * one, 0.5), 1.4142135623730951},
+                {Math.abs(-1.5 * one), 1.5},
+                {(double) (float) Math.sqrt(9 * one), 3.0},
+        };
+        String[] names = {"sqrt(2)", "sin(1)", "cos(1)", "tan(1)", "log(2)", "log10(1000)", "exp(1)",
+                "pow(2, 0.5)", "abs(-1.5)", "(float) sqrt(9)"};
+        for (int i = 0; i < cases.length; i++) {
+            double got = cases[i][0], want = cases[i][1];
+            double diff = got > want ? got - want : want - got; // no Math here: it is under test
+            if (!(diff <= want * 1e-15))
+                return "Math." + names[i] + " = " + got + ", expected " + want;
+        }
+        return null;
+    }
+
+    private static double mathSum(int i) {
+        double x = i * 1e-5;
+        return Math.sqrt(x) + Math.sin(x) + Math.cos(x) + Math.tan(x) + Math.log(x + 1) + Math.log10(x + 1)
+                + Math.exp(x) + Math.pow(x, 0.5) + Math.abs(-x) + (mathRound(1) == null ? 0 : 1);
+    }
+
     private static String ms(long t0) {
         return String.format(" (%.0f ms)", (System.nanoTime() - t0) / 1e6);
     }
@@ -81,6 +112,21 @@ public class JavaTest {
             ex.shutdown();
             double s = (System.nanoTime() - t0) / 1e9;
             return String.format("4 x 50M iterations, %.0f M/s, result %x", 200 / s, sum);
+        });
+
+        check("floating point", () -> {
+            // Interpreted first, then again once the JIT has compiled mathRound: the two
+            // paths pass doubles differently on 32-bit ARM.
+            String first = mathRound(1);
+            double sink = 0;
+            for (int i = 0; i < 200_000; i++) sink += mathSum(i);
+            String jit = mathRound(1);
+            if (first != null) throw new IllegalStateException("interpreted: " + first);
+            if (jit != null) throw new IllegalStateException("compiled: " + jit);
+            String f = String.format("%.3f", 1.5);
+            if (!"1.500".equals(f)) throw new IllegalStateException("String.format(\"%.3f\", 1.5) = " + f);
+            return "Math.sqrt/sin/cos/tan/log/log10/exp/pow/abs, interpreted and compiled; format " + f
+                    + (sink == 0 ? "" : "");
         });
 
         check("zip", () -> {

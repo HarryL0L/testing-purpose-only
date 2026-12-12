@@ -52,9 +52,10 @@ newest under `$ANDROID_HOME/ndk`). A full build takes about an hour on 4 cores.
 | `jni_util_md.c` | no `__xpg_strerror_r`: wraps Bionic's GNU `strerror_r` |
 | `EncodingSupport_md.c`, `utf_util.c` | no `iconv` before API 28. The platform encoding is UTF-8 anyway |
 | `net_util_md.h` | needs `<netinet/in.h>` for `sockaddr_in` |
-| `flags-cflags.m4` | Android's linker ignores `DT_RPATH`: link with `DT_RUNPATH` instead. Keeps `$ORIGIN` on 32-bit ARM. Adds the ARM flags for clang (`-DARM -fsigned-char -mfloat-abi=softfp`), which upstream only sets for gcc |
+| `flags-cflags.m4` | Android's linker ignores `DT_RPATH`: link with `DT_RUNPATH` instead. Keeps `$ORIGIN` on 32-bit ARM, without `-z origin`: Android expands `$ORIGIN` anyway, and before Android 9 its linker warns about the flag for every library it loads. Adds the ARM flags for clang (`-DARM -fsigned-char -mfloat-abi=softfp`), which upstream only sets for gcc |
 | `linux_arm_32.S` | written in the old divided assembly syntax; clang only takes unified syntax |
 | `os_linux_arm.cpp` | no `<fpu_control.h>`; inline assembly without `%r0`. `current_stack_pointer` reads `sp` through an asm operand: with clang, the local register variable returned garbage, and the VM failed with `StackOverflowError` while starting |
+| `templateInterpreterGenerator_arm.cpp` | in `arm-vfp-sflt` mode (VFP instructions, doubles passed in core registers, as Android's armeabi-v7a does), the interpreter's `Math` entries returned `sqrt`/`abs` in D0 and passed D0 to `sin`/`cos`/`log`/`pow`. Both belong in R0:R1. `Math.sqrt(2)` came out as 1.5e-313 and `String.format("%.3f", x)` as `0.000`. Upstream only builds hard-float on ARM Linux |
 | `icache_arm.cpp`, `UnixNativeDispatcher.c` | casts for clang; Bionic already defines `__uint32_t` and friends |
 
 Configure has no switch to leave out the Serviceability Agent, which needs
@@ -148,6 +149,8 @@ finishes first. Rerun the android workflow after the jdk workflow is done.
 `app/src/javatest/JavaTest.java` (built into `assets/javatest.jar`, Java 8
 bytecode) is the self-test. It checks:
 - threads with JIT;
+- floating point: `Math` against known values, interpreted and JIT-compiled,
+  and `String.format("%.3f")`;
 - zip;
 - garbage collection;
 - files;
