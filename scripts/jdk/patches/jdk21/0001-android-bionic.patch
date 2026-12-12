@@ -1,0 +1,135 @@
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index 5ae41609b..1b76f48eb 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -591,6 +591,10 @@ void os::init_system_properties_values() {
+ 
+ void os::Linux::libpthread_init() {
+   // Save glibc and pthread version strings.
++#if defined(__ANDROID__)
++  os::Linux::set_libc_version("bionic");
++  os::Linux::set_libpthread_version("bionic");
++#else
+ #if !defined(_CS_GNU_LIBC_VERSION) || \
+     !defined(_CS_GNU_LIBPTHREAD_VERSION)
+   #error "glibc too old (< 2.3.2)"
+@@ -614,6 +618,7 @@ void os::Linux::libpthread_init() {
+   confstr(_CS_GNU_LIBPTHREAD_VERSION, str, n);
+   os::Linux::set_libpthread_version(str);
+ #endif
++#endif // __ANDROID__
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////
+@@ -1904,10 +1909,14 @@ const char* os::Linux::dll_path(void* lib) {
+   const char* l_path = nullptr;
+   assert(lib != nullptr, "dll_path parameter must not be null");
+ 
++#ifdef __ANDROID__
++  (void)lmap;
++#else
+   int res_dli = ::dlinfo(lib, RTLD_DI_LINKMAP, &lmap);
+   if (res_dli == 0) {
+     l_path = lmap->l_name;
+   }
++#endif
+   return l_path;
+ }
+ 
+@@ -5452,7 +5461,15 @@ bool os::is_thread_cpu_time_supported() {
+ // Linux doesn't yet have a (official) notion of processor sets,
+ // so just return the system wide load average.
+ int os::loadavg(double loadavg[], int nelem) {
++#if defined(__ANDROID__) && __ANDROID_API__ < 29
++  struct sysinfo si;
++  if (nelem < 0 || ::sysinfo(&si) != 0) return -1;
++  int n = nelem < 3 ? nelem : 3;
++  for (int i = 0; i < n; i++) loadavg[i] = si.loads[i] / (double)(1 << SI_LOAD_SHIFT);
++  return n;
++#else
+   return ::getloadavg(loadavg, nelem);
++#endif
+ }
+ 
+ // Get the default path to the core file
+diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.cpp
+index 7d1397120..5140c3ead 100644
+--- a/src/hotspot/os/posix/os_posix.cpp
++++ b/src/hotspot/os/posix/os_posix.cpp
+@@ -1956,7 +1956,19 @@ int os::fork_and_exec(const char* cmd) {
+   // Note: cast is needed because posix_spawn() requires - for compatibility with ancient
+   // C-code - a non-const argv/envp pointer array. But it is fine to hand in literal
+   // strings and just cast the constness away. See also ProcessImpl_md.c.
++#if defined(__ANDROID__) && __ANDROID_API__ < 28
++  // Android: no posix_spawn before API 28, and the shell is /system/bin/sh.
++  int rc = 0;
++  pid = ::vfork();
++  if (pid == 0) {
++    ::execve("/system/bin/sh", (char* const*) argv, env);
++    ::_exit(127);
++  } else if (pid < 0) {
++    rc = errno;
++  }
++#else
+   int rc = ::posix_spawn(&pid, "/bin/sh", nullptr, nullptr, (char**) argv, env);
++#endif
+   if (rc == 0) {
+     int status;
+     // Wait for the child process to exit.  This returns immediately if
+diff --git a/src/hotspot/share/utilities/elfFile.hpp b/src/hotspot/share/utilities/elfFile.hpp
+index 579837ebf..0c3c22946 100644
+--- a/src/hotspot/share/utilities/elfFile.hpp
++++ b/src/hotspot/share/utilities/elfFile.hpp
+@@ -31,6 +31,18 @@
+ #include <sys/exec_elf.h>
+ #else
+ #include <elf.h>
++#ifdef __ANDROID__
++// Bionic's <elf.h> (linux/elf.h) defines ELFxx_ST_* in terms of ELF_ST_*, which
++// HotSpot redefines below in terms of ELFxx_ST_*: define them directly instead.
++#undef ELF32_ST_TYPE
++#undef ELF64_ST_TYPE
++#undef ELF32_ST_BIND
++#undef ELF64_ST_BIND
++#define ELF32_ST_TYPE(i) ((i) & 0xf)
++#define ELF64_ST_TYPE(i) ((i) & 0xf)
++#define ELF32_ST_BIND(i) ((i) >> 4)
++#define ELF64_ST_BIND(i) ((i) >> 4)
++#endif
+ #endif
+ #include <stdio.h>
+ 
+diff --git a/src/java.base/unix/native/libjava/ProcessImpl_md.c b/src/java.base/unix/native/libjava/ProcessImpl_md.c
+index 546107ab2..54e593a71 100644
+--- a/src/java.base/unix/native/libjava/ProcessImpl_md.c
++++ b/src/java.base/unix/native/libjava/ProcessImpl_md.c
+@@ -583,7 +583,17 @@ spawnChild(JNIEnv *env, jobject process, ChildStuff *c, const char *helperpath)
+         }
+     }
+ 
++#if defined(__ANDROID__) && __ANDROID_API__ < 28
++    /* No posix_spawn before Android 9: start the helper with vfork + execve. */
++    resultPid = vfork();
++    if (resultPid == 0) {
++        execve(helperpath, (char * const *) hlpargs, environ);
++        _exit(-1);
++    }
++    rval = resultPid < 0 ? errno : 0;
++#else
+     rval = posix_spawn(&resultPid, helperpath, 0, 0, (char * const *) hlpargs, environ);
++#endif
+ 
+     if (rval != 0) {
+         return -1;
+diff --git a/src/java.base/unix/native/libnet/net_util_md.h b/src/java.base/unix/native/libnet/net_util_md.h
+index 902cf9673..93d425e86 100644
+--- a/src/java.base/unix/native/libnet/net_util_md.h
++++ b/src/java.base/unix/native/libnet/net_util_md.h
+@@ -29,6 +29,7 @@
+ #include <netdb.h>
+ #include <poll.h>
+ #include <sys/socket.h>
++#include <netinet/in.h>
+ 
+ /************************************************************************
+  * Macros and constants
