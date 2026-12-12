@@ -55,7 +55,7 @@ jobs:
       - name: Build APKs
         run: ./gradlew --no-daemon --console=plain assembleDebug assembleRelease
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: lwjgl-launcher-apks
           path: app/build/outputs/apk/**/*.apk
