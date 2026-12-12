@@ -46,7 +46,7 @@ newest under `$ANDROID_HOME/ndk`). A full build takes about an hour on 4 cores.
 | Where | Why |
 |-------|-----|
 | `elfFile.hpp` | Bionic's `<elf.h>` defines `ELF64_ST_TYPE` via `ELF_ST_TYPE`, which HotSpot redefines the other way round |
-| `os_linux.cpp` | no glibc version strings; no `dlinfo`; `getloadavg` only from API 29 (uses `sysinfo`) |
+| `os_linux.cpp` | no glibc version strings; no `dlinfo`; `getloadavg` only from API 29 (uses `sysinfo`). If `sched_getcpu` fails, as it does on a Samsung Galaxy J7 Prime (Exynos 7870, 32-bit kernel), it reports CPU 0 instead of refusing to start |
 | `os_posix.cpp`, `ProcessImpl_md.c` | `posix_spawn` only from API 28: use `vfork` + `execve`; the shell is `/system/bin/sh` |
 | `javaThread_linux_aarch64.hpp`, `threadLS_linux_aarch64.S`, `macroAssembler_aarch64.cpp` | no ELF TLS before API 29, so `thread_local` is emulated and the assembly helper that reads `Thread::_thr_current` cannot link. On Android it is a plain C++ call instead, as on macOS |
 | `jni_util_md.c` | no `__xpg_strerror_r`: wraps Bionic's GNU `strerror_r` |
@@ -116,8 +116,17 @@ finishes first. Rerun the android workflow after the jdk workflow is done.
 
   `/proc/self/exe` is `app_process`, so JLI finds the runtime from
   `libjli.so`'s own path instead.
-- **Output:** fds 1 and 2 are redirected into a pipe. Each line goes to logcat
-  (tag `java`) and to the newest-40-lines buffer on screen.
+- **Output:** fds 1 and 2 are redirected into `<cache>/jvm-crash/java-output.txt`.
+  A thread follows the file and sends each line to logcat (tag `java`) and to the
+  newest-40-lines buffer on screen. It's a file, not a pipe, because a VM that
+  fails to start prints why and then calls `_exit()` straight away. A pipe would
+  lose whatever the reader hadn't read yet. "Save logs now" adds the file's end
+  to the saved log.
+- **No restart loop:** when Java ends the process, Android recreates the
+  activity with the same intent in a new process. The launcher puts its launch
+  time in that intent. An output file newer than that time means Java already
+  ran for this launch, so the screen shows its output instead of starting Java
+  again. 0.2.3 looped like this on a phone whose kernel failed `getcpu`.
 - **Options:**
   - `-Xrs`: ART's signal catcher owns SIGQUIT;
   - `-Djava.io.tmpdir`, `-Duser.home` and `-Duser.timezone`: Android has no

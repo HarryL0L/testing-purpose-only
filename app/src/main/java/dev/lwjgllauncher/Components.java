@@ -33,6 +33,11 @@ final class Components {
         return new File(ctx.getCacheDir(), "jvm-crash");
     }
 
+    /** Java's stdout and stderr from the last run; see GameActivity and LogExporter. */
+    static File javaOutput(Context ctx) {
+        return new File(jvmCrashDir(ctx), "java-output.txt");
+    }
+
     /** GL4ALL's persistent shader cache. */
     static File shaderCacheDir(Context ctx) {
         return new File(ctx.getCacheDir(), "gl4all");

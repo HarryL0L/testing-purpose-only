@@ -8,10 +8,14 @@
  * app_process here, so the executable-based lookup fails first, as expected).
  *
  * stdout and stderr have no reader in an Android app: both are redirected into a
- * pipe, whose lines go to logcat (tag "java") and to a buffer shown on screen. */
+ * file, and a thread follows that file, passing its lines to logcat (tag "java") and
+ * to a buffer shown on screen. A file rather than a pipe: when the VM fails to start
+ * it prints why and calls _exit() at once, and a pipe would lose what the reader had
+ * not read yet. The file keeps everything, also for the next process to show. */
 #include <android/log.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -61,13 +65,21 @@ static void add_line(const char *s)
     pthread_mutex_unlock(&out_lock);
 }
 
+/* Follows the output file forever (the process ends with the game). */
 static void *stdio_reader(void *arg)
 {
     int fd = (int)(intptr_t)arg;
     char buf[4096], line[1024];
     size_t len = 0;
     ssize_t n;
-    while ((n = read(fd, buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR)) {
+    for (;;) {
+        n = read(fd, buf, sizeof(buf));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            usleep(50000);
+            continue;
+        }
         for (ssize_t i = 0; i < n; i++) {
             if (buf[i] == '\n' || len == sizeof(line) - 1) {
                 line[len] = 0;
@@ -80,27 +92,31 @@ static void *stdio_reader(void *arg)
                 line[len++] = buf[i];
         }
     }
-    if (len) {
-        line[len] = 0;
-        add_line(line);
-    }
     return NULL;
 }
 
-/* Redirects fds 1 and 2 into a pipe read by stdio_reader. Once per process. */
-static void redirect_stdio(void)
+/* Redirects fds 1 and 2 into the file at path, followed by stdio_reader. Once per
+ * process. */
+static void redirect_stdio(const char *path)
 {
     static int done;
-    int p[2];
     pthread_t t;
-    if (done || pipe(p) != 0)
+    if (done)
         return;
+    int w = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600);
+    int r = w < 0 ? -1 : open(path, O_RDONLY | O_CLOEXEC);
+    if (r < 0) {
+        LOGE("cannot open %s: %s", path, strerror(errno));
+        if (w >= 0)
+            close(w);
+        return;
+    }
     setvbuf(stdout, NULL, _IOLBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
-    dup2(p[1], STDOUT_FILENO);
-    dup2(p[1], STDERR_FILENO);
-    close(p[1]);
-    if (pthread_create(&t, NULL, stdio_reader, (void *)(intptr_t)p[0]) == 0)
+    dup2(w, STDOUT_FILENO);
+    dup2(w, STDERR_FILENO);
+    close(w);
+    if (pthread_create(&t, NULL, stdio_reader, (void *)(intptr_t)r) == 0)
         pthread_detach(t);
     done = 1;
 }
@@ -121,7 +137,8 @@ struct launch {
 
 static void log_exit(void)
 {
-    /* System.exit() or a launcher error ends the whole process through exit(). */
+    /* System.exit() or a launcher error ends the whole process through exit(); a VM
+     * that fails to start uses _exit(), which skips this. */
     LOGI("process exiting (System.exit or a launcher error)");
 }
 
@@ -170,7 +187,7 @@ static char *dup_jstring(JNIEnv *env, jstring s)
 }
 
 JNIEXPORT void JNICALL JNI(startJava)(JNIEnv *env, jclass cls, jstring jhome, jstring jworkdir,
-                                      jobjectArray jargs)
+                                      jobjectArray jargs, jstring joutput)
 {
     static int started;
     if (started) /* HotSpot cannot be created twice in one process */
@@ -189,7 +206,9 @@ JNIEXPORT void JNICALL JNI(startJava)(JNIEnv *env, jclass cls, jstring jhome, js
         (*env)->DeleteLocalRef(env, s);
     }
 
-    redirect_stdio();
+    char *output = dup_jstring(env, joutput);
+    redirect_stdio(output);
+    free(output);
     set_state("starting");
     pthread_attr_t attr;
     pthread_attr_init(&attr);

@@ -116,7 +116,8 @@ public class LauncherActivity extends Activity {
     /** Unpacks the runtime first if needed (once per APK), then runs the self-test jar. */
     private void runJavaTest() {
         if (RuntimeInstaller.installed(this, RuntimeInstaller.JDK21)) {
-            startActivity(new Intent(this, GameActivity.class).putExtra(GameActivity.EXTRA_JAVA_TEST, true));
+            startActivity(new Intent(this, GameActivity.class).putExtra(GameActivity.EXTRA_JAVA_TEST, true)
+                    .putExtra(GameActivity.EXTRA_LAUNCHED_AT, System.currentTimeMillis()));
             return;
         }
         installing = true;

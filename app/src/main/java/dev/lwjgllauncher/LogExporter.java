@@ -103,8 +103,31 @@ final class LogExporter {
         return sb.toString();
     }
 
-    /** HotSpot crash reports (hs_err_pid*.log) from the last day, newest first, at most 3. */
+    /** The last {@code lines} lines of a text file, from at most its last 64 KB. */
+    static String tail(File f, int lines) {
+        try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r")) {
+            long start = Math.max(0, r.length() - 65536);
+            byte[] b = new byte[(int) (r.length() - start)];
+            r.seek(start);
+            r.readFully(b);
+            String[] all = new String(b, StandardCharsets.UTF_8).split("\n", -1);
+            int from = Math.max(0, all.length - 1 - lines);
+            return String.join("\n", java.util.Arrays.asList(all).subList(from, all.length));
+        } catch (IOException e) {
+            return "(could not read " + f + ": " + e + ")";
+        }
+    }
+
+    /** Java's output of the last run (its end), then HotSpot crash reports. */
     private static String jvmCrashReports(Context ctx) {
+        File out = Components.javaOutput(ctx);
+        String output = out.isFile() ? "\n==== Java output, last run (" + new Date(out.lastModified())
+                + ") ====\n" + tail(out, 300) : "";
+        return output + hsErrReports(ctx);
+    }
+
+    /** HotSpot crash reports (hs_err_pid*.log) from the last day, newest first, at most 3. */
+    private static String hsErrReports(Context ctx) {
         File[] files = Components.jvmCrashDir(ctx).listFiles((d, n) -> n.startsWith("hs_err"));
         if (files == null || files.length == 0) return "";
         java.util.Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));

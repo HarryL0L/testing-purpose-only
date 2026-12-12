@@ -33,6 +33,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     static final String EXTRA_TEST = "test";
     /** Run the Java runtime self-test (assets/javatest.jar) instead of a GL test. */
     static final String EXTRA_JAVA_TEST = "java_test";
+    /** When the launcher asked for this run (System.currentTimeMillis). */
+    static final String EXTRA_LAUNCHED_AT = "launched_at";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView overlay;
@@ -132,6 +134,18 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         }
         File crashDir = Components.jvmCrashDir(this);
         crashDir.mkdirs();
+        // When Java ends the process (the VM failing to start, or System.exit), Android
+        // recreates this activity with the same intent in a new process. Starting again
+        // would loop forever. An output file written since the launcher asked for this
+        // run means that happened: show that output instead.
+        File output = Components.javaOutput(this);
+        long launchedAt = getIntent().getLongExtra(EXTRA_LAUNCHED_AT, 0);
+        if (output.isFile() && output.lastModified() >= launchedAt) {
+            javaError = "Java ended the app process, so it was not started again. Its output:\n"
+                    + LogExporter.tail(output, 40);
+            Log.e("GameActivity", javaError);
+            return;
+        }
         List<String> args = new ArrayList<>();
         // Android has no /tmp, no TZ, and no SIGQUIT for HotSpot (ART's signal catcher owns it).
         args.add("-Xrs");
@@ -145,7 +159,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         args.add(jar.getAbsolutePath());
         args.add("JavaTest");
         Log.i("GameActivity", "starting Java: " + home + " " + String.join(" ", args));
-        NativeBridge.startJava(home.getAbsolutePath(), getFilesDir().getAbsolutePath(), args.toArray(new String[0]));
+        NativeBridge.startJava(home.getAbsolutePath(), getFilesDir().getAbsolutePath(), args.toArray(new String[0]),
+                output.getAbsolutePath());
     }
 
     @Override
