@@ -116,6 +116,12 @@ finishes first. Rerun the android workflow after the jdk workflow is done.
     `jspawnhelper` executable;
   - `-XX:ErrorFile=<cache>/jvm-crash/hs_err_pid%p.log`: "Save logs now" adds
     these crash reports to the saved log.
+- **Heap pointer tagging is off** (`android:allowNativeHeapPointerTagging="false"`).
+  From Android 11, `malloc` tags the top byte of pointers. HotSpot on aarch64
+  keeps pointers in compiled code as 48-bit immediates, so a tagged pointer
+  comes back without its tag, and `free` aborts with "Pointer tag ... was
+  truncated". The first device test crashed this way, in
+  `InlineCacheBuffer::update_inline_caches` at a safepoint.
 - **Exiting:** `System.exit` ends the whole `:game` process, as the stock
   launcher would. Games call it on quit, so this needs handling before games
   run.
