@@ -1,0 +1,36 @@
+GL4ALL third-party notices
+==========================
+
+GL4ALL itself (everything outside third_party/ and the generated files listed
+below) is licensed under the GNU LGPL, version 3 or later: COPYING.LESSER and
+COPYING. The components below keep their own licenses.
+
+SPIRV-Cross (third_party/SPIRV-Cross; compiled into the GL4ALL libraries)
+  Copyright 2015-2021 Arm Limited; Copyright 2019-2021 Hans-Kristian Arntzen
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+  License texts: third_party/SPIRV-Cross/LICENSE (Apache-2.0), LICENSES/MIT.txt
+  Modified by GL4ALL: spirv_glsl.cpp (OpImageQuerySizeLod for 1D array emulation),
+  see third_party/khronos/VERSIONS.
+  spirv.hpp: Copyright 2014-2024 The Khronos Group Inc., Khronos free-use license
+  (LICENSES/LicenseRef-KhronosFreeUse.txt).
+  GLSL.std.450.h: Copyright 2014-2016,2021 The Khronos Group Inc., MIT.
+
+Khronos OpenGL / EGL registry (third_party/khronos)
+  gl.xml, egl.xml, glx.xml: Copyright 2013-2026 The Khronos Group Inc., Apache-2.0.
+  GL4ALL's generated sources (gl4a_es_table, gl4a_entry, gl4a_procs, gl4a_dispatch,
+  gl4a_dlist, gl4a_enum_names, gl4a_compat_enums, gl4a_compat_protos,
+  gl4a_ext_cmds) are derived from gl.xml.
+  Headers (GL, GLES2, GLES3, EGL, KHR): Copyright The Khronos Group Inc., MIT.
+  License texts: third_party/khronos/LICENSES/.
+
+glslang
+  Regular builds (Termux packages) do not include glslang: GL4ALL links the
+  system's (Termux) glslang at run time.
+  Builds with GL4ALL_FETCH_GLSLANG (default for GL4ALL_ANDROID_APP, i.e.
+  libgl4all.so for Android apps) compile glslang 16.7.0
+  (https://github.com/KhronosGroup/glslang) into the library. glslang is
+  Copyright The Khronos Group Inc., 3Dlabs Inc. Ltd., LunarG, Inc., Google Inc.
+  and others, under the BSD-3-Clause, BSD-2-Clause, MIT, Apache-2.0 and
+  GPL-3.0-with-Bison-exception licenses listed in its LICENSE.txt (the fetched
+  source is at <build>/_deps/glslang-src/LICENSE.txt). Whoever distributes such a
+  libgl4all.so (e.g. in an APK) must include that LICENSE.txt with it.

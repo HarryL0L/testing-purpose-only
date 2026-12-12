@@ -25,29 +25,23 @@ release key is set up.
 
 ## GL4ALL
 
-GL4ALL is built separately and dropped in as a prebuilt library. Build its app library
-with the NDK (GL4ALL 0.1.11 or newer):
-
-```sh
-cmake -S gl4all -B build-arm64 -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
-  -DGL4ALL_ANDROID_APP=ON -DGL4ALL_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
-ninja -C build-arm64
-# same with -DANDROID_ABI=armeabi-v7a into build-arm
-```
-
-Copy the results into the app:
+GL4ALL is built separately and dropped in as a prebuilt library. GL4ALL's
+`tools/android/build-android-libs.sh` (0.1.11 and newer) builds it with the NDK for
+every ABI, checks the results and packages `dist/gl4all-<version>-android.zip`; see
+GL4ALL's `tools/android/BUILD-ANDROID.md` (it also covers CI and building on a phone
+in Termux). From that zip:
 
 ```
-app/src/main/jniLibs/arm64-v8a/libgl4all.so
-app/src/main/jniLibs/armeabi-v7a/libgl4all.so
+jniLibs/arm64-v8a/libgl4all.so    -> app/src/main/jniLibs/arm64-v8a/libgl4all.so
+jniLibs/armeabi-v7a/libgl4all.so  -> app/src/main/jniLibs/armeabi-v7a/libgl4all.so
+licenses/                         -> app/src/main/assets/licenses/gl4all/  (committed)
 ```
 
-They are ignored by git. Gradle strips their debug info when packaging. Without them
-the app still builds and starts; the launcher shows GL4ALL as missing and the test
-buttons are disabled. GL4ALL builds with `GL4ALL_FETCH_GLSLANG` compile glslang
-in: ship glslang's `LICENSE.txt` with the APK (GL4ALL's `THIRD_PARTY_NOTICES`).
+The libraries are ignored by git. Without them the app still builds and starts; the
+launcher shows GL4ALL as missing and the test buttons are disabled. The license texts
+must ship with the APK: glslang's license requires it.
+
+Current version: GL4ALL 0.1.11 (NDK r28c, API 26, static libc++, glslang 16.7.0 built in).
 
 ## Testing on a phone
 

@@ -1,0 +1,11 @@
+Khronos Group files in third_party/khronos (unmodified):
+
+  xml/gl.xml, egl.xml, glx.xml     Copyright 2013-2026 The Khronos Group Inc.
+                                   SPDX-License-Identifier: Apache-2.0 (Apache-2.0.txt)
+                                   GL4ALL generates its entry points, enum names and
+                                   display-list code from gl.xml (gen/gen_gl.py).
+  include/GL, include/GLES2,       Copyright 2013-2026 The Khronos Group Inc.
+  include/GLES3, include/EGL       SPDX-License-Identifier: MIT (MIT.txt; copyright
+                                   lines in each header)
+  include/KHR/khrplatform.h        Copyright (c) 2008-2018 The Khronos Group Inc.
+                                   MIT-style license, full text in the header
