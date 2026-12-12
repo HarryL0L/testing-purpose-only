@@ -117,8 +117,9 @@ static void *render_main(void *arg)
         set_status("%s\n%s\nscene init failed: %s", sc->name, renderer, err);
         LOGE("scene init: %s", err);
     } else {
-        double start = now_s(), fps_start = start;
+        double start = now_s(), fps_start = start, last_log = start;
         int frames = 0;
+        long total_frames = 0;
         float fps = 0;
         while (!atomic_load(&quit)) {
             pthread_mutex_lock(&lock);
@@ -129,6 +130,8 @@ static void *render_main(void *arg)
                 w = h = 1;
             sc->draw(w, h, (float)(now_s() - start));
             gl4all.SwapBuffers(surface); /* paced by vsync, or by GL4ALL while detached */
+            if (total_frames++ == 0)
+                LOGI("first frame presented %.0f ms after start", (now_s() - start) * 1e3);
             frames++;
             double t = now_s();
             if (t - fps_start >= 1.0) {
@@ -137,6 +140,11 @@ static void *render_main(void *arg)
                 fps_start = t;
                 set_status("%s (context %d.%d)\n%s\n%dx%d, %.1f fps%s", sc->name, major, minor,
                            renderer, w, h, fps, attached ? "" : " (in background)");
+                if (t - last_log >= 5.0) { /* the overlay text, also in the saved log */
+                    LOGI("%dx%d, %.1f fps%s, %ld frames", w, h, fps,
+                         attached ? "" : " (detached)", total_frames);
+                    last_log = t;
+                }
             }
         }
         sc->fini();
@@ -196,7 +204,10 @@ JNIEXPORT void JNICALL JNI(setSurface)(JNIEnv *env, jclass cls, jobject jsurface
         if (win != attached_window) {
             /* new window, or none (surfaceDestroyed): blocks until no present uses
              * the old one */
-            gl4all.SetSurfaceWindow(surface, win);
+            double t0 = now_s();
+            int ok = gl4all.SetSurfaceWindow(surface, win);
+            LOGI("window %s: %dx%d, %s in %.1f ms", win ? "attached" : "detached", w, h,
+                 ok ? "ok" : "FAILED", (now_s() - t0) * 1e3);
             if (attached_window)
                 ANativeWindow_release(attached_window);
             attached_window = win; /* reference from ANativeWindow_fromSurface */
