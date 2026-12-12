@@ -1,3 +1,42 @@
+diff --git a/make/autoconf/flags-cflags.m4 b/make/autoconf/flags-cflags.m4
+index ab8c48e16..f5bd118ff 100644
+--- a/make/autoconf/flags-cflags.m4
++++ b/make/autoconf/flags-cflags.m4
+@@ -67,7 +67,13 @@ AC_DEFUN([FLAGS_SETUP_SHARED_LIBS],
+       SHARED_LIBRARY_FLAGS='-shared'
+       SET_EXECUTABLE_ORIGIN='-Wl,-rpath,\$$ORIGIN[$]1'
+       if test "x$OPENJDK_TARGET_OS" = xlinux; then
+-        SET_EXECUTABLE_ORIGIN="$SET_EXECUTABLE_ORIGIN -Wl,--disable-new-dtags"
++        case "$host" in
++          *android*)
++            # Android's linker ignores DT_RPATH and reads only DT_RUNPATH.
++            SET_EXECUTABLE_ORIGIN="$SET_EXECUTABLE_ORIGIN -Wl,--enable-new-dtags" ;;
++          *)
++            SET_EXECUTABLE_ORIGIN="$SET_EXECUTABLE_ORIGIN -Wl,--disable-new-dtags" ;;
++        esac
+       fi
+       SET_SHARED_LIBRARY_NAME='-Wl,-soname=[$]1'
+       SET_SHARED_LIBRARY_MAPFILE='-Wl,-version-script=[$]1'
+diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
+index 71a1ceba6..dba7f5613 100644
+--- a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
++++ b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
+@@ -6211,9 +6211,12 @@ void MacroAssembler::java_round_float(Register dst, FloatRegister src,
+ // On other systems, the helper is a usual C function.
+ //
+ void MacroAssembler::get_thread(Register dst) {
+-  RegSet saved_regs =
+-    LINUX_ONLY(RegSet::range(r0, r1)  + lr - dst)
+-    NOT_LINUX (RegSet::range(r0, r17) + lr - dst);
++#if defined(LINUX) && !defined(__ANDROID__)
++  RegSet saved_regs = RegSet::range(r0, r1)  + lr - dst;
++#else
++  // Android: the helper is a usual C function (no ELF TLS before API 29).
++  RegSet saved_regs = RegSet::range(r0, r17) + lr - dst;
++#endif
+ 
+   protect_return_address();
+   push(saved_regs, sp);
 diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
 index 5ae41609b..1b76f48eb 100644
 --- a/src/hotspot/os/linux/os_linux.cpp
@@ -76,6 +115,43 @@ index 7d1397120..5140c3ead 100644
    if (rc == 0) {
      int status;
      // Wait for the child process to exit.  This returns immediately if
+diff --git a/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp b/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
+index c6e012ecf..fa125a525 100644
+--- a/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
++++ b/src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp
+@@ -47,6 +47,15 @@ private:
+   bool pd_get_top_frame(frame* fr_addr, void* ucontext, bool isInJava);
+ public:
+ 
++#ifdef __ANDROID__
++  // Before API 29 Bionic has no ELF TLS (thread_local is emulated), so the
++  // assembly helper cannot reach Thread::_thr_current: use a plain C++ call,
++  // as on BSD. MacroAssembler::get_thread saves r0-r17 around it.
++  static Thread *aarch64_get_thread_helper() {
++    return Thread::current();
++  }
++#else
+   static Thread *aarch64_get_thread_helper();
++#endif
+ 
+ #endif // OS_CPU_LINUX_AARCH64_JAVATHREAD_LINUX_AARCH64_HPP
+diff --git a/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S b/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S
+index ac60d6aa9..9b864c518 100644
+--- a/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S
++++ b/src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S
+@@ -25,6 +25,7 @@
+         // Clobber x1, flags.
+         // All other registers are preserved,
+ 
++#ifndef __ANDROID__
+ 	.global	_ZN10JavaThread25aarch64_get_thread_helperEv
+ 	.type	_ZN10JavaThread25aarch64_get_thread_helperEv, %function
+ 
+@@ -44,3 +45,4 @@ _ZN10JavaThread25aarch64_get_thread_helperEv:
+ 	ret
+ 
+ 	.size _ZN10JavaThread25aarch64_get_thread_helperEv, .-_ZN10JavaThread25aarch64_get_thread_helperEv
++#endif // __ANDROID__
 diff --git a/src/hotspot/share/utilities/elfFile.hpp b/src/hotspot/share/utilities/elfFile.hpp
 index 579837ebf..0c3c22946 100644
 --- a/src/hotspot/share/utilities/elfFile.hpp
@@ -121,6 +197,29 @@ index 546107ab2..54e593a71 100644
  
      if (rval != 0) {
          return -1;
+diff --git a/src/java.base/unix/native/libjava/jni_util_md.c b/src/java.base/unix/native/libjava/jni_util_md.c
+index 32b477aa7..8d311a2f9 100644
+--- a/src/java.base/unix/native/libjava/jni_util_md.c
++++ b/src/java.base/unix/native/libjava/jni_util_md.c
+@@ -31,7 +31,17 @@
+ #include "jni_util.h"
+ #include "dlfcn.h"
+ 
+-#if defined(LINUX) && (defined(_GNU_SOURCE) || \
++#if defined(__ANDROID__) && defined(_GNU_SOURCE)
++/* Bionic has no __xpg_strerror_r; wrap its GNU strerror_r (char *) in the XSI form. */
++#include <string.h>
++static int android_xsi_strerror_r(int err, char *buf, size_t len) {
++    char *s = strerror_r(err, buf, len);
++    if (len == 0) return ERANGE;
++    if (s != buf) { strncpy(buf, s, len - 1); buf[len - 1] = '\0'; }
++    return 0;
++}
++#define strerror_r(a, b, c) android_xsi_strerror_r((a), (b), (c))
++#elif defined(LINUX) && (defined(_GNU_SOURCE) || \
+          (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE < 200112L \
+              && defined(_XOPEN_SOURCE) && _XOPEN_SOURCE < 600))
+ extern int __xpg_strerror_r(int, char *, size_t);
 diff --git a/src/java.base/unix/native/libnet/net_util_md.h b/src/java.base/unix/native/libnet/net_util_md.h
 index 902cf9673..93d425e86 100644
 --- a/src/java.base/unix/native/libnet/net_util_md.h
@@ -133,3 +232,58 @@ index 902cf9673..93d425e86 100644
  
  /************************************************************************
   * Macros and constants
+diff --git a/src/java.instrument/unix/native/libinstrument/EncodingSupport_md.c b/src/java.instrument/unix/native/libinstrument/EncodingSupport_md.c
+index 490eea9a5..6b43f8be6 100644
+--- a/src/java.instrument/unix/native/libinstrument/EncodingSupport_md.c
++++ b/src/java.instrument/unix/native/libinstrument/EncodingSupport_md.c
+@@ -31,6 +31,13 @@
+ #include <langinfo.h>
+ #include <iconv.h>
+ 
++#if defined(__ANDROID__) && __ANDROID_API__ < 28
++/* Bionic has no iconv before API 28. Android's platform encoding is always
++ * UTF-8 (see utfInitialize), so these are never reached. */
++#define iconv_open(to, from) ((iconv_t)-1)
++#define iconv(cd, in, inleft, out, outleft) ((size_t)-1)
++#endif
++
+ /* Routines to convert back and forth between Platform Encoding and UTF-8 */
+ 
+ /* Error and assert macros */
+@@ -60,7 +67,7 @@ utfInitialize(void)
+ {
+     const char* codeset;
+ 
+-#ifndef MACOSX
++#if !defined(MACOSX) && !defined(__ANDROID__)
+     /* Set the locale from the environment */
+     (void)setlocale(LC_ALL, "");
+ 
+@@ -70,8 +77,8 @@ utfInitialize(void)
+         UTF_DEBUG(("NO codeset returned by nl_langinfo(CODESET)\n"));
+         return;
+     }
+-#else /* MACOSX */
+-    /* On Mac, platform string (i.e., sun.jnu.encoding value) is always UTF-8 */
++#else /* MACOSX || __ANDROID__ */
++    /* On Mac and Android, platform string (i.e., sun.jnu.encoding value) is always UTF-8 */
+     codeset = "UTF-8";
+ #endif
+ 
+diff --git a/src/jdk.jdwp.agent/share/native/libjdwp/utf_util.c b/src/jdk.jdwp.agent/share/native/libjdwp/utf_util.c
+index f5573930d..452ba8be8 100644
+--- a/src/jdk.jdwp.agent/share/native/libjdwp/utf_util.c
++++ b/src/jdk.jdwp.agent/share/native/libjdwp/utf_util.c
+@@ -448,6 +448,12 @@ just_copy_bytes:
+ // *NIX specific part
+ 
+ #include <iconv.h>
++#if defined(__ANDROID__) && __ANDROID_API__ < 28
++/* Bionic has no iconv before API 28: report "unsupported", which copies bytes as-is. */
++#define iconv_open(to, from) ((iconv_t)-1)
++#define iconv(cd, in, inleft, out, outleft) ((size_t)-1)
++#define iconv_close(cd) 0
++#endif
+ #include <locale.h>
+ #include <langinfo.h>
+ #include <string.h>

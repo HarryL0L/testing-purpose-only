@@ -76,7 +76,23 @@ if [ ! -f spec.gmk ]; then
     --with-version-opt=lwjgllauncher \
     --with-extra-cflags="-fPIC -DANDROID" --with-extra-cxxflags="-fPIC -DANDROID" \
     --with-extra-ldflags="-L$D/lib -Wl,--undefined-version"
+  # No Serviceability Agent: it needs glibc's core-file structs, and the launcher
+  # doesn't ship it. configure has no switch for it.
+  sed -i 's/^INCLUDE_SA=true/INCLUDE_SA=false/' spec.gmk
 fi
 make JOBS="$JOBS" images
 
-echo "built: $B/images/jdk"
+# 4. Runtime image: jlink (the host one from the build JDK) with what games and
+#    the launcher need. --strip-debug would run the host objcopy on arm64 files,
+#    and the native libraries carry no debug info anyway.
+MODS=java.se,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.zipfs,jdk.net,jdk.naming.dns
+MODS=$MODS,jdk.localedata,jdk.charsets,jdk.management,jdk.httpserver,jdk.random
+MODS=$MODS,jdk.security.auth,jdk.security.jgss,jdk.attach,jdk.jdwp.agent
+RT=$WORK/runtime-$ARCH
+rm -rf "$RT"
+"$B/buildjdk/jdk/bin/jlink" --module-path "$B/images/jdk/jmods" --add-modules "$MODS" \
+  --strip-java-debug-attributes --no-header-files --no-man-pages --compress=zip-6 --output "$RT"
+# javax.sound's ALSA backend: Android has no libasound (games use OpenAL).
+rm -f "$RT/lib/libjsound.so"
+tar -C "$RT" -cJf "$WORK/jdk21-android-$ARCH.tar.xz" .
+echo "runtime: $WORK/jdk21-android-$ARCH.tar.xz ($(du -sh "$RT" | cut -f1) unpacked)"
