@@ -346,4 +346,15 @@ class ProjectScanTest {
         assertTrue(TermuxLint.lintFacts(recipe, f).any { "already has a ./configure" in it })
         assertFalse(TermuxLint.lintFacts(recipe, f.copy(buildSystem = "autotools-no-configure")).any { "already has" in it })
     }
+
+    @Test fun draftReplacesARecipeThatStaysBroken() {
+        val f = facts().copy(buildSystem = "cmake")
+        val broken = "TERMUX_PKG_HOMEPAGE=https://example.org/tickle\n\ntermux_step_install() {\n\tmake install\n}\n"
+        val draft = TermuxLint.betterDraft(broken, f, lists)
+        assertNotNull(draft)
+        assertTrue(draft!!, "TERMUX_PKG_SHA256=${f.sha256}" in draft)
+        // a clean recipe, or one for another project, stays
+        assertNull(TermuxLint.betterDraft(draft, f, lists))
+        assertNull(TermuxLint.betterDraft(broken.replace("example.org/tickle", "example.org/other"), f, lists))
+    }
 }

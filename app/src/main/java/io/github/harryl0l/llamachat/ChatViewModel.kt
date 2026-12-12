@@ -1581,7 +1581,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 r.timedOut || r.exitCode < 0 -> info("$ ${r.command}\n${r.output.ifEmpty { "ShellCheck didn't finish" }}")
                 r.exitCode == 0 -> info("$ ${r.command}\n${r.output.ifBlank { "✓ no problems" }}\n(saved as ${file.name} in the workspace)")
-                round >= MAX_FIX_ROUNDS -> info("$ ${r.command}\n${r.output}\n\nStill not clean after $MAX_FIX_ROUNDS fix rounds: check these by hand.")
+                round >= MAX_FIX_ROUNDS -> {
+                    val restored = codeTools.restoreDraft()
+                    info("$ ${r.command}\n${r.output}\n\nStill not clean after $MAX_FIX_ROUNDS fix rounds: " +
+                        (restored ?: "check these by hand."))
+                }
                 generating -> {}
                 else -> {
                     codeRound = round + 1

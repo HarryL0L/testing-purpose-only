@@ -510,6 +510,13 @@ object TermuxLint {
         return out
     }
 
+    /** The app's draft for [facts], when [mine] (the model's recipe for that project) has errors and the draft has none. */
+    fun betterDraft(mine: String, facts: ProjectFacts, lists: Lists): String? {
+        fun errors(text: String) = (lint(text, lists) + lintFacts(text, facts)).filter { it.startsWith("error") }
+        if (!aboutProject(mine, facts) || errors(mine).isEmpty()) return null
+        return formatWhitespace(facts.draftRecipe()).takeIf { errors(it).isEmpty() }
+    }
+
     /** Is [text] a recipe for the project [facts] describes? (Facts from an upload apply only to that.) */
     fun aboutProject(text: String, facts: ProjectFacts): Boolean {
         val v = values(text).first

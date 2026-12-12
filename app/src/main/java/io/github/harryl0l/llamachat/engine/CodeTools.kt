@@ -111,6 +111,23 @@ class CodeTools(context: Context) {
         "The user uploaded ${u.name} (saved in the workspace as ${u.path}; ${u.summary})."
     }
 
+    /**
+     * After the last fix round: when the model's build.sh for an uploaded project still has errors
+     * but the app's own draft has none, build.sh goes back to the draft and the model's version is
+     * kept as build.model.sh. Returns what was done, or null.
+     */
+    suspend fun restoreDraft(): String? = withContext(Dispatchers.IO) {
+        val f = facts ?: return@withContext null
+        val recipe = File(workspace, "build.sh")
+        if (!recipe.isFile || !termux.ensure()) return@withContext null
+        val mine = recipe.readText()
+        val draft = TermuxLint.betterDraft(mine, f, termux.lists) ?: return@withContext null
+        File(workspace, "build.model.sh").writeText(mine)
+        recipe.writeText(draft)
+        "build.sh still had errors, so it is now the app's draft (from the scan of the upload, no errors); " +
+            "the model's version is saved as build.model.sh."
+    }
+
     /** ShellCheck is in this build (arm64 only). */
     val available: Boolean get() = shellcheck.canExecute()
 
