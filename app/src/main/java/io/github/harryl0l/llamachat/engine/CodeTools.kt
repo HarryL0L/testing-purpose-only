@@ -100,8 +100,11 @@ class CodeTools(context: Context) {
             val f = if (f0.srcUrl == null) f0.copy(srcUrl = ProjectScanner.urlFor(f0.archive, f0.version, request)) else f0
             facts = f
             val draft = File(workspace, "build.sh")
-            if (!draft.exists() || draft.readText().contains("TERMUX_PKG_")) draft.writeText(TermuxLint.formatWhitespace(f.draftRecipe()))
-            return@withContext f.promptText(u.similar)
+            val text = TermuxLint.formatWhitespace(f.draftRecipe())
+            if (!draft.exists() || draft.readText().contains("TERMUX_PKG_")) draft.writeText(text)
+            // the draft checked first: a clean one only needs the model's confirmation, not a rewrite
+            val problems = if (termux.ensure()) TermuxLint.lint(text, termux.lists) + TermuxLint.lintRequest(text, request) + TermuxLint.lintFacts(text, f) else null
+            return@withContext f.promptText(u.similar, problems)
         }
         val t = u.text
         if (t != null) {
@@ -213,7 +216,10 @@ class CodeTools(context: Context) {
         }
         val lint = lint(file.name)
         val scProblems = sc.output.isNotBlank() || !sc.ok
-        val fixed = fixes[file.name].orEmpty().joinToString("\n") { "${file.name}: fixed by the app: $it" }
+        // one short line: the model needs to know its values were replaced, not every detail
+        val fixed = fixes[file.name].orEmpty().takeIf { it.isNotEmpty() }?.let { list ->
+            "${file.name}: the app fixed: " + list.joinToString("; ") { it.substringBefore(" from the").substringBefore(":").take(60) }.take(300)
+        } ?: ""
         val output = listOf(fixed, sc.output, lint.output).filter { it.isNotBlank() }.joinToString("\n")
         ToolResult("shellcheck ${file.name}; termux_lint ${file.name}", if (scProblems || !lint.ok) 1 else 0, output, sc.timedOut)
     }

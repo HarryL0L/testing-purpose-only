@@ -176,11 +176,18 @@ fun ProjectFacts.draftRecipe(): String = buildString {
 }
 
 /** The facts as the model reads them: short, each with the recipe line it means. */
-fun ProjectFacts.promptText(similar: Pair<String, String>?): String = buildString {
-    appendLine("The user uploaded the source of $name${version?.let { " $it" } ?: ""}" + (sourceDir?.let { " (unpacked in the workspace folder $it)" } ?: "") + ".")
-    appendLine("Facts the app read from its files (they are correct; use them as they are):")
-    archive?.let { appendLine("- archive $it, SHA-256 ${sha256 ?: "?"}") }
-    appendLine("- build system: " + when (buildSystem) {
+/**
+ * The facts as the model reads them, kept short (every token is prefill time on a phone): only what
+ * the draft recipe doesn't already show. [draftProblems] are the checks' findings on the draft:
+ * when it has none, the model is asked to confirm it instead of writing it out again, and gets no
+ * reference recipe or option list (they only matter for changes).
+ */
+fun ProjectFacts.promptText(similar: Pair<String, String>?, draftProblems: List<String>? = null): String = buildString {
+    val clean = draftProblems != null && draftProblems.none { it.startsWith("error") || it.startsWith("warning") }
+    fun line(s: String) = appendLine(if (s.length > 300) s.take(297) + "…" else s)
+    line("The user uploaded the source of $name${version?.let { " $it" } ?: ""}" + (sourceDir?.let { ", unpacked in the workspace folder $it" } ?: "") + ".")
+    line("What the app read from its files (correct; keep these values):")
+    line("- build system: " + when (buildSystem) {
         "cmake" -> "CMake (the Termux build system configures and builds it by itself)"
         "cmake+ecm" -> "CMake with KDE extra-cmake-modules"
         "meson" -> "Meson (configured and built automatically)"
@@ -193,26 +200,36 @@ fun ProjectFacts.promptText(similar: Pair<String, String>?): String = buildStrin
         "node" -> "Node.js package"
         "zig" -> "Zig (termux_setup_zig)"
         else -> "not recognised"
-    })
-    if (licenses.isNotEmpty()) appendLine("- license: ${licenses.joinToString(", ")} (from $licenseSource)")
-    if (srcUrl == null && srcUrlGuess != null) appendLine("- download URL $srcUrlGuess: worked out from the project's repository ($srcUrlHow). The checksum is the uploaded file's, so it only matches if that is the same file; say so to the user.")
-    if (srcUrl == null && srcUrlGuess == null) appendLine("- no download URL in the source or the message: leave TERMUX_PKG_SRCURL as TODO and ask the user where the file comes from.")
-    if (termuxArgs.isNotEmpty()) appendLine("- switched off as Termux recipes do: ${termuxArgs.joinToString(" ")}")
-    if (unmatched.isNotEmpty()) appendLine("- needed but not found among Termux packages (check by hand): ${unmatched.joinToString(", ")}")
-    if (optional.isNotEmpty()) appendLine("- optional or other-platform libraries (leave them out unless needed): ${optional.take(12).joinToString(", ")}")
-    if (options.isNotEmpty()) appendLine("- options the source offers (the defaults are what Termux builds; don't copy this list into the recipe, add one only for a reason): ${options.take(12).joinToString("; ")}")
-    notes.forEach { appendLine("- $it") }
+    } + (licenseSource?.let { "; license read from $it" } ?: ""))
+    if (srcUrl == null && srcUrlGuess != null) line("- the download URL is worked out from the project's repository ($srcUrlHow); the checksum is the uploaded file's, so tell the user it only matches if it's the same file.")
+    if (srcUrl == null && srcUrlGuess == null) line("- no download URL in the source or the message: TERMUX_PKG_SRCURL stays TODO; ask the user where the file comes from.")
+    if (unmatched.isNotEmpty()) line("- needed but not found among Termux packages (check by hand): ${unmatched.joinToString(", ")}")
+    if (optional.isNotEmpty()) line("- optional libraries, left out: ${optional.take(8).joinToString(", ") { it.substringBefore(" →") }}")
+    if (!clean && options.isNotEmpty()) line("- options the source offers (defaults are what Termux builds; add one only for a reason): ${options.take(8).joinToString("; ") { it.substringBefore("  (") }}")
+    // notes the draft already carries out (make args, the KDE pattern) are left out
+    notes.filter { (!it.startsWith("The Makefile sets") || makeArgs == null) && !it.startsWith("KDE project") }.forEach { line("- $it") }
     appendLine()
-    appendLine("Recipe the app wrote from these facts (keep its values; add steps or options only where the build needs them):")
+    if (clean) {
+        line("The app wrote build.sh from these facts and it passes all the checks" +
+            (if (draftProblems!!.isNotEmpty()) " (notes: ${draftProblems.joinToString(" ") { it.removePrefix("note: ") }.take(240)})" else "") + ":")
+    } else {
+        line("The app wrote build.sh from these facts; the checks still report: ${draftProblems?.joinToString(" ")?.take(400) ?: "(not checked)"}")
+    }
     appendLine("```file build.sh")
     append(draftRecipe())
     appendLine("```")
-    similar?.let { (n, text) ->
-        appendLine()
-        appendLine("A real Termux recipe of the same kind ($n), for reference:")
-        appendLine("```sh")
-        appendLine(text.trim().take(1800))
-        appendLine("```")
+    if (clean) {
+        line("Don't write the file out again. Reply in a few sentences: what the package is and what the user should still check (any TODO, the download URL). " +
+            "Only if something in it is wrong, reply with the complete corrected build.sh.")
+    } else {
+        line("Fix what the checks report, keep the other values, and reply with the complete build.sh.")
+        similar?.let { (n, text) ->
+            appendLine()
+            line("A real Termux recipe of the same kind ($n), for reference:")
+            appendLine("```sh")
+            appendLine(text.trim().lines().filter { it.isNotBlank() }.joinToString("\n") { if (it.length > 160) it.take(157) + "…" else it }.take(1200))
+            appendLine("```")
+        }
     }
 }
 
