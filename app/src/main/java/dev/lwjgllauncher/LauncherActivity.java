@@ -21,6 +21,9 @@ public class LauncherActivity extends Activity {
 
     private LinearLayout column;
     private volatile String lastLog;
+    private volatile String installStatus;
+    private volatile boolean installing;
+    private int shownPercent = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,13 +71,18 @@ public class LauncherActivity extends Activity {
         section(getString(R.string.components_section));
         boolean gl4all = Components.gl4all(this).isFile();
         line("GL4ALL (libgl4all.so): " + (gl4all ? "present" : "missing, see docs/BUILDING.md"));
-        String[] runtimes = Components.installedRuntimes(this);
-        line("Java runtimes: " + (runtimes.length == 0 ? "none installed yet" : String.join(", ", runtimes)));
+        boolean jdkInApk = RuntimeInstaller.inApk(this, RuntimeInstaller.JDK21);
+        boolean jdkInstalled = RuntimeInstaller.installed(this, RuntimeInstaller.JDK21);
+        line("Java 21 runtime: " + (jdkInstalled ? "installed"
+                : jdkInApk ? "in the APK, unpacked on first use"
+                : "not in this APK for " + Components.processAbi()));
+        if (installStatus != null) line(installStatus);
         line("LWJGL natives + GLFW: not built yet");
 
         section(getString(R.string.tests_section));
         button(getString(R.string.test_core), gl4all, v -> startGame(NativeBridge.TEST_CORE));
         button(getString(R.string.test_compat), gl4all, v -> startGame(NativeBridge.TEST_COMPAT));
+        button("Java runtime test", (jdkInApk || jdkInstalled) && !installing, v -> runJavaTest());
         button(getString(R.string.launch_game), false, null);
 
         section("Logs");
@@ -103,6 +111,48 @@ public class LauncherActivity extends Activity {
                 render();
             });
         }, "save-logs").start();
+    }
+
+    /** Unpacks the runtime first if needed (once per APK), then runs the self-test jar. */
+    private void runJavaTest() {
+        if (RuntimeInstaller.installed(this, RuntimeInstaller.JDK21)) {
+            startActivity(new Intent(this, GameActivity.class).putExtra(GameActivity.EXTRA_JAVA_TEST, true));
+            return;
+        }
+        installing = true;
+        installStatus = "Unpacking the Java runtime...";
+        render();
+        new Thread(() -> {
+            long t0 = System.nanoTime();
+            String result;
+            boolean ok = false;
+            try {
+                RuntimeInstaller.install(this, RuntimeInstaller.JDK21, f -> {
+                    int pct = (int) (f * 100);
+                    runOnUiThread(() -> {
+                        if (pct != shownPercent) {
+                            shownPercent = pct;
+                            installStatus = "Unpacking the Java runtime... " + pct + "%";
+                            render();
+                        }
+                    });
+                });
+                result = String.format("Java runtime unpacked in %.1f s", (System.nanoTime() - t0) / 1e9);
+                ok = true;
+            } catch (Exception e) {
+                android.util.Log.e("Launcher", "runtime install failed", e);
+                result = "Could not unpack the Java runtime: " + e;
+            }
+            android.util.Log.i("Launcher", result);
+            String text = result;
+            boolean start = ok;
+            runOnUiThread(() -> {
+                installing = false;
+                installStatus = text;
+                render();
+                if (start) runJavaTest();
+            });
+        }, "install-runtime").start();
     }
 
     private void startGame(int test) {

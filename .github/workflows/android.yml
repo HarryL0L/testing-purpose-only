@@ -1,6 +1,5 @@
-# Builds the launcher APKs. If GL4ALL's source is in external/gl4all (vendored or a
-# git submodule), its Android libraries are built first with the NDK and bundled;
-# otherwise the APKs are built without GL4ALL (the launcher reports it as missing).
+# Builds the launcher APKs with GL4ALL (built from external/gl4all) and, when the jdk
+# workflow has built it for this scripts/jdk version, the Java runtime.
 name: android
 
 on:
@@ -51,6 +50,19 @@ jobs:
       - name: Build GL4ALL
         if: steps.gl4all.outputs.present == 'true'
         run: scripts/ci-gl4all.sh
+
+      # The Java runtime from the jdk workflow (same cache key as there). Without it
+      # the APKs are built without a runtime and the Java test button is disabled.
+      - name: Restore Java runtime
+        id: jdk
+        uses: actions/cache/restore@v5
+        with:
+          path: build-jdk/jdk21-android-arm64.tar.xz
+          key: jdk21-android-arm64-${{ hashFiles('scripts/jdk/**') }}-ndk-${{ env.NDK_VERSION }}
+
+      - name: Note a missing Java runtime
+        if: steps.jdk.outputs.cache-hit != 'true'
+        run: echo "::warning::No Java runtime for this scripts/jdk version yet (run the jdk workflow): building the APKs without it"
 
       - name: Build APKs
         run: ./gradlew --no-daemon --console=plain assembleDebug assembleRelease

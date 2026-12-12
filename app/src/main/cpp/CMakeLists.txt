@@ -3,12 +3,13 @@ project(lwjgl_launcher_native C)
 
 set(CMAKE_C_STANDARD 11)
 
-# libgamebridge.so: JNI side of the :game process. GL4ALL (libgl4all.so, prebuilt,
-# see docs/BUILDING.md) is loaded at run time with dlopen, so the APK builds and the
-# launcher starts even when it is missing.
+# libgamebridge.so: JNI side of the :game process (GL test scenes, JVM launcher).
+# GL4ALL (libgl4all.so, see docs/BUILDING.md) and the Java runtime are loaded at run
+# time with dlopen, so the APK builds and the launcher starts when either is missing.
 add_library(gamebridge SHARED
     gamebridge.c
     gl4all_loader.c
+    jvm_launcher.c
     test_scenes.c)
 target_include_directories(gamebridge PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

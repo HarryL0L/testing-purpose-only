@@ -84,11 +84,53 @@ A test program also passed:
 Starting a child process can't be tested under qemu, because qemu can't exec a
 second arm64 binary. That one needs a device.
 
-## In the launcher (next)
+## In the launcher
 
-- Extract the runtime to `files/runtimes/jdk21/`.
-- In `:game`, `dlopen` `lib/libjli.so` and call `JLI_Launch`. Don't exec `bin/java`:
+The runtime ships inside the APK as
+`assets/runtimes/jdk21-<abi>.tar.xz`. It is stored, not deflated again. Gradle
+bundles every `jdk*-android-*.tar.xz` it finds in `build-jdk/` (or in the
+directory given by `-PjdkRuntimeDir=`). In CI it comes from the jdk workflow's
+cache. If scripts/jdk changed, both workflows start together, and the APK build
+finishes first. Rerun the android workflow after the jdk workflow is done.
+
+- **Unpacking** (`RuntimeInstaller`): on the first "Java runtime test", the
+  launcher unpacks the runtime to `files/runtimes/jdk21/`. It uses the xz
+  decoder `org.tukaani:xz` and a small tar reader that handles files,
+  directories, symlinks and GNU long names. A marker file ties the unpacked
+  copy to the APK, so an updated APK unpacks again.
+- **Starting** (`jvm_launcher.c`): in the `:game` process it `dlopen`s
+  `lib/libjli.so` and calls `JLI_Launch` with a java command line, on a thread
+  with a 4 MB stack. It doesn't exec `bin/java`:
   - from Android 10, apps can't exec files from their data directory;
   - the `java` launcher re-execs itself when `LD_LIBRARY_PATH` changes.
-- Pass `-Djdk.lang.Process.launchMechanism=VFORK`, so `ProcessBuilder` doesn't
-  need the `jspawnhelper` executable.
+
+  `/proc/self/exe` is `app_process`, so JLI finds the runtime from
+  `libjli.so`'s own path instead.
+- **Output:** fds 1 and 2 are redirected into a pipe. Each line goes to logcat
+  (tag `java`) and to the newest-40-lines buffer on screen.
+- **Options:**
+  - `-Xrs`: ART's signal catcher owns SIGQUIT;
+  - `-Djava.io.tmpdir`, `-Duser.home` and `-Duser.timezone`: Android has no
+    `/tmp`, `HOME` or `TZ`;
+  - `-Djdk.lang.Process.launchMechanism=VFORK`: `ProcessBuilder` without the
+    `jspawnhelper` executable;
+  - `-XX:ErrorFile=<cache>/jvm-crash/hs_err_pid%p.log`: "Save logs now" adds
+    these crash reports to the saved log.
+- **Exiting:** `System.exit` ends the whole `:game` process, as the stock
+  launcher would. Games call it on quit, so this needs handling before games
+  run.
+
+`app/src/javatest/JavaTest.java` (built into `assets/javatest.jar`, Java 8
+bytecode) is the self-test. It checks:
+- threads with JIT;
+- zip;
+- garbage collection;
+- files;
+- a child process;
+- HTTPS to Minecraft's public version list;
+- ImageIO.
+
+Under qemu, `jvm_launcher.c` itself ran it: 5 checks passed and 2 can't pass
+there:
+- the child process: qemu can't exec a second arm64 binary;
+- HTTPS: the test environment has no DNS for the emulated program.

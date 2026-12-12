@@ -19,9 +19,18 @@ final class Components {
         return new File(nativeLibDir(ctx), "libgl4all.so");
     }
 
-    /** Java runtimes, unpacked on first use: files/runtimes/<name>/ (milestone 1). */
+    /** Java runtimes, unpacked from the APK on first use: files/runtimes/<name>/. */
     static File runtimesDir(Context ctx) {
         return new File(ctx.getFilesDir(), "runtimes");
+    }
+
+    static File runtime(Context ctx, String name) {
+        return new File(runtimesDir(ctx), name);
+    }
+
+    /** Where HotSpot writes hs_err_pid*.log crash reports; LogExporter adds them to the log. */
+    static File jvmCrashDir(Context ctx) {
+        return new File(ctx.getCacheDir(), "jvm-crash");
     }
 
     /** GL4ALL's persistent shader cache. */
@@ -30,7 +39,7 @@ final class Components {
     }
 
     static String[] installedRuntimes(Context ctx) {
-        String[] names = runtimesDir(ctx).list();
+        String[] names = runtimesDir(ctx).list((dir, name) -> new File(dir, name + "/.installed").isFile());
         return names == null ? new String[0] : names;
     }
 

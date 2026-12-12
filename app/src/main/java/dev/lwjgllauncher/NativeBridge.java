@@ -33,4 +33,15 @@ final class NativeBridge {
 
     /** Stops the render thread and releases GL objects. */
     static native void stop();
+
+    /**
+     * Starts the Java runtime in {@code javaHome} (libjli's JLI_Launch) on its own thread,
+     * with {@code args} as the java command line (without "java"), in {@code workDir}.
+     * stdout and stderr go to logcat (tag "java") and to {@link #javaStatus}. Once per
+     * process.
+     */
+    static native void startJava(String javaHome, String workDir, String[] args);
+
+    /** UTF-8: the launcher state line, then the newest lines of Java's output. */
+    static native byte[] javaStatus();
 }

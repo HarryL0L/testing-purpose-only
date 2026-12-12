@@ -15,20 +15,30 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TimeZone;
+
 /**
- * Game screen, in the ":game" process. Today it runs GL4ALL test scenes; later the
- * JVM runs here, with LWJGL's GLFW rendering into the same SurfaceView.
+ * Game screen, in the ":game" process. It runs either a GL4ALL test scene or a Java
+ * program on the bundled runtime (today the runtime self-test; later the game, with
+ * LWJGL's GLFW rendering into the same SurfaceView).
  *
  * The process is killed when the activity finishes: a JVM cannot be started twice
  * in one process, so each launch gets a fresh one.
  */
 public class GameActivity extends Activity implements SurfaceHolder.Callback {
     static final String EXTRA_TEST = "test";
+    /** Run the Java runtime self-test (assets/javatest.jar) instead of a GL test. */
+    static final String EXTRA_JAVA_TEST = "java_test";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView overlay;
     private SurfaceView view;
     private boolean started;
+    private boolean javaMode;
     private String selfTestNote = "";
 
     /*
@@ -59,6 +69,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         @Override
         public void run() {
             if (started) overlay.setText(NativeBridge.status() + selfTestNote);
+            else if (javaMode) overlay.setText(new String(NativeBridge.javaStatus(), StandardCharsets.UTF_8));
             handler.postDelayed(this, 500);
         }
     };
@@ -81,6 +92,10 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
                 Gravity.TOP | Gravity.START));
         setContentView(root);
 
+        if (getIntent().getBooleanExtra(EXTRA_JAVA_TEST, false)) {
+            startJavaTest();
+            return;
+        }
         // Must be set before GL4ALL initializes.
         Components.shaderCacheDir(this).mkdirs();
         NativeBridge.setEnv("GL4ALL_SHADER_CACHE_DIR", Components.shaderCacheDir(this).getAbsolutePath());
@@ -92,6 +107,40 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         NativeBridge.startTest(getIntent().getIntExtra(EXTRA_TEST, NativeBridge.TEST_CORE));
         started = true;
         scheduleSelfTest();
+    }
+
+    private void startJavaTest() {
+        javaMode = true;
+        overlay.setTextSize(11);
+        overlay.setTypeface(android.graphics.Typeface.MONOSPACE);
+        File home = Components.runtime(this, RuntimeInstaller.JDK21);
+        if (!RuntimeInstaller.installed(this, RuntimeInstaller.JDK21)) {
+            overlay.setText("The Java runtime is not installed.");
+            return;
+        }
+        File jar;
+        try {
+            jar = RuntimeInstaller.copyAsset(this, "javatest.jar", "tests/javatest.jar");
+        } catch (Exception e) {
+            overlay.setText("Could not unpack the test jar: " + e);
+            return;
+        }
+        File crashDir = Components.jvmCrashDir(this);
+        crashDir.mkdirs();
+        List<String> args = new ArrayList<>();
+        // Android has no /tmp, no TZ, and no SIGQUIT for HotSpot (ART's signal catcher owns it).
+        args.add("-Xrs");
+        args.add("-Djava.io.tmpdir=" + getCacheDir().getAbsolutePath());
+        args.add("-Duser.home=" + getFilesDir().getAbsolutePath());
+        args.add("-Duser.timezone=" + TimeZone.getDefault().getID());
+        // ProcessBuilder without jspawnhelper: apps cannot exec files from their data dir.
+        args.add("-Djdk.lang.Process.launchMechanism=VFORK");
+        args.add("-XX:ErrorFile=" + crashDir.getAbsolutePath() + "/hs_err_pid%p.log");
+        args.add("-cp");
+        args.add(jar.getAbsolutePath());
+        args.add("JavaTest");
+        Log.i("GameActivity", "starting Java: " + home + " " + String.join(" ", args));
+        NativeBridge.startJava(home.getAbsolutePath(), getFilesDir().getAbsolutePath(), args.toArray(new String[0]));
     }
 
     @Override
@@ -147,7 +196,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         if (isFinishing()) {
             // Save this session's log before the process goes away.
             try {
-                String where = LogExporter.save(this, "test " + getIntent().getIntExtra(EXTRA_TEST, 0) + " ended");
+                String where = LogExporter.save(this, javaMode ? "Java test ended"
+                        : "test " + getIntent().getIntExtra(EXTRA_TEST, 0) + " ended");
                 Log.i("GameActivity", "log saved to " + where);
             } catch (Exception e) {
                 Log.e("GameActivity", "could not save the log", e);

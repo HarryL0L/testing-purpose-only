@@ -49,7 +49,7 @@ final class LogExporter {
     static String save(Context ctx, String reason) throws IOException {
         String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
         String name = "lwjgl-launcher-" + stamp + ".txt";
-        byte[] data = (header(ctx, reason) + readLogcat()).getBytes(StandardCharsets.UTF_8);
+        byte[] data = (header(ctx, reason) + readLogcat() + jvmCrashReports(ctx)).getBytes(StandardCharsets.UTF_8);
 
         if (Build.VERSION.SDK_INT >= 29) {
             ContentResolver cr = ctx.getContentResolver();
@@ -98,7 +98,28 @@ final class LogExporter {
                 .append("; process: ").append(Components.processAbi()).append('\n');
         File gl4all = Components.gl4all(ctx);
         sb.append("GL4ALL: ").append(gl4all.isFile() ? gl4all.length() + " bytes" : "missing").append('\n');
+        sb.append("Java runtimes: ").append(String.join(", ", Components.installedRuntimes(ctx))).append('\n');
         sb.append("\n==== logcat (this app only) ====\n");
+        return sb.toString();
+    }
+
+    /** HotSpot crash reports (hs_err_pid*.log) from the last day, newest first, at most 3. */
+    private static String jvmCrashReports(Context ctx) {
+        File[] files = Components.jvmCrashDir(ctx).listFiles((d, n) -> n.startsWith("hs_err"));
+        if (files == null || files.length == 0) return "";
+        java.util.Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        StringBuilder sb = new StringBuilder();
+        long dayAgo = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1);
+        for (int i = 0; i < Math.min(3, files.length); i++) {
+            if (files[i].lastModified() < dayAgo) break;
+            sb.append("\n==== ").append(files[i].getName()).append(" (").append(new Date(files[i].lastModified()))
+                    .append(") ====\n");
+            try {
+                sb.append(new String(java.nio.file.Files.readAllBytes(files[i].toPath()), StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                sb.append("(could not read: ").append(e).append(")\n");
+            }
+        }
         return sb.toString();
     }
 

@@ -46,11 +46,12 @@ context, so the context is never tied to a window:
 - GL4ALL settings are environment variables, set with `setenv` before it first runs:
   `GL4ALL_SHADER_CACHE_DIR` points at the app's cache directory.
 
-## Next: the JVM
+## The JVM
 
-The JVM will run in the same `:game` process in place of the test render thread:
-`libjvmlauncher.so` sets up the environment, `dlopen`s the runtime's `libjli.so`
-from `files/runtimes/<name>/`, and calls `JLI_Launch` with the game's arguments.
+The JVM runs in the same `:game` process in place of the test render thread:
+`jvm_launcher.c` (in `libgamebridge.so`) `dlopen`s the runtime's `libjli.so` from
+`files/runtimes/<name>/` and calls `JLI_Launch` with the java command line. Today it
+runs the runtime self-test; the game comes next.
 LWJGL's GLFW calls reach a GLFW replacement that uses the same window hand-off as
 the test scenes. How the runtime itself is built and tested is in
 [JAVA_RUNTIME.md](JAVA_RUNTIME.md).
