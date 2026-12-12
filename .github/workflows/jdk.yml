@@ -1,0 +1,59 @@
+# Builds the Java runtime for Android (OpenJDK 21, HotSpot, NDK) with
+# scripts/jdk/build-jdk.sh and uploads it as the jdk21-android-<arch> artifact.
+# A full build takes about an hour, so the result is cached until the script or
+# its patches change.
+name: jdk
+
+on:
+  push:
+    paths:
+      - scripts/jdk/**
+      - .github/workflows/jdk.yml
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64]   # arm (armeabi-v7a) is not ported yet
+    env:
+      NDK_VERSION: 28.2.13676358   # r28c, as in app/build.gradle.kts
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache runtime
+        id: cache
+        uses: actions/cache@v5
+        with:
+          path: build-jdk/jdk21-android-${{ matrix.arch }}.tar.xz
+          key: jdk21-android-${{ matrix.arch }}-${{ hashFiles('scripts/jdk/**') }}-ndk-${{ env.NDK_VERSION }}
+
+      - uses: actions/setup-java@v5
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install NDK and build dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q autoconf clang file zip unzip \
+            libx11-dev libxext-dev libxrender-dev libxrandr-dev libxtst-dev libxt-dev libxi-dev \
+            libcups2-dev libfontconfig-dev libasound2-dev
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: BOOT_JDK="$JAVA_HOME" scripts/jdk/build-jdk.sh ${{ matrix.arch }} build-jdk
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: jdk21-android-${{ matrix.arch }}
+          path: build-jdk/jdk21-android-${{ matrix.arch }}.tar.xz
+          compression-level: 0
+          if-no-files-found: error

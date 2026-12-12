@@ -12,3 +12,4 @@ captures/
 
 # Prebuilt GL4ALL binaries: built separately (see docs/BUILDING.md)
 app/src/main/jniLibs/*/libgl4all.so
+build-jdk/

@@ -33,6 +33,11 @@ The script:
 4. runs `make images`, then `jlink`s a runtime. The result is
    `jdk21-android-<arch>.tar.xz`: 76 MB unpacked, 46 MB packed for arm64.
 
+GitHub Actions runs it too (`.github/workflows/jdk.yml`). It runs when
+`scripts/jdk/` changes, or by hand (Actions → jdk → Run workflow), and
+uploads the `jdk21-android-arm64` artifact. The result is cached until the
+script or patches change.
+
 It needs a boot JDK 21 (`BOOT_JDK`) and the NDK (`ANDROID_NDK_HOME`, or the
 newest under `$ANDROID_HOME/ndk`). A full build takes about an hour on 4 cores.
 
