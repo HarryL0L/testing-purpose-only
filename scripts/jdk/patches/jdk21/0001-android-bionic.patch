@@ -1,8 +1,8 @@
 diff --git a/make/autoconf/flags-cflags.m4 b/make/autoconf/flags-cflags.m4
-index ab8c48e16..9aa719990 100644
+index ab8c48e16..26a9eb991 100644
 --- a/make/autoconf/flags-cflags.m4
 +++ b/make/autoconf/flags-cflags.m4
-@@ -67,7 +67,13 @@ AC_DEFUN([FLAGS_SETUP_SHARED_LIBS],
+@@ -67,13 +67,27 @@ AC_DEFUN([FLAGS_SETUP_SHARED_LIBS],
        SHARED_LIBRARY_FLAGS='-shared'
        SET_EXECUTABLE_ORIGIN='-Wl,-rpath,\$$ORIGIN[$]1'
        if test "x$OPENJDK_TARGET_OS" = xlinux; then
@@ -17,7 +17,22 @@ index ab8c48e16..9aa719990 100644
        fi
        SET_SHARED_LIBRARY_NAME='-Wl,-soname=[$]1'
        SET_SHARED_LIBRARY_MAPFILE='-Wl,-version-script=[$]1'
-@@ -822,6 +828,11 @@ AC_DEFUN([FLAGS_SETUP_CFLAGS_CPU_DEP],
+ 
+-      # arm specific settings
++      # arm specific settings (not for Android: its linker wants DT_RUNPATH, and
++      # this form loses $ORIGIN in the build JDK)
++      arm_origin=no
+       if test "x$OPENJDK_TARGET_CPU" = "xarm"; then
++        case "$host" in
++          *android*) ;;
++          *) arm_origin=yes ;;
++        esac
++      fi
++      if test "x$arm_origin" = xyes; then
+         # '-Wl,-z,origin' isn't used on arm.
+         SET_SHARED_LIBRARY_ORIGIN='-Wl,-rpath,\$$$$ORIGIN[$]1'
+       else
+@@ -822,6 +836,11 @@ AC_DEFUN([FLAGS_SETUP_CFLAGS_CPU_DEP],
      elif test "x$FLAGS_CPU" = xs390x; then
        $1_CFLAGS_CPU="-mbackchain -march=z10"
      fi
