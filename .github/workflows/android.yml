@@ -53,17 +53,24 @@ jobs:
 
       # The Java runtime from the jdk workflow (same cache key as there). Without it
       # the APKs are built without a runtime and the Java test button is disabled.
-      - name: Restore Java runtime
-        id: jdk
+      - name: Restore Java runtime (arm64)
+        id: jdk_arm64
         uses: actions/cache/restore@v5
         with:
           path: build-jdk/jdk21-android-arm64.tar.xz
           key: jdk21-android-arm64-${{ hashFiles('scripts/jdk/**') }}-ndk-${{ env.NDK_VERSION }}
 
+      - name: Restore Java runtime (arm)
+        id: jdk_arm
+        uses: actions/cache/restore@v5
+        with:
+          path: build-jdk/jdk21-android-arm.tar.xz
+          key: jdk21-android-arm-${{ hashFiles('scripts/jdk/**') }}-ndk-${{ env.NDK_VERSION }}
+
       - name: Note a missing Java runtime
-        if: steps.jdk.outputs.cache-hit != 'true'
+        if: steps.jdk_arm64.outputs.cache-hit != 'true' || steps.jdk_arm.outputs.cache-hit != 'true'
         run: |
-          echo "::warning::No Java runtime for this scripts/jdk version yet (run the jdk workflow), so the APKs are built without it"
+          echo "::warning::A Java runtime for this scripts/jdk version is missing (run the jdk workflow), so some APKs are built without it"
 
       - name: Build APKs
         run: ./gradlew --no-daemon --console=plain assembleDebug assembleRelease
