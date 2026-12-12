@@ -62,7 +62,8 @@ jobs:
 
       - name: Note a missing Java runtime
         if: steps.jdk.outputs.cache-hit != 'true'
-        run: echo "::warning::No Java runtime for this scripts/jdk version yet (run the jdk workflow): building the APKs without it"
+        run: |
+          echo "::warning::No Java runtime for this scripts/jdk version yet (run the jdk workflow), so the APKs are built without it"
 
       - name: Build APKs
         run: ./gradlew --no-daemon --console=plain assembleDebug assembleRelease
