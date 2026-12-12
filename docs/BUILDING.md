@@ -12,13 +12,16 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 ./gradlew assembleDebug
 ```
 
-APKs are written per ABI, plus a universal one:
+There is one APK per ABI (one product flavor each), plus a universal one. Each APK
+holds only the Java runtime for its own ABI:
 
 ```
-app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
-app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
-app/build/outputs/apk/debug/app-universal-debug.apk
+app/build/outputs/apk/arm64/debug/app-arm64-debug.apk          (arm64-v8a)
+app/build/outputs/apk/armv7/debug/app-armv7-debug.apk          (armeabi-v7a)
+app/build/outputs/apk/universal/debug/app-universal-debug.apk  (both)
 ```
+
+To build only one, name its task, e.g. `./gradlew assembleArm64Debug`.
 
 The release build (`./gradlew assembleRelease`) is signed with the debug key until a
 release key is set up.
@@ -76,7 +79,7 @@ If `external/gl4all` is missing, CI builds the APKs without GL4ALL and shows a w
 ## Testing on a phone
 
 ```sh
-adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
+adb install -r app/build/outputs/apk/universal/debug/app-universal-debug.apk
 adb logcat -s gamebridge GL4ALL AndroidRuntime
 ```
 

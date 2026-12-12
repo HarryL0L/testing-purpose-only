@@ -17,9 +17,6 @@ android {
         versionCode = 4
         versionName = "0.2.2"
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_STL=c++_static")
@@ -35,13 +32,21 @@ android {
         }
     }
 
-    // One APK per ABI, plus a universal one.
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = true
+    // One APK per ABI, plus a universal one. Flavors rather than ABI splits:
+    // each APK bundles only its own ABI's Java runtime (assets can't be split).
+    flavorDimensions += "abi"
+    productFlavors {
+        create("arm64") {
+            dimension = "abi"
+            ndk { abiFilters += "arm64-v8a" }
+        }
+        create("armv7") {
+            dimension = "abi"
+            ndk { abiFilters += "armeabi-v7a" }
+        }
+        create("universal") {
+            dimension = "abi"
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
     }
 
@@ -126,9 +131,15 @@ abstract class ExtraAssetsTask : DefaultTask() {
 
 androidComponents {
     onVariants { variant ->
+        // the runtime archs this flavor's APK runs: arm64, arm (armv7), or both
+        val archs = when (variant.flavorName) {
+            "arm64" -> listOf("arm64")
+            "armv7" -> listOf("arm")
+            else -> listOf("arm64", "arm")
+        }
         val task = tasks.register<ExtraAssetsTask>("${variant.name}ExtraAssets") {
             testJar.from(javaTestJar)
-            runtimes.from(fileTree(jdkRuntimeDir) { include("jdk*-android-*.tar.xz") })
+            runtimes.from(fileTree(jdkRuntimeDir) { archs.forEach { include("jdk*-android-$it.tar.xz") } })
         }
         variant.sources.assets?.addGeneratedSourceDirectory(task, ExtraAssetsTask::outputDir)
     }
