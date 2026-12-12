@@ -25,11 +25,20 @@ release key is set up.
 
 ## GL4ALL
 
-GL4ALL is built separately and dropped in as a prebuilt library. GL4ALL's
-`tools/android/build-android-libs.sh` (0.1.11 and newer) builds it with the NDK for
-every ABI, checks the results and packages `dist/gl4all-<version>-android.zip`; see
-GL4ALL's `tools/android/BUILD-ANDROID.md` (it also covers CI and building on a phone
-in Termux). Install the zip into the app with:
+GL4ALL's source is vendored in `external/gl4all` (currently 0.1.11). To build its
+Android libraries and install them into the app in one step:
+
+```sh
+ANDROID_NDK=$ANDROID_HOME/ndk/28.2.13676358 scripts/ci-gl4all.sh
+```
+
+This runs GL4ALL's `tools/android/build-android-libs.sh` for both ABIs, which downloads
+glslang from github.com. Without network access, set `GLSLANG_SOURCE` to a glslang
+source tree. GL4ALL's `tools/android/BUILD-ANDROID.md` has the details, including
+building on a phone in Termux. To update GL4ALL, replace `external/gl4all` with the
+new source release.
+
+A prebuilt package can be installed instead:
 
 ```sh
 scripts/install-gl4all.sh gl4all-0.1.11-android.zip
@@ -55,14 +64,14 @@ Current version: GL4ALL 0.1.11 (NDK r28c, API 26, static libc++, glslang 16.7.0 
 (Actions → android → Run workflow):
 
 1. installs NDK r28c, CMake, Ninja and the Android platform on an Ubuntu runner;
-2. if GL4ALL's source is in `external/gl4all` (vendored, or a git submodule), builds
+2. builds GL4ALL from `external/gl4all`: it compiles
    its Android libraries with GL4ALL's `tools/android/build-android-libs.sh` and
    installs them with `scripts/install-gl4all.sh` (`scripts/ci-gl4all.sh`). The result
    is cached until the GL4ALL source changes, so glslang is compiled only once;
 3. builds the debug and release APKs and uploads them as the `lwjgl-launcher-apks`
    artifact.
 
-Without `external/gl4all` the APKs are built without GL4ALL, with a warning.
+If `external/gl4all` is missing, CI builds the APKs without GL4ALL and shows a warning.
 
 ## Testing on a phone
 

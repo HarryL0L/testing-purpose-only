@@ -1,0 +1,45 @@
+#!@TERMUX_SHELL@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Runs a program with GL4ALL as its OpenGL implementation.
+#   gl4all [--direct] [--egl] [--info] <program> [args...]
+#   gl4all --selftest [report-file]   test GL4ALL on this device, write a report
+# Default: select GL4ALL as the glvnd GLX vendor (libGLX_gl4all.so.0), which works
+# for every program linked against Termux's libGL / libGLX / libOpenGL.
+# --direct: put GL4ALL's own libGL.so.1 (plus libGLX/libOpenGL aliases) first in
+# the library search path instead, bypassing glvnd.
+# --egl: also make GL4ALL the (only) glvnd EGL vendor, for programs that create
+# desktop OpenGL or OpenGL ES 2/3 contexts through EGL, on X11 or Wayland
+# (ES 1.x programs will fail).
+GL4ALL_LIBDIR="@GL4ALL_LIBDIR@"
+GL4ALL_EGL_JSON="@GL4ALL_DATADIR@/egl_vendor.json"
+# directory holding libGLX_gl4all.so.0 when it is not on the default search path
+# (set for the copy in the build tree, empty once installed)
+GL4ALL_GLVND_DIR="@GL4ALL_GLVND_DIR@"
+mode=glvnd
+while :; do
+  case "$1" in
+    --direct|-d) mode=direct; shift ;;
+    --egl|-e) export __EGL_VENDOR_LIBRARY_FILENAMES="$GL4ALL_EGL_JSON"; shift ;;
+    --selftest) shift
+      exec "@GL4ALL_BINDIR@/gl4all-selftest" "$@" ;;
+    --info|-i) shift
+      exec env LD_LIBRARY_PATH="$GL4ALL_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "@GL4ALL_BINDIR@/gl4all-info" "$@" ;;
+    ""|--help|-h)
+      echo "usage: gl4all [--direct] [--egl] [--info] <program> [args...]"
+      echo "       gl4all --selftest [report-file]"
+      echo "  Runs <program> with GL4ALL providing OpenGL (via glvnd by default)."
+      echo "  --selftest tests GL4ALL on this device and writes a report to send."
+      echo "  Environment: GL4ALL_DEBUG=0..4, GL4ALL_SWAP_INTERVAL, GL4ALL_GL_VERSION, GL4ALL_DUMP_SHADERS"
+      exit 0 ;;
+    *) break ;;
+  esac
+done
+if [ "$mode" = direct ]; then
+  export LD_LIBRARY_PATH="$GL4ALL_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+else
+  export __GLX_VENDOR_LIBRARY_NAME=gl4all
+  if [ -n "$GL4ALL_GLVND_DIR" ]; then
+    export LD_LIBRARY_PATH="$GL4ALL_GLVND_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  fi
+fi
+exec "$@"

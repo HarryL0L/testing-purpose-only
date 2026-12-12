@@ -1,0 +1,7 @@
+/* glvnd vendor library: only the vendor entry point is exported. */
+{
+  global:
+    __glx_Main;
+  local:
+    *;
+};

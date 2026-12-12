@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: LGPL-3.0-or-later */
+/* GL4ALL: desktop GL types and prototypes (Khronos glcorearb.h). */
+#pragma once
+
+#define GL_GLEXT_PROTOTYPES 1
+#ifndef GLAPI
+#define GLAPI extern __attribute__((visibility("default")))
+#endif
+#include <GL/glcorearb.h>
+
+#define GL4A_APIENTRY APIENTRY
+#define GL4A_APIENTRYP APIENTRYP
+
+/* OpenGL ES enums that have no desktop equivalent in glcorearb.h. */
+#define GL4A_ES_PRIMITIVE_RESTART_FIXED_INDEX 0x8D69
+#define GL4A_ES_BGRA 0x80E1 /* GL_BGRA_EXT, same value as GL_BGRA */
+#define GL4A_ES_POLYGON_MODE_NV 0x0B40
+#define GL4A_ES_FILL_NV 0x1B02
+#define GL4A_ES_LINE_NV 0x1B01
+#define GL4A_ES_POINT_NV 0x1B00
+#define GL4A_ES_DEPTH_CLAMP_EXT 0x864F
+#define GL4A_ES_CLIP_DISTANCE0_EXT 0x3000
+#define GL4A_ES_TIMESTAMP_EXT 0x8E28
+#define GL4A_ES_TIME_ELAPSED_EXT 0x88BF
+#define GL4A_ES_GPU_DISJOINT_EXT 0x8FBB
+#define GL4A_ES_ANY_SAMPLES_PASSED 0x8C2F
+#define GL4A_ES_ANY_SAMPLES_PASSED_CONSERVATIVE 0x8D6A
+#define GL4A_ES_MAP_PERSISTENT_BIT_EXT 0x0040
+#define GL4A_ES_SAMPLE_SHADING_OES 0x8C36
+#define GL4A_ES_TEXTURE_EXTERNAL_OES 0x8D65
+#define GL4A_ES_SRGB8_ALPHA8 0x8C43
+#define GL4A_ES_FRAMEBUFFER_SRGB_EXT 0x8DB9
+#define GL4A_ES_MAX_TEXTURE_MAX_ANISOTROPY 0x84FF
+#define GL4A_ES_GENERATE_MIPMAP_HINT 0x8192
+#define GL4A_ES_ALIASED_POINT_SIZE_RANGE 0x846D
+#define GL4A_ES_TEXTURE_MAX_ANISOTROPY 0x84FE

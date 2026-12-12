@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# GitHub Actions: builds libgl4all.so for Android apps (arm64-v8a + armeabi-v7a) and
+# uploads gl4all-<version>-android.zip. Copy to .github/workflows/android-libs.yml.
+# Other CI systems: install NDK r28c, cmake, ninja, python3, zip; run the same script.
+name: android-libs
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NDK r28c and ninja
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build zip
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+      - name: Build
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/28.2.13676358" ANDROID_API=26
+          tools/android/build-android-libs.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gl4all-android
+          path: dist/*.zip

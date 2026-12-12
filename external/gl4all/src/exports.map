@@ -1,0 +1,9 @@
+/* Only the GL / GLX / GL4ALL APIs are exported from libGL. */
+{
+  global:
+    gl[A-Z]*;
+    glX*;
+    gl4all*;
+  local:
+    *;
+};

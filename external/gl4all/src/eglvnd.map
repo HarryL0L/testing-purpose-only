@@ -1,0 +1,7 @@
+/* glvnd EGL vendor library: only the vendor entry point is exported. */
+{
+  global:
+    __egl_Main;
+  local:
+    *;
+};

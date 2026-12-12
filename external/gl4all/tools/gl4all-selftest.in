@@ -1,0 +1,107 @@
+#!@TERMUX_SHELL@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# GL4ALL self-test: runs GL4ALL's test suite on this device (with strict GLSL ES
+# validation, simulated ES 3.1 and the CPU fallbacks), checks presentation and,
+# when an X display and glmark2 are available, glmark2's validation; writes a
+# report to send to the GL4ALL developers.
+#   gl4all-selftest [report-file]
+GL4ALL_LIBDIR="@GL4ALL_LIBDIR@"
+GL4ALL_BINDIR="@GL4ALL_BINDIR@"
+GL4ALL_TESTDIR="@GL4ALL_TESTDIR@"
+
+model=$(getprop ro.product.model 2>/dev/null | tr -c 'A-Za-z0-9._\n-' '_')
+report="${1:-$HOME/gl4all-selftest-${model:-device}-$(date +%Y%m%d-%H%M%S).txt}"
+: > "$report" || { echo "cannot write $report" >&2; exit 1; }
+pass=0; fail=0; skip=0; failed=""
+
+log() { printf '%s\n' "$*" >> "$report"; }
+section() { log ""; log "==== $* ===="; }
+
+# run NAME TIMEOUT [VAR=value...] PROGRAM [ARGS...]
+run() {
+  name=$1; secs=$2; shift 2
+  printf '  %-36s ' "$name"
+  out=$(env LD_LIBRARY_PATH="$GL4ALL_LIBDIR" GL4ALL_SHADER_CACHE=0 timeout "$secs" env "$@" 2>&1)
+  rc=$?
+  case $rc in
+    0) result=PASS; pass=$((pass + 1)) ;;
+    77) result=SKIP; skip=$((skip + 1)) ;;
+    124) result="FAIL (timed out after ${secs}s)"; fail=$((fail + 1)); failed="$failed $name" ;;
+    *) result="FAIL (exit $rc)"; fail=$((fail + 1)); failed="$failed $name" ;;
+  esac
+  echo "$result"
+  log "--- $name: $result"
+  if [ "$result" != PASS ]; then
+    printf '%s\n' "$out" | tail -n 80 >> "$report"
+  fi
+}
+
+echo "GL4ALL self-test (report: $report)"
+section "system"
+log "date:      $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+log "device:    $(getprop ro.product.manufacturer) $(getprop ro.product.model) ($(getprop ro.product.device))"
+log "soc:       $(getprop ro.soc.manufacturer) $(getprop ro.soc.model) / $(getprop ro.board.platform) / $(getprop ro.hardware)"
+log "android:   $(getprop ro.build.version.release) (SDK $(getprop ro.build.version.sdk)), $(getprop ro.build.fingerprint)"
+log "kernel:    $(uname -srm)"
+log "termux:    ${TERMUX_VERSION:-unknown}"
+log "display:   ${DISPLAY:-none}"
+if [ -n "$DISPLAY" ] && command -v xdpyinfo > /dev/null; then
+  xdpyinfo 2> /dev/null | grep -E "^vendor string|^dimensions" | sed 's/^ */           /' >> "$report"
+  log "           X extensions: $(xdpyinfo 2> /dev/null | grep -oE 'DRI3|Present|MIT-SHM' | sort -u | tr '\n' ' ')"
+fi
+
+section "device OpenGL ES driver"
+env LD_LIBRARY_PATH="$GL4ALL_LIBDIR" "$GL4ALL_BINDIR/gl4all-info" --driver >> "$report" 2>&1
+section "GL4ALL"
+env LD_LIBRARY_PATH="$GL4ALL_LIBDIR" "$GL4ALL_BINDIR/gl4all-info" -v >> "$report" 2>&1
+env LD_LIBRARY_PATH="$GL4ALL_LIBDIR" GL4ALL_ES_VERSION=3.1 "$GL4ALL_BINDIR/gl4all-info" 2>&1 \
+  | grep "OpenGL version" | sed 's/^/as ES 3.1: /' >> "$report"
+
+section "tests"
+echo "Functional tests:"
+for t in t_basic t_shaders t_draw t_textures t_contexts t_extensions; do
+  [ -x "$GL4ALL_TESTDIR/$t" ] && run "$t" 600 "$GL4ALL_TESTDIR/$t"
+done
+echo "Portability (strict GLSL ES validation of every generated shader):"
+for t in t_shaders t_draw t_textures; do
+  [ -x "$GL4ALL_TESTDIR/$t" ] || continue
+  run "$t (strict ES 3.2)" 600 GL4ALL_VALIDATE_ESSL=2 "$GL4ALL_TESTDIR/$t"
+  run "$t (strict, ES 3.1 driver)" 600 GL4ALL_VALIDATE_ESSL=2 GL4ALL_ES_VERSION=3.1 "$GL4ALL_TESTDIR/$t"
+done
+echo "Fallback paths:"
+[ -x "$GL4ALL_TESTDIR/t_draw" ] && run "t_draw (no compute emulation)" 600 GL4ALL_COMPUTE_EMULATION=0 "$GL4ALL_TESTDIR/t_draw"
+
+if [ -n "$DISPLAY" ] && [ -x "$GL4ALL_TESTDIR/t_glx" ]; then
+  echo "Presentation on $DISPLAY (orientation and colors):"
+  run "t_glx" 120 "$GL4ALL_TESTDIR/t_glx"
+  run "t_glx (copy path)" 120 GL4ALL_DRI3=0 "$GL4ALL_TESTDIR/t_glx"
+  if command -v glmark2 > /dev/null; then
+    echo "glmark2 validation (a few minutes; a window will open):"
+    section "glmark2 --validate"
+    gm=$(timeout 900 "$GL4ALL_BINDIR/gl4all" glmark2 --validate 2>&1)
+    printf '%s\n' "$gm" | grep -E "GL_RENDERER|GL_VERSION|Validation|Score" >> "$report"
+    ok=$(printf '%s\n' "$gm" | grep -c "Validation: Success")
+    bad=$(printf '%s\n' "$gm" | grep -c "Validation: Failure")
+    printf '  %-36s %s\n' "glmark2" "$ok matched the reference, $bad differed"
+    if [ "$ok" -gt 0 ] && [ "$bad" -eq 0 ]; then
+      pass=$((pass + 1))
+    else
+      fail=$((fail + 1)); failed="$failed glmark2"
+    fi
+  else
+    echo "  (glmark2 not installed: pkg install glmark2 for one more check)"
+    log "glmark2: not installed"
+  fi
+else
+  echo "  (no X display: presentation checks skipped; run inside termux-x11 to include them)"
+  log "presentation checks: skipped (no DISPLAY)"
+fi
+
+section "summary"
+log "passed $pass, failed $fail, skipped $skip${failed:+; failed:$failed}"
+echo
+echo "Passed $pass, failed $fail, skipped $skip."
+[ -n "$failed" ] && echo "Failed:$failed"
+echo "Report: $report"
+echo "Please send this file to the GL4ALL developers."
+[ "$fail" -eq 0 ]

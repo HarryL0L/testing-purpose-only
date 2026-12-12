@@ -1,0 +1,5 @@
+OpenGL-Registry 6af574a14089ccfee87efe230ebcdd8742859813 2026-10-06
+EGL-Registry e964211ff5f7c2bcada786954a16d5b813379395 2026-10-22
+SPIRV-Cross 300681bbcb8365a8d1eacdacdbdd0249bbf1d6b1 2026-10-14
+  local patch: spirv_glsl.cpp OpImageQuerySizeLod, ES emulation of 1D array sizes uses
+  .xz (width, layers) instead of .x
