@@ -271,4 +271,51 @@ class ProjectScanTest {
         assertNull(ProjectScanner.urlFor("a-1.0.tar.gz", "1.0", "no url here"))
         assertNotNull(ProjectScanner.urlFor("a-1.0.tar.gz", null, "<https://x.org/a-1.0.tar.gz>"))
     }
+
+    @Test fun repositoryAndDownloadUrlFromTheSource() {
+        val root = tree(
+            "README.md" to "Tickle: see https://github.com/someone/tickle and https://github.com/fmtlib/fmt, https://github.com/fmtlib/fmt\n",
+            "CHANGELOG.md" to "## [1.2.3]\n\n[1.2.3]: https://github.com/someone/tickle/compare/v1.2.2...v1.2.3\n",
+            "main.c" to "#include <wchar.h>\nint w(wchar_t c){ return wcwidth(c); }\n",
+            "Makefile" to "all:\n",
+        )
+        val f = ProjectScanner.scan(root, "tickle-1.2.3.tar.gz", null, "", lists, null)
+        assertEquals("https://github.com/someone/tickle", f.repo)
+        assertEquals("https://github.com/someone/tickle/archive/refs/tags/v\${TERMUX_PKG_VERSION}.tar.gz", f.srcUrlGuess)
+        assertTrue(f.depends.toString(), "libandroid-support" in f.depends)
+        val draft = f.draftRecipe()
+        assertTrue(draft, "TERMUX_PKG_HOMEPAGE=https://github.com/someone/tickle" in draft && f.srcUrlGuess!! in draft)
+        // a URL the user gives wins, and isn't a guess
+        val g = ProjectScanner.scan(root, "tickle-1.2.3.tar.gz", null, "from https://example.org/tickle-1.2.3.tar.gz", lists, null)
+        assertEquals("https://example.org/tickle-\${TERMUX_PKG_VERSION}.tar.gz", g.srcUrl)
+        assertNull(g.srcUrlGuess)
+    }
+
+    @Test fun tagStyleAndReleaseFiles() {
+        val plain = tree("NEWS" to "What's new in version 3.5.3\n", "configure" to "#!/bin/sh\n", "configure.ac" to "AC_INIT\n", "Makefile.in" to "\n")
+        assertEquals(false, ProjectScanner.vTags(plain, "3.5.3"))
+        assertEquals("https://github.com/o/htop/releases/download/\${TERMUX_PKG_VERSION}/htop-\${TERMUX_PKG_VERSION}.tar.xz",
+            ProjectScanner.guessUrl(plain, "https://github.com/o/htop", "htop", "3.5.3", "htop-3.5.3.tar.xz", "autotools").first)
+        assertEquals("https://gitlab.com/o/unix-tree/-/archive/\${TERMUX_PKG_VERSION}/unix-tree-\${TERMUX_PKG_VERSION}.tar.gz",
+            ProjectScanner.guessUrl(plain, "https://gitlab.com/o/unix-tree", "unix-tree", "3.5.3", "unix-tree-3.5.3.tar.gz", "make").first)
+        assertEquals("https://download.kde.org/stable/release-service/\${TERMUX_PKG_VERSION}/src/kclock-\${TERMUX_PKG_VERSION}.tar.xz",
+            ProjectScanner.guessUrl(plain, null, "kclock", "26.12.0", "kclock-26.12.0.tar.xz", "cmake+ecm").first)
+        assertNull(ProjectScanner.guessUrl(plain, null, "x", "1.0", "x-1.0.tar.gz", "make").first)
+    }
+
+    @Test fun optionsTermuxSwitchesOff() {
+        val off = ProjectScanner.termuxOff(listOf("-DFOO_BUILD_TESTS=ON  (tests)", "-DFOO_EXAMPLES=OFF  (x)", "-DFOO_GUI=ON  (gui)", "-DWITH_DOCS=ON  (d)"),
+            "include(CTest)\n", "cmake")
+        assertEquals(listOf("-DFOO_BUILD_TESTS=OFF", "-DWITH_DOCS=OFF", "-DBUILD_TESTING=OFF"), off)
+        assertEquals(listOf("-Dtests=false", "-Ddocs=disabled"), ProjectScanner.termuxOff(listOf("-Dtests=true  (boolean)", "-Ddocs=auto  (feature)"), "", "meson"))
+    }
+
+    @Test fun autofixRestoresDroppedSteps() {
+        val f = facts().copy(name = "blip", buildSystem = "cargo", depends = emptyList(), homepage = "https://github.com/someone/blip")
+        val model = "TERMUX_PKG_HOMEPAGE=https://github.com/someone/blip\n\ntermux_step_make() {\n\ttermux_setup_rust\n\tcargo build --release --target \$CARGO_TARGET_NAME\n}\n"
+        val (fixed, done) = TermuxLint.autofix(model, f)
+        assertTrue(done.toString(), done.any { "termux_step_make_install()" in it } && done.none { "termux_step_make()" in it })
+        assertEquals(1, Regex("""(?m)^termux_step_make\(\)""").findAll(fixed).count())
+        assertTrue(fixed, "target/\$CARGO_TARGET_NAME/release/blip" in fixed)
+    }
 }

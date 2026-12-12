@@ -388,6 +388,14 @@ object TermuxLint {
                 if (name == "TERMUX_PKG_EXTRA_CONFIGURE_ARGS" && "termux_step_configure()" in text) continue
                 text = setValue(text, name, value.trim('\n')); done += "added $name from the app's draft"
             }
+            // build steps of the draft the model dropped (KDE host tooling, cargo/go build, autoreconf…)
+            val mine = functions(text).keys
+            for ((fn, block) in functionBlocks(facts.draftRecipe())) {
+                if (fn in mine) continue
+                // the model's own step that does the same job keeps its version
+                if (fn == "termux_step_pre_configure" && "termux_step_configure" in mine) continue
+                text = text.trimEnd('\n') + "\n\n" + block + "\n"; done += "added $fn() from the app's draft"
+            }
             // dependencies the scan found must be listed
             if (facts.depends.isNotEmpty()) {
                 val have = cur["TERMUX_PKG_DEPENDS"]?.split(',')?.map { it.trim().substringBefore(' ') }?.filter { it.isNotEmpty() } ?: emptyList()
@@ -471,6 +479,23 @@ object TermuxLint {
         val v = values(text).first
         val about = listOfNotNull(v["TERMUX_PKG_SRCURL"], v["TERMUX_PKG_HOMEPAGE"]).filter { it != "TODO" }.joinToString(" ")
         return about.isEmpty() || about.contains(facts.name, ignoreCase = true) || (facts.homepage != null && about.contains(facts.homepage))
+    }
+
+    /** Each function's full text ("name() {" … "}"), by name. */
+    private fun functionBlocks(text: String): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        val lines = text.lines()
+        var i = 0
+        while (i < lines.size) {
+            val m = Regex("""^(?:function[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{?[ \t]*$""").find(lines[i])
+            if (m == null) { i++; continue }
+            val start = i
+            i++
+            while (i < lines.size && !lines[i].startsWith("}")) i++
+            out.putIfAbsent(m.groupValues[1], lines.subList(start, minOf(i + 1, lines.size)).joinToString("\n"))
+            i++
+        }
+        return out
     }
 
     /** Bodies of the shell functions in a recipe (from "name() {" to the "}" that starts a line). */

@@ -108,17 +108,24 @@ data class ProjectFacts(
     val sourceDir: String?,
     /** TERMUX_PKG_EXTRA_MAKE_ARGS a plain Makefile needs (it sets PREFIX, CC… itself) */
     val makeArgs: String? = null,
+    /** the project's repository (https://host/owner/repo), found in its files */
+    val repo: String? = null,
+    /** a download URL worked out from [repo] (not certain: the tag name is guessed), and how */
+    val srcUrlGuess: String? = null,
+    val srcUrlHow: String? = null,
+    /** configure options real Termux recipes set for this kind of option (tests, docs, examples… off) */
+    val termuxArgs: List<String> = emptyList(),
 )
 
 /** The draft recipe the app writes from [ProjectFacts]: everything that is known for certain. */
 fun ProjectFacts.draftRecipe(): String = buildString {
     fun q(v: String) = "\"" + v.replace("\"", "\\\"") + "\""
-    appendLine("TERMUX_PKG_HOMEPAGE=" + (homepage ?: "TODO"))
+    appendLine("TERMUX_PKG_HOMEPAGE=" + (homepage ?: repo ?: "TODO"))
     appendLine("TERMUX_PKG_DESCRIPTION=" + q(description ?: "TODO"))
     appendLine("TERMUX_PKG_LICENSE=" + q(licenses.joinToString(", ").ifEmpty { "TODO" }))
     appendLine("TERMUX_PKG_MAINTAINER=\"@termux\"")
     appendLine("TERMUX_PKG_VERSION=" + q(version ?: "TODO"))
-    appendLine("TERMUX_PKG_SRCURL=" + q(srcUrl ?: "TODO"))
+    appendLine("TERMUX_PKG_SRCURL=" + q(srcUrl ?: srcUrlGuess ?: "TODO"))
     appendLine("TERMUX_PKG_SHA256=" + (sha256 ?: "TODO"))
     if (depends.isNotEmpty()) appendLine("TERMUX_PKG_DEPENDS=" + q(depends.joinToString(", ")))
     if (buildDepends.isNotEmpty()) appendLine("TERMUX_PKG_BUILD_DEPENDS=" + q(buildDepends.joinToString(", ")))
@@ -126,9 +133,10 @@ fun ProjectFacts.draftRecipe(): String = buildString {
     when (buildSystem) {
         "make", "cargo", "go" -> appendLine("TERMUX_PKG_BUILD_IN_SRC=true")
     }
+    if (termuxArgs.isNotEmpty() && buildSystem != "cmake+ecm") appendLine("TERMUX_PKG_EXTRA_CONFIGURE_ARGS=\"\n" + termuxArgs.joinToString("\n") + "\n\"")
     when (buildSystem) {
         "cmake+ecm" -> {
-            appendLine("TERMUX_PKG_EXTRA_CONFIGURE_ARGS=\"\n-DCMAKE_SYSTEM_NAME=Linux\n-DKDE_INSTALL_QMLDIR=lib/qt6/qml\n-DKDE_INSTALL_QTPLUGINDIR=lib/qt6/plugins\n\"")
+            appendLine("TERMUX_PKG_EXTRA_CONFIGURE_ARGS=\"\n" + (listOf("-DCMAKE_SYSTEM_NAME=Linux", "-DKDE_INSTALL_QMLDIR=lib/qt6/qml", "-DKDE_INSTALL_QTPLUGINDIR=lib/qt6/plugins") + termuxArgs).joinToString("\n") + "\n\"")
             appendLine()
             appendLine("termux_step_pre_configure() {")
             appendLine("\tif [[ \"\$TERMUX_ON_DEVICE_BUILD\" == \"false\" ]]; then")
@@ -187,6 +195,9 @@ fun ProjectFacts.promptText(similar: Pair<String, String>?): String = buildStrin
         else -> "not recognised"
     })
     if (licenses.isNotEmpty()) appendLine("- license: ${licenses.joinToString(", ")} (from $licenseSource)")
+    if (srcUrl == null && srcUrlGuess != null) appendLine("- download URL $srcUrlGuess: worked out from the project's repository ($srcUrlHow). The checksum is the uploaded file's, so it only matches if that is the same file; say so to the user.")
+    if (srcUrl == null && srcUrlGuess == null) appendLine("- no download URL in the source or the message: leave TERMUX_PKG_SRCURL as TODO and ask the user where the file comes from.")
+    if (termuxArgs.isNotEmpty()) appendLine("- switched off as Termux recipes do: ${termuxArgs.joinToString(" ")}")
     if (unmatched.isNotEmpty()) appendLine("- needed but not found among Termux packages (check by hand): ${unmatched.joinToString(", ")}")
     if (optional.isNotEmpty()) appendLine("- optional or other-platform libraries (leave them out unless needed): ${optional.take(12).joinToString(", ")}")
     if (options.isNotEmpty()) appendLine("- options the source offers (the defaults are what Termux builds; don't copy this list into the recipe, add one only for a reason): ${options.take(12).joinToString("; ")}")
@@ -374,9 +385,6 @@ object ProjectScanner {
                 options += (if (m.groupValues[1] == "ENABLE") "--enable-" else "--with-") + m.groupValues[2]
             }
             if (Regex("""\bncurses|curses\b""").containsMatchIn(configureAc) && "ncurses" in pkgs) add("ncurses", "curses")
-            Regex("""AC_ARG_(ENABLE|WITH)\s*\(\s*\[?([\w-]+)\]?""").findAll(configureAc).forEach { m ->
-                options += (if (m.groupValues[1] == "ENABLE") "--enable-" else "--with-") + m.groupValues[2]
-            }
             if (Regex("""AC_PROG_CXX\b""").containsMatchIn(configureAc) && hasCxxSources(root)) add("libc++", "C++")
             if (!hasConfigure) {
                 buildOnly += listOf("autoconf", "automake").filter { pkgs.isEmpty() || it in pkgs }
@@ -447,6 +455,13 @@ object ProjectScanner {
         notes.removeAll { it.startsWith("homepage:") || it.startsWith("repository:") || it.startsWith("description:") || it.startsWith("license:") }
 
         val srcUrl = urlFor(archiveName, version, request)
+        val repo = findRepo(root, name, request)
+        val (guess, how) = if (srcUrl == null) guessUrl(root, repo, name, version, archiveName, buildSystem) else (null to null)
+        val termuxArgs = termuxOff(options, cmake, buildSystem)
+        // libandroid-support adds what Bionic lacks for terminal programs (wcwidth, nl_langinfo…)
+        if ("libandroid-support" in pkgs || pkgs.isEmpty()) {
+            if (usesAny(root, Regex("""\b(wcwidth|wcswidth|nl_langinfo)\s*\("""))) add("libandroid-support", "wcwidth/nl_langinfo")
+        }
 
         if (buildSystem == "cmake+ecm") {
             notes += "KDE project (extra-cmake-modules): copy the KDE recipe pattern below (EXTRA_CONFIGURE_ARGS with " +
@@ -463,12 +478,122 @@ object ProjectScanner {
             depends = wanted.sorted(), buildDepends = (buildOnly - wanted).sorted(),
             optional = optional.toList().take(25), unmatched = unmatched.toList().take(20), options = options.distinct().take(25), notes = notes.distinct(),
             sourceDir = sourceDir,
-            makeArgs = makeArgs,
+            makeArgs = makeArgs, repo = repo, srcUrlGuess = guess, srcUrlHow = how, termuxArgs = termuxArgs,
         )
     }
 
     private fun hasCxxSources(root: File): Boolean =
         root.walkTopDown().maxDepth(4).take(5000).any { it.isFile && (it.extension in setOf("cpp", "cc", "cxx", "hpp")) }
+
+    private val SKIP_DIRS = Regex("""/(vendor|third_party|thirdparty|3rdparty|external|extern|node_modules|subprojects|deps|\.cargo|\.git)(/|$)""", RegexOption.IGNORE_CASE)
+    private val SOURCE_EXT = setOf("c", "h", "cc", "cpp", "cxx", "hpp", "hh")
+
+    /** Does a C/C++ file of the project (not vendored code) match [re]? */
+    private fun usesAny(root: File, re: Regex): Boolean = root.walkTopDown().maxDepth(6)
+        .filter { it.isFile && it.extension in SOURCE_EXT && !SKIP_DIRS.containsMatchIn(it.path) }
+        .take(3000).any { re.containsMatchIn(read(it)) }
+
+    private val FORGE_URL = Regex("""https?://(github\.com|gitlab\.com|codeberg\.org|invent\.kde\.org)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)""")
+
+    private fun norm(s: String) = s.lowercase().replace(Regex("""[^a-z0-9]"""), "")
+
+    /**
+     * The project's own repository among the forge links in its files (and the user's message): the
+     * one named like the project, mentioned most. Links to other projects (libraries, forks) are
+     * named differently.
+     */
+    fun findRepo(root: File, name: String, request: String = ""): String? {
+        val counts = HashMap<String, Int>()
+        fun scanText(t: String, weight: Int) = FORGE_URL.findAll(t).forEach { m ->
+            val repo = m.groupValues[3].removeSuffix(".git").trimEnd('.')
+            if (repo.isEmpty()) return@forEach
+            counts.merge("https://${m.groupValues[1]}/${m.groupValues[2]}/$repo", weight, Int::plus)
+        }
+        scanText(request, 100)
+        Regex("""(?m)^module\s+((?:github\.com|gitlab\.com|codeberg\.org)/[\w.-]+/[\w.-]+)""").find(read(File(root, "go.mod")))?.let { scanText("https://" + it.groupValues[1], 50) }
+        root.walkTopDown().maxDepth(4).filter { it.isFile && it.length() < 300_000 && !SKIP_DIRS.containsMatchIn(it.path) }
+            .take(4000).forEach { f ->
+                val ext = f.extension.lowercase()
+                if (ext in setOf("png", "jpg", "gif", "ico", "svg", "ttf", "otf", "woff", "gz", "xz", "zip", "so", "a", "o", "lock")) return@forEach
+                scanText(read(f), 1)
+            }
+        val n = norm(name)
+        fun score(url: String): Int {
+            val r = norm(url.substringAfterLast('/'))
+            return when { r == n -> 3; n.endsWith(r) && r.length >= 3 -> 2; r.endsWith(n) && n.length >= 3 -> 2; else -> 0 }
+        }
+        return counts.entries.filter { score(it.key) > 0 }
+            .maxWithOrNull(compareBy<Map.Entry<String, Int>>({ score(it.key) }, { it.value }))?.key
+    }
+
+    /**
+     * Whether the project's tags are "v1.2.3" or "1.2.3", from its release notes (CHANGELOG, NEWS…):
+     * true, false, or null when they don't say.
+     */
+    fun vTags(root: File, version: String): Boolean? {
+        val docs = root.listFiles()?.filter { it.isFile && Regex("""^(change|news|release|history|changes)""", RegexOption.IGNORE_CASE).containsMatchIn(it.name) } ?: return null
+        val v = Regex.escape(version)
+        var withV = 0; var plain = 0
+        for (f in docs) {
+            val t = read(f).take(60_000)
+            // links to tags are the best evidence (compare/v1.5…v1.6, releases/tag/1.6)
+            Regex("""(?:compare/|/tag/|/tags/|/tree/|\.\.\.)(v?)$v(?![\w]|\.\d)""").findAll(t).forEach { if (it.groupValues[1] == "v") withV += 5 else plain += 5 }
+            withV += Regex("""(?<![\w./])v$v(?![\w]|\.\d)""").findAll(t).count()
+            plain += Regex("""(?m)^[#=*\s\[]*(?:version\s+|release\s+|what's new in version\s+)?$v(?![\w.])""", RegexOption.IGNORE_CASE).findAll(t).count()
+        }
+        return when { withV > 0 && withV >= plain -> true; plain > 0 -> false; else -> null }
+    }
+
+    /** A download URL for [version] from the repository, the way Termux recipes write them. */
+    fun guessUrl(root: File, repo: String?, name: String, version: String?, archive: String?, buildSystem: String): Pair<String?, String?> {
+        if (version == null) return null to null
+        val vt = "\${TERMUX_PKG_VERSION}"
+        // KDE Gear (YY.MM.P): the release service on download.kde.org
+        if (buildSystem == "cmake+ecm" && Regex("""^(2\d|[3-9]\d)\.(04|08|12)\.\d+$""").matches(version)) {
+            return "https://download.kde.org/stable/release-service/$vt/src/$name-$vt.tar.xz" to "a KDE Gear release (version YY.MM.P)"
+        }
+        if (repo == null) return null to null
+        val host = repo.substringAfter("://").substringBefore('/')
+        val repoName = repo.substringAfterLast('/')
+        val v = vTags(root, version)
+        val tag = if (v ?: (host == "github.com")) "v$vt" else vt
+        val tagHow = when (v) { true -> "tags like v$version in its release notes"; false -> "tags like $version in its release notes"; null -> if (host == "github.com") "tag v$version assumed (what most GitHub recipes use); check it" else "tag $version assumed; check it" }
+        // a release tarball (generated ./configure, or .xz/.bz2, which GitHub's tag archives never are)
+        val release = archive != null && (archive.endsWith(".tar.xz") || archive.endsWith(".tar.bz2") ||
+            (File(root, "configure").isFile && File(root, "configure.ac").isFile && File(root, "Makefile.in").isFile))
+        val file = archive?.replace(version, vt)
+        return when (host) {
+            "github.com" -> if (release && file != null) "$repo/releases/download/$tag/$file" to "a release file of $repo; $tagHow"
+                else "$repo/archive/refs/tags/$tag.tar.gz" to "the tag archive of $repo; $tagHow"
+            "gitlab.com" -> "$repo/-/archive/$tag/$repoName-$tag.tar.gz" to "the tag archive of $repo; $tagHow"
+            "codeberg.org" -> "$repo/archive/$tag.tar.gz" to "the tag archive of $repo; $tagHow"
+            else -> null to null
+        }
+    }
+
+    /** words in option names that Termux recipes switch off (counted over the 3,304 real recipes) */
+    private val OFF_WORDS = setOf("TEST", "TESTS", "TESTING", "UNITTEST", "UNITTESTS", "EXAMPLE", "EXAMPLES", "DEMO", "DEMOS",
+        "DOC", "DOCS", "DOCUMENTATION", "BENCHMARK", "BENCHMARKS", "BENCH", "BINDINGS", "WERROR", "SYSTEMD", "CCACHE",
+        "COVERAGE", "SANITIZER", "SANITIZERS", "SANITIZE", "FUZZ", "FUZZING", "FUZZER")
+
+    /** Options on by default that real recipes switch off: tests, examples, docs, benchmarks, -Werror… */
+    fun termuxOff(options: List<String>, cmake: String, buildSystem: String): List<String> {
+        val out = mutableListOf<String>()
+        for (o in options) {
+            val m = Regex("""^-D([\w-]+)=(\S*)""").find(o) ?: continue
+            val (opt, value) = m.destructured
+            val words = opt.uppercase().split('_', '-').toSet()
+            if ((words intersect OFF_WORDS).isEmpty()) continue
+            out += when (value.lowercase()) {
+                "on", "true", "yes", "1" -> "-D$opt=" + (if (buildSystem == "meson") "false" else "OFF")
+                "enabled", "auto" -> "-D$opt=disabled"
+                else -> continue
+            }
+        }
+        if (buildSystem.startsWith("cmake") && Regex("""include\s*\(\s*CTest\s*\)""", RegexOption.IGNORE_CASE).containsMatchIn(cmake) &&
+            out.none { it.startsWith("-DBUILD_TESTING=") }) out += "-DBUILD_TESTING=OFF"
+        return out
+    }
 
     /** All CMakeLists.txt and *.cmake text of the project (top folders first, bounded). */
     private fun cmakeTexts(root: File): String = root.walkTopDown().maxDepth(4)

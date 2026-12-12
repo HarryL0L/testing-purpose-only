@@ -75,7 +75,8 @@ class CodeTools(context: Context) {
             facts = f
             val summary = "${r.files} files unpacked in ${root.relativeTo(workspace).path}" + (if (r.truncated) " (stopped at the size limit)" else "") +
                 " · ${f.buildSystem} · ${f.licenses.joinToString(", ").ifEmpty { "license not found" }}" +
-                (if (f.depends.isNotEmpty()) " · needs ${f.depends.joinToString(", ")}" else "")
+                (if (f.depends.isNotEmpty()) " · needs ${f.depends.joinToString(", ")}" else "") +
+                (f.repo?.let { " · from ${it.substringAfter("://")}" } ?: "")
             return@withContext Upload(name, "uploads/$name", size, summary, f, similar, null)
         }
         val head = file.inputStream().use { it.readNBytes(200_000) }
