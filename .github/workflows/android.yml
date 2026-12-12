@@ -1,0 +1,62 @@
+# Builds the launcher APKs. If GL4ALL's source is in external/gl4all (vendored or a
+# git submodule), its Android libraries are built first with the NDK and bundled;
+# otherwise the APKs are built without GL4ALL (the launcher reports it as missing).
+name: android
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      NDK_VERSION: 28.2.13676358   # r28c, as in app/build.gradle.kts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Install Android NDK, CMake and Ninja
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build zip
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;$NDK_VERSION" "cmake;3.31.6" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Check for GL4ALL source
+        id: gl4all
+        run: |
+          if [ -f external/gl4all/CMakeLists.txt ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::external/gl4all not found: building the APKs without GL4ALL"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache GL4ALL build
+        if: steps.gl4all.outputs.present == 'true'
+        uses: actions/cache@v4
+        with:
+          path: build/gl4all-dist
+          key: gl4all-${{ hashFiles('external/gl4all/**') }}-ndk-${{ env.NDK_VERSION }}-api26
+
+      - name: Build GL4ALL
+        if: steps.gl4all.outputs.present == 'true'
+        run: scripts/ci-gl4all.sh
+
+      - name: Build APKs
+        run: ./gradlew --no-daemon --console=plain assembleDebug assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lwjgl-launcher-apks
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

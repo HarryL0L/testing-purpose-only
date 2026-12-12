@@ -29,7 +29,13 @@ GL4ALL is built separately and dropped in as a prebuilt library. GL4ALL's
 `tools/android/build-android-libs.sh` (0.1.11 and newer) builds it with the NDK for
 every ABI, checks the results and packages `dist/gl4all-<version>-android.zip`; see
 GL4ALL's `tools/android/BUILD-ANDROID.md` (it also covers CI and building on a phone
-in Termux). From that zip:
+in Termux). Install the zip into the app with:
+
+```sh
+scripts/install-gl4all.sh gl4all-0.1.11-android.zip
+```
+
+which copies:
 
 ```
 jniLibs/arm64-v8a/libgl4all.so    -> app/src/main/jniLibs/arm64-v8a/libgl4all.so
@@ -42,6 +48,21 @@ launcher shows GL4ALL as missing and the test buttons are disabled. The license 
 must ship with the APK: glslang's license requires it.
 
 Current version: GL4ALL 0.1.11 (NDK r28c, API 26, static libc++, glslang 16.7.0 built in).
+
+## CI (GitHub Actions)
+
+`.github/workflows/android.yml` runs on every push and pull request, and by hand
+(Actions → android → Run workflow):
+
+1. installs NDK r28c, CMake, Ninja and the Android platform on an Ubuntu runner;
+2. if GL4ALL's source is in `external/gl4all` (vendored, or a git submodule), builds
+   its Android libraries with GL4ALL's `tools/android/build-android-libs.sh` and
+   installs them with `scripts/install-gl4all.sh` (`scripts/ci-gl4all.sh`). The result
+   is cached until the GL4ALL source changes, so glslang is compiled only once;
+3. builds the debug and release APKs and uploads them as the `lwjgl-launcher-apks`
+   artifact.
+
+Without `external/gl4all` the APKs are built without GL4ALL, with a warning.
 
 ## Testing on a phone
 
