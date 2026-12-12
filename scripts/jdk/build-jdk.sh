@@ -28,8 +28,10 @@ NDK=${ANDROID_NDK_HOME:-}
 if [ -z "$NDK" ]; then NDK=$(ls -d "${ANDROID_HOME:-/opt/android-sdk}"/ndk/* | sort -V | tail -1); fi
 NDKB=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
 case $ARCH in
-  arm64) TRIPLE=aarch64-linux-android; CCP=aarch64-linux-android$API ;;
-  arm)   TRIPLE=armv7a-linux-androideabi; CCP=armv7a-linux-androideabi$API ;;
+  arm64) TRIPLE=aarch64-linux-android; CCP=aarch64-linux-android$API; EXTRA_CONF=() ;;
+  arm)   TRIPLE=armv7a-linux-androideabi; CCP=armv7a-linux-androideabi$API
+         # armeabi-v7a: ARMv7-A, Thumb-2, soft-float calls with VFP
+         EXTRA_CONF=(--with-abi-profile=arm-vfp-sflt) ;;
   *) echo "unknown arch $ARCH" >&2; exit 1 ;;
 esac
 
@@ -75,7 +77,8 @@ if [ ! -f spec.gmk ]; then
     --x-includes="$D/include" --x-libraries="$D/lib" \
     --with-version-opt=lwjgllauncher \
     --with-extra-cflags="-fPIC -DANDROID" --with-extra-cxxflags="-fPIC -DANDROID" \
-    --with-extra-ldflags="-L$D/lib -Wl,--undefined-version"
+    --with-extra-ldflags="-L$D/lib -Wl,--undefined-version" \
+    "${EXTRA_CONF[@]}"
   # No Serviceability Agent: it needs glibc's core-file structs, and the launcher
   # doesn't ship it. configure has no switch for it.
   sed -i 's/^INCLUDE_SA=true/INCLUDE_SA=false/' spec.gmk

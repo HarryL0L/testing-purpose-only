@@ -1,5 +1,5 @@
 diff --git a/make/autoconf/flags-cflags.m4 b/make/autoconf/flags-cflags.m4
-index ab8c48e16..f5bd118ff 100644
+index ab8c48e16..9aa719990 100644
 --- a/make/autoconf/flags-cflags.m4
 +++ b/make/autoconf/flags-cflags.m4
 @@ -67,7 +67,13 @@ AC_DEFUN([FLAGS_SETUP_SHARED_LIBS],
@@ -17,6 +17,18 @@ index ab8c48e16..f5bd118ff 100644
        fi
        SET_SHARED_LIBRARY_NAME='-Wl,-soname=[$]1'
        SET_SHARED_LIBRARY_MAPFILE='-Wl,-version-script=[$]1'
+@@ -822,6 +828,11 @@ AC_DEFUN([FLAGS_SETUP_CFLAGS_CPU_DEP],
+     elif test "x$FLAGS_CPU" = xs390x; then
+       $1_CFLAGS_CPU="-mbackchain -march=z10"
+     fi
++  elif test "x$TOOLCHAIN_TYPE" = xclang && test "x$FLAGS_CPU" = xarm; then
++    # 32-bit ARM with clang (Android NDK): what the gcc branch sets, but keep the
++    # NDK's FPU (VFPv3-D16/NEON) instead of -mfpu=vfp.
++    $1_CFLAGS_CPU="-fsigned-char $ARM_ARCH_TYPE_FLAGS -mfloat-abi=softfp -DFLOAT_ARCH=-vfp-sflt -DJDK_ARCH_ABI_PROP_NAME='\"\$(JDK_ARCH_ABI_PROP_NAME)\"'"
++    $1_CFLAGS_CPU_JVM="-DARM"
+ 
+     if test "x$FLAGS_CPU_ARCH" != xarm &&  test "x$FLAGS_CPU_ARCH" != xppc; then
+       # for all archs except arm and ppc, prevent gcc to omit frame pointer
 diff --git a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp b/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
 index 71a1ceba6..dba7f5613 100644
 --- a/src/hotspot/cpu/aarch64/macroAssembler_aarch64.cpp
