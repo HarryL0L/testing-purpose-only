@@ -35,7 +35,8 @@ class CodeTools(context: Context) {
     private val fixes = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
     private fun fixRecipe(name: String, text: String): String {
-        val (fixed, done) = TermuxLint.autofix(text, facts)
+        // the upload's facts are for the recipe itself, not for other files the model writes
+        val (fixed, done) = TermuxLint.autofix(text, facts.takeIf { name.substringAfterLast('/') == "build.sh" })
         fixes[name] = done
         return fixed
     }
@@ -187,6 +188,12 @@ class CodeTools(context: Context) {
         val sc = shellcheck(file)
         val text = runCatching { file.readText() }.getOrDefault("")
         if (!isRecipe(file.name, text)) return@withContext sc
+        if (file.name != "build.sh" && "TERMUX_PKG_" !in text) {
+            // build steps split off into another file: the build system only reads build.sh
+            return@withContext ToolResult("shellcheck ${file.name}", 1, listOf(sc.output,
+                "${file.name}: error: this file defines termux_step_* steps, but the build system only reads build.sh. " +
+                    "Put the steps in build.sh (one recipe file) and reply with the complete build.sh.").filter { it.isNotBlank() }.joinToString("\n"))
+        }
         val lint = lint(file.name)
         val scProblems = sc.output.isNotBlank() || !sc.ok
         val fixed = fixes[file.name].orEmpty().joinToString("\n") { "${file.name}: fixed by the app: $it" }
@@ -327,7 +334,9 @@ class CodeTools(context: Context) {
                 "only when it helps the task."
 
         /** A Termux recipe, or meant to be one (Termux names it build.sh): gets the Termux checks. */
-        fun isRecipe(name: String, text: String): Boolean = "TERMUX_PKG_" in text || name == "build.sh"
+        /** termux-packages recipes: build.sh, anything setting TERMUX_PKG_*, or defining termux_step_* steps (a recipe split off into another file) */
+        fun isRecipe(name: String, text: String): Boolean = "TERMUX_PKG_" in text || name == "build.sh" ||
+            Regex("""(?m)^termux_step_\w+\s*\(\)""").containsMatchIn(text)
 
         /** The workspace file name for a script. */
         fun fileNameFor(script: String): String = if ("TERMUX_PKG_" in script) "build.sh" else "script.sh"

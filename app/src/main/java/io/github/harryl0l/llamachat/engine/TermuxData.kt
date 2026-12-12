@@ -340,11 +340,38 @@ object TermuxLint {
             var removed = 0
             val lines = text.split('\n')
             val inside = insideFunctions(lines)
-            for ((i, line) in lines.withIndex()) {
-                if (!inside[i] && line == line.trimStart() && DEFAULT_STEP_LINE.matches(line.trim() + "\n")) removed++
-                else kept.append(line).append('\n')
+            // the uploaded project's own build tool run by hand at the top level (cmake …, meson setup …, ninja)
+            val ownTool = when {
+                facts?.buildSystem?.startsWith("cmake") == true -> Regex("""^(cmake|ninja|make)(\s|$)""")
+                facts?.buildSystem == "meson" -> Regex("""^(meson|ninja)(\s|$)""")
+                else -> null
+            }
+            var i = 0
+            while (i < lines.size) {
+                // a command continued with \ over several lines is one block
+                var end = i
+                while (end < lines.size - 1 && lines[end].trimEnd().endsWith("\\")) end++
+                val line = lines[i]
+                val top = !inside[i] && line == line.trimStart() && line.isNotBlank()
+                if (top && (DEFAULT_STEP_LINE.matches(line.trim() + "\n") || ownTool?.containsMatchIn(line) == true)) removed++
+                else for (k in i..end) kept.append(lines[k]).append('\n')
+                i = end + 1
             }
             if (removed > 0) { text = kept.toString().removeSuffix("\n"); done += "removed $removed top-level build command(s): the build system runs configure, make and make install itself" }
+        }
+        // the build tools termux_setup_* brings are not package dependencies
+        for ((tool, setup) in listOf("golang" to "termux_setup_golang", "rust" to "termux_setup_rust", "zig" to "termux_setup_zig", "ninja" to "termux_setup_ninja")) {
+            if (setup !in text) continue
+            // (a runtime dependency can be real: delve and tinygo run go; lintFacts asks about it instead)
+            for (dv in listOf("TERMUX_PKG_BUILD_DEPENDS")) {
+                val cur = values(text).first[dv] ?: continue
+                if (cur.startsWith("\u0000") || cur.startsWith("(")) continue
+                val items = cur.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val rest = items.filter { it.substringBefore(' ') != tool }
+                if (rest.size == items.size) continue
+                text = if (rest.isEmpty()) text.replace(Regex("""(?m)^$dv=(?:"[^"]*"|\S*)[ \t]*\n?"""), "") else setValue(text, dv, rest.joinToString(", "))
+                done += "removed $tool from $dv: $setup provides it for the build"
+            }
         }
         // values written as arrays or computed are left as they are
         val v = values(text).first.filterValues { !it.startsWith("(") && !it.startsWith("\u0000") }
@@ -450,7 +477,16 @@ object TermuxLint {
                 "system runs $tool itself with the cross-compile options; a termux_step_configure() of your own loses them. Remove it " +
                 "and put options in TERMUX_PKG_EXTRA_CONFIGURE_ARGS."
         }
+        if (bs == "autotools" && functions(text).values.flatten().any { Regex("""(^|\s)(\./autogen\.sh|autoreconf)\b""").containsMatchIn(it) }) {
+            out += "warning: the uploaded source already has a ./configure script (it's a release tarball): running ./autogen.sh or " +
+                "autoreconf isn't needed and needs autoconf/automake in TERMUX_PKG_BUILD_DEPENDS. Remove it."
+        }
         val v = values(text).first
+        val runtime = v["TERMUX_PKG_DEPENDS"].orEmpty().split(',').map { it.trim().substringBefore(' ') }
+        for ((tool, setup) in listOf("golang" to "termux_setup_golang", "rust" to "termux_setup_rust")) {
+            if (tool in runtime && setup in text) out += "warning: $tool in TERMUX_PKG_DEPENDS makes every user install it, but $setup already " +
+                "provides it for the build. Keep it only if the program runs $tool itself when it's used; otherwise remove it."
+        }
         val deps = listOfNotNull(v["TERMUX_PKG_DEPENDS"], v["TERMUX_PKG_BUILD_DEPENDS"]).flatMap { it.split(',') }.map { it.trim().substringBefore(' ') }.toSet()
         val lower = text.lowercase()
         for (o in facts.optional) {

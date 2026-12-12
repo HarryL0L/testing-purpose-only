@@ -318,4 +318,32 @@ class ProjectScanTest {
         assertEquals(1, Regex("""(?m)^termux_step_make\(\)""").findAll(fixed).count())
         assertTrue(fixed, "target/\$CARGO_TARGET_NAME/release/blip" in fixed)
     }
+
+    @Test fun buildToolsAreNotDependencies() {
+        val model = "TERMUX_PKG_HOMEPAGE=https://example.org/tickle\nTERMUX_PKG_DEPENDS=\"golang, ncurses\"\nTERMUX_PKG_BUILD_DEPENDS=\"golang\"\n\n" +
+            "termux_step_make() {\n\ttermux_setup_golang\n\tgo build\n}\n"
+        val (fixed, done) = TermuxLint.autofix(model, null)
+        // build tools go from BUILD_DEPENDS; a runtime dependency may be real (delve runs go), so it's only questioned
+        assertTrue(fixed, "TERMUX_PKG_DEPENDS=\"golang, ncurses\"" in fixed && "BUILD_DEPENDS" !in fixed)
+        assertEquals(1, done.count { "removed golang" in it })
+        assertTrue(TermuxLint.lintFacts(fixed, facts().copy(buildSystem = "go")).any { "golang in TERMUX_PKG_DEPENDS" in it })
+    }
+
+    @Test fun topLevelCmakeOfACmakeProject() {
+        val f = facts().copy(buildSystem = "cmake")
+        val model = "TERMUX_PKG_HOMEPAGE=https://example.org/tickle\ncmake \\\n\t-DCMAKE_BUILD_TYPE=Release \\\n\t.\nmake\n" +
+            "termux_step_post_make_install() {\n\tcmake --install .\n}\n"
+        val (fixed, _) = TermuxLint.autofix(model, f)
+        assertFalse(fixed, Regex("""(?m)^(cmake|make|\s+-DCMAKE_BUILD_TYPE)""").containsMatchIn(fixed))
+        assertTrue("steps keep their commands", "\tcmake --install ." in fixed)
+        // without the scan, a top-level cmake stays for the linter to explain
+        assertTrue(TermuxLint.autofix(model, null).first.contains("cmake \\"))
+    }
+
+    @Test fun autogenOnAReleaseTarball() {
+        val f = facts().copy(buildSystem = "autotools")
+        val recipe = "TERMUX_PKG_HOMEPAGE=https://example.org/tickle\n\ntermux_step_pre_configure() {\n\t./autogen.sh\n}\n"
+        assertTrue(TermuxLint.lintFacts(recipe, f).any { "already has a ./configure" in it })
+        assertFalse(TermuxLint.lintFacts(recipe, f.copy(buildSystem = "autotools-no-configure")).any { "already has" in it })
+    }
 }
