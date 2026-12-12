@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LWJGL Launcher</string>
+    <string name="device_section">Device</string>
+    <string name="components_section">Components</string>
+    <string name="tests_section">Tests</string>
+    <string name="test_core">GL4ALL test: OpenGL 4.5 core</string>
+    <string name="test_compat">GL4ALL test: compatibility profile</string>
+    <string name="launch_game">Launch game (not available yet)</string>
+</resources>

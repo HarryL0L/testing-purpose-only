@@ -1,3 +1,14 @@
-target/
-demo/build/
-*.class
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+.cxx/
+.externalNativeBuild/
+captures/
+.idea/
+*.iml
+
+# Prebuilt GL4ALL binaries: built separately (see docs/BUILDING.md)
+app/src/main/jniLibs/*/libgl4all.so
