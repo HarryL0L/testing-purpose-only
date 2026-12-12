@@ -198,8 +198,10 @@ JNIEXPORT void JNICALL JNI(setSurface)(JNIEnv *env, jclass cls, jobject jsurface
 {
     ANativeWindow *win = jsurface ? ANativeWindow_fromSurface(env, jsurface) : NULL;
     pthread_mutex_lock(&lock);
-    win_w = w;
-    win_h = h;
+    if (win) { /* keep the last size while detached: a game must not see a 0x0 resize */
+        win_w = w;
+        win_h = h;
+    }
     if (surface) {
         if (win != attached_window) {
             /* new window, or none (surfaceDestroyed): blocks until no present uses
