@@ -27,6 +27,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
@@ -121,9 +123,94 @@ private fun CommandCard(msg: ChatMessage, vm: ChatViewModel) {
     }
 }
 
+/** What a lookup did, in words: (while running, when done). */
+private fun lookupLabel(command: String): Pair<String, String> {
+    val c = command.trim()
+    val arg = c.substringAfter(' ', "").trim()
+    return when (c.substringBefore(' ')) {
+        "termux_pkg" -> "Checking Termux packages for $arg" to "Checked Termux packages · $arg"
+        "web_search" -> "Searching for $arg" to "Searched · $arg"
+        else -> {
+            val u = arg.substringBefore(' ').removePrefix("https://").removePrefix("http://").removePrefix("www.").trimEnd('/')
+            val short = if (u.length > 48) u.take(47) + "…" else u
+            "Reading $short" to "Read · $short"
+        }
+    }
+}
+
+/**
+ * A web lookup, like Claude's tool steps: one quiet line ("Checked Termux packages · htop") that opens to
+ * show what came back. With "Ask before each lookup" on, it waits for Allow first.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LookupLine(msg: ChatMessage, vm: ChatViewModel) {
+    val (running, done) = lookupLabel(msg.text)
+    val output = vm.messages.firstOrNull { it.id > msg.id && it.tool == 1 && it.text.startsWith("$ " + msg.text.trim()) }?.text
+    val failed = output != null && Regex("""\n\((exit code [1-9]\d*|stopped after the time limit)\)$""").containsMatchIn(output)
+    var open by remember(msg.id) { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().animateContentSize().padding(horizontal = 4.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .then(if (output != null) Modifier.clickable { open = !open } else Modifier)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            if (msg.cmdState == 1 && output == null) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = muted)
+            } else {
+                Icon(Icons.Rounded.Public, null, Modifier.size(16.dp), tint = muted)
+            }
+            Spacer(Modifier.size(8.dp))
+            Text(
+                when {
+                    msg.cmdState == 0 -> "Look up online? $running"
+                    msg.cmdState == 2 -> "Not looked up · ${done.substringAfter(" · ")}"
+                    output == null -> "$running…"
+                    failed -> "Couldn't look it up · ${done.substringAfter(" · ")}"
+                    else -> done
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = muted,
+                maxLines = if (open) 3 else 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (output != null) {
+                Icon(
+                    if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Hide" else "Show",
+                    Modifier.size(18.dp), tint = muted,
+                )
+            }
+        }
+        if (msg.cmdState == 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 4.dp)) {
+                androidx.compose.material3.TextButton(onClick = { vm.approveCommand(msg) }, enabled = !vm.generating) { Text("Allow") }
+                androidx.compose.material3.TextButton(onClick = { vm.skipCommand(msg) }) { Text("Skip") }
+            }
+        }
+        if (open && output != null) {
+            // what came back, without the command line and the "from the web" marker the model gets
+            val shown = output.lines().drop(1).filterNot { it == io.github.harryl0l.llamachat.engine.WebTools.UNTRUSTED }
+                .joinToString("\n").trim()
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp).widthIn(max = 380.dp),
+            ) {
+                SelectionContainer {
+                    Text(shown, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                }
+            }
+        }
+    }
+}
+
 /** A tool run in the chat (e.g. ShellCheck on the model's script), drawn like a terminal. Long output folds. */
 @Composable
 fun ToolCard(msg: ChatMessage, vm: ChatViewModel) {
+    if (msg.tool == 3 && io.github.harryl0l.llamachat.engine.WebTools.isWebCommand(msg.text)) { LookupLine(msg, vm); return }
     if (msg.tool == 3) { CommandCard(msg, vm); return }
     var open by remember(msg.id) { mutableStateOf(false) }
     val lines = msg.text.lines()

@@ -50,6 +50,8 @@ data class AppSettings(
     val webAccess: Boolean = false,
     /** the user's own SearXNG (e.g. http://127.0.0.1:8888) for web_search; "" = Wikipedia and GitHub only */
     val searxngUrl: String = "",
+    /** ask before each lookup (otherwise they run on their own, shown as one line each) */
+    val webAsk: Boolean = false,
     val linkedFolders: Set<String> = emptySet(),
     val contextSize: Int = 4096,
     /** 0 = Auto: the fast cores (see CpuInfo) */
@@ -103,6 +105,7 @@ class SettingsStore(private val context: Context) {
         val autoRunCommands = booleanPreferencesKey("auto_run_commands")
         val webAccess = booleanPreferencesKey("web_access")
         val searxngUrl = stringPreferencesKey("searxng_url")
+        val webAsk = booleanPreferencesKey("web_ask")
         val folders = stringSetPreferencesKey("folders")
     }
 
@@ -129,6 +132,7 @@ class SettingsStore(private val context: Context) {
             autoRunCommands = p[K.autoRunCommands] ?: d.autoRunCommands,
             webAccess = p[K.webAccess] ?: d.webAccess,
             searxngUrl = p[K.searxngUrl] ?: d.searxngUrl,
+            webAsk = p[K.webAsk] ?: d.webAsk,
             linkedFolders = p[K.folders] ?: d.linkedFolders,
             contextSize = p[K.ctx] ?: d.contextSize,
             threads = p[K.threads] ?: d.threads,
@@ -186,6 +190,7 @@ class SettingsStore(private val context: Context) {
             p[K.autoRunCommands] = n.autoRunCommands
             p[K.webAccess] = n.webAccess
             p[K.searxngUrl] = n.searxngUrl
+            p[K.webAsk] = n.webAsk
             p[K.folders] = n.linkedFolders
         }
     }

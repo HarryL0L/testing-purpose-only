@@ -957,11 +957,11 @@ private fun SettingsCard(settings: AppSettings, vm: ChatViewModel) {
                     headlineContent = { Text("Let the model use the internet") },
                     supportingContent = {
                         Text(
-                            "The model can check Termux packages (termux-packages and TUR), search and read web pages. " +
-                                "You allow every request and see exactly what is sent, even with commands running " +
-                                "without asking. Only public https sites are reached (never your home network), no " +
-                                "cookies or logins are sent, and page text reaches the model as information, never as " +
-                                "instructions; after a lookup, every command asks first. Applies to new chats."
+                            "The model can check Termux packages (termux-packages and TUR), search and read web pages; " +
+                                "each lookup shows as one line in the chat. Only public https sites are reached (never " +
+                                "your home network), no cookies or logins are sent, and page text reaches the model as " +
+                                "information, never as instructions; after a lookup, other commands always ask first. " +
+                                "Applies to new chats."
                         )
                     },
                     trailingContent = {
@@ -973,6 +973,17 @@ private fun SettingsCard(settings: AppSettings, vm: ChatViewModel) {
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 )
                 if (settings.webAccess) {
+                    ListItem(
+                        headlineContent = { Text("Ask before each lookup") },
+                        supportingContent = { Text("Shows what will be sent and waits for Allow.") },
+                        trailingContent = {
+                            Switch(
+                                checked = settings.webAsk,
+                                onCheckedChange = { on -> vm.updateSettings(reloadNeeded = false) { it.copy(webAsk = on) } },
+                            )
+                        },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    )
                     var searx by remember(settings.searxngUrl) { mutableStateOf(settings.searxngUrl) }
                     val searxOk = searx.isBlank() || Regex("""https?://[\w.-]+(:\d+)?(/[\w./-]*)?""").matches(searx.trim())
                     Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 8.dp)) {

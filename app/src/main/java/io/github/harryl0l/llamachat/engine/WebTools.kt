@@ -36,6 +36,8 @@ class WebTools(
     /** the user's SearXNG address, or "" */
     private val searxng: () -> String = { "" },
     private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
+    /** termux-packages package names known offline (for "did you mean") */
+    private val names: () -> Collection<String> = { emptyList() },
 ) {
     class Fetched(val url: String, val type: String, val body: ByteArray, val truncated: Boolean)
 
@@ -62,23 +64,48 @@ class WebTools(
     // ---- termux_pkg ----
 
     private suspend fun termuxPkg(arg: String): String {
-        val name = arg.lowercase()
+        val name = arg.trim().lowercase().replace(Regex("\\s+"), "-")
         if (!PKG_NAME.matches(name)) throw IOException("usage: termux_pkg NAME (a package name, e.g. termux_pkg ppsspp)")
-        val found = coroutineScope {
-            REPOS.map { r ->
-                async {
-                    try {
-                        val f = fetch("${r.raw}/${r.dir}/$name/build.sh")
-                        r to String(f.body, Charsets.UTF_8)
-                    } catch (e: NotFound) {
-                        r to null
-                    } catch (e: IOException) {
-                        r to IOException("${r.dir}: ${e.message}")
-                    }
-                }
-            }.awaitAll()
+        val found = lookAll(name)
+        if (found.any { it.second is String }) return pkgReport(name, found)
+        // package names often differ from how people write them: prism-launcher → prismlauncher
+        val tried = mutableSetOf(name)
+        for (v in spellings(name) + similar(name).filter { norm(it) == norm(name) }) {
+            if (!tried.add(v)) continue
+            val f = lookAll(v)
+            if (f.any { it.second is String }) return "(No package is named \"$name\"; it is called \"$v\".)\n" + pkgReport(v, f)
         }
-        return pkgReport(name, found)
+        val near = similar(name).filter { it !in tried }.take(6)
+        val report = pkgReport(name, found)
+        return if (near.isEmpty()) report
+        else report.replace(" It may have another name:", " Similar package names: ${near.joinToString(", ")} (check one with termux_pkg NAME). Otherwise")
+    }
+
+    private suspend fun lookAll(name: String) = coroutineScope {
+        REPOS.map { r ->
+            async {
+                try {
+                    val f = fetch("${r.raw}/${r.dir}/$name/build.sh")
+                    r to (String(f.body, Charsets.UTF_8) as Any?)
+                } catch (e: NotFound) {
+                    r to null
+                } catch (e: IOException) {
+                    r to IOException("${r.dir}: ${e.message}")
+                }
+            }
+        }.awaitAll()
+    }
+
+    /** TUR's package names (read once, from GitHub) */
+    @Volatile private var turNames: List<String>? = null
+
+    private fun similar(name: String): List<String> {
+        val tur = turNames ?: runCatching {
+            val f = fetch("https://api.github.com/repos/termux-user-repository/tur/contents/tur")
+            val arr = org.json.JSONArray(String(f.body, Charsets.UTF_8))
+            (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.optString("type") == "dir" }.map { it.getString("name") }
+        }.getOrNull()?.also { turNames = it } ?: emptyList()
+        return nearNames(name, names() + tur)
     }
 
     // ---- web_search ----
@@ -277,11 +304,50 @@ class WebTools(
                     v["TERMUX_PKG_DESCRIPTION"]?.let { append("  ").append(it).append('\n') }
                     v["TERMUX_PKG_HOMEPAGE"]?.let { append("  homepage: ").append(it).append('\n') }
                     append("  the user installs it in Termux with: ").append(r.how(name)).append('\n')
+                    if (r.dir == "x11-packages" && name != "x11-repo") {
+                        append("  if it is a graphical program, its window needs a display: the Termux:X11 app plus " +
+                            "pkg install termux-x11-nightly, then start it with termux-x11 :0 & and run the program with DISPLAY=:0\n")
+                    }
                     append("  recipe: ${r.web}/${r.dir}/$name/build.sh\n")
                 }
                 append("(Versions are from the recipes on GitHub today; the built package can be a day or two behind. " +
                     "This was only a lookup: nothing has been installed.)")
             }
+        }
+
+        private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+        /** Other ways the same package name is written. */
+        fun spellings(name: String): List<String> = listOf(
+            name.replace("-", ""), name.replace("_", ""), name.replace("-", "_"), name.replace("_", "-"),
+            name.replace(".", ""), name.removeSuffix("-bin"), name.removeSuffix("-git"),
+        ).filter { it != name && PKG_NAME.matches(it) }.distinct()
+
+        /** Package names close to [name]: the same letters, one inside the other, or a typo or two away. */
+        fun nearNames(name: String, all: Collection<String>): List<String> {
+            val n = norm(name)
+            if (n.isEmpty()) return emptyList()
+            return all.distinct().mapNotNull { c ->
+                val m = norm(c)
+                val score = when {
+                    m == n -> 0
+                    n.length >= 4 && (m.contains(n) || n.contains(m) && m.length >= 4) -> 1 + kotlin.math.abs(m.length - n.length) / 4
+                    kotlin.math.abs(m.length - n.length) <= 2 && distance(m, n) <= (if (n.length >= 7) 2 else 1) -> 2
+                    else -> return@mapNotNull null
+                }
+                c to score
+            }.sortedWith(compareBy({ it.second }, { it.first.length })).map { it.first }
+        }
+
+        private fun distance(a: String, b: String): Int {
+            var prev = IntArray(b.length + 1) { it }
+            for (i in 1..a.length) {
+                val cur = IntArray(b.length + 1)
+                cur[0] = i
+                for (j in 1..b.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+                prev = cur
+            }
+            return prev[b.length]
         }
 
         /** TERMUX_PKG_* values set in a recipe (simple assignments, quotes removed). */

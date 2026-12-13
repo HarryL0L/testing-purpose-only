@@ -502,6 +502,13 @@ private fun EmptyState(
 @Composable
 private fun MessageBubble(msg: ChatMessage, vm: ChatViewModel, onOpenImage: (Attachment) -> Unit) {
     val isUser = msg.role == Role.User
+    // web lookups read like Claude's tool steps: one line each (the lookup card), no raw output or
+    // in-between "termux_pkg …" replies; only the answer is a bubble
+    if (msg.tool == 1 && io.github.harryl0l.llamachat.engine.CodeTools.isLookupOutput(msg.text)) return
+    if (!isUser && msg.tool == 0 && !msg.error && io.github.harryl0l.llamachat.engine.CodeTools.isLookupReply(msg.text, msg.streaming)) {
+        if (msg.streaming) LookupThinking()
+        return
+    }
     // ShellCheck and other tool runs: a terminal-style card
     if (msg.tool != 0) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { ToolCard(msg, vm) }
@@ -598,6 +605,17 @@ private fun MessageBubble(msg: ChatMessage, vm: ChatViewModel, onOpenImage: (Att
         }
         // what the engine did for this reply (video sampling, vision encoder, prompt, speed); live while it runs
         if (!isUser && msg.log.isNotEmpty()) ImageLog(msg, startOpen = false)
+    }
+}
+
+/** The model is deciding what to look up. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LookupThinking() {
+    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        LoadingIndicator(Modifier.size(24.dp))
+        Spacer(Modifier.size(8.dp))
+        Text("Looking it up…", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

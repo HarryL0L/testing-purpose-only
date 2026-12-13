@@ -135,4 +135,26 @@ class WebToolsTest {
         assertTrue("termux_pkg NAME" in p)
         assertTrue("There is no internet" in CodeTools.toolsPrompt(false))
     }
+
+    @Test
+    fun `package names are matched the way people write them`() {
+        assertTrue("prismlauncher" in WebTools.spellings("prism-launcher"))
+        assertTrue("python-pip" in WebTools.spellings("python_pip"))
+        val all = listOf("prismlauncher", "htop", "btop", "openjdk-21", "neovim", "neovim-qt", "ppsspp")
+        assertEquals("prismlauncher", WebTools.nearNames("Prism_Launcher", all).first())
+        assertEquals(listOf("neovim", "neovim-qt"), WebTools.nearNames("neovim", all))
+        assertEquals("ppsspp", WebTools.nearNames("ppssp", all).first()) // a typo
+        assertTrue(WebTools.nearNames("zzzz", all).isEmpty())
+    }
+
+    @Test
+    fun `lookup steps are not shown as replies`() {
+        assertTrue(CodeTools.isLookupReply("termux_pkg prism-launcher", false))
+        assertTrue(CodeTools.isLookupReply("```run\nweb_search Prism Launcher Termux\n```", false))
+        assertTrue(CodeTools.isLookupReply("termux_p", true)) // still being written
+        assertFalse(CodeTools.isLookupReply("Prism Launcher is in x11-packages: pkg install x11-repo, then pkg install prismlauncher.", false))
+        assertFalse(CodeTools.isLookupReply("Web browsers in Termux…", true))
+        assertTrue(CodeTools.isLookupOutput("$ termux_pkg htop\nhtop: in termux-packages"))
+        assertFalse(CodeTools.isLookupOutput("$ ls -l"))
+    }
 }

@@ -1668,7 +1668,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // web requests always ask (the user sees what is sent); after one, so does everything else: a page
         // could have talked the model into a harmful command
         val web = io.github.harryl0l.llamachat.engine.WebTools.isWebCommand(command)
-        if (s.autoRunCommands && !web && !webThisRequest && !io.github.harryl0l.llamachat.engine.CodeTools.touchesOutside(command)) approveCommand(card)
+        if (web && !s.webAsk) approveCommand(card)
+        else if (s.autoRunCommands && !web && !webThisRequest && !io.github.harryl0l.llamachat.engine.CodeTools.touchesOutside(command)) approveCommand(card)
     }
 
     /** The user OK'd the model's command: run it, then hand the output back to the model. */

@@ -257,11 +257,12 @@ class CodeTools(context: Context) {
     /** the user turned web access on (Settings); the internet tools answer only then */
     @Volatile var webEnabled = false
     @Volatile var searxng = ""
-    val web = WebTools({ searxng })
+    val web = WebTools({ searxng }, names = { runCatching { termux.lists.packages }.getOrDefault(emptySet()) })
 
     suspend fun run(command: String): ToolResult = withContext(Dispatchers.IO) {
         LINT_CMD.matchEntire(command.trim())?.let { return@withContext lint(it.groupValues[1].trim('"', '\'')) }
         if (WebTools.isWebCommand(command)) {
+            if (webEnabled) termux.ensure() // the offline package names, for "did you mean"
             return@withContext if (webEnabled) web.run(command)
             else ToolResult(command, 2, "Web access is off (the user can turn it on in Settings). Answer from what you know and say it may be out of date.")
         }
@@ -369,6 +370,25 @@ class CodeTools(context: Context) {
             val around = r.replace(blocks[0].value, "").trim()
             return inside.takeIf { WebTools.isWebCommand(it) && around.length <= 80 }
         }
+        private val WEB_NAMES = listOf("termux_pkg", "web_search", "web_open")
+
+        /**
+         * A reply that is only the model asking for a lookup (the step before its answer): the chat shows
+         * the lookup as one line instead. While [streaming], also a reply that is starting to be one.
+         */
+        fun isLookupReply(reply: String, streaming: Boolean): Boolean {
+            val r = normalize(reply)
+            val head = r.trim().trimStart('`').removePrefix("run").removePrefix("terminal").trimStart()
+            if (streaming && head.length >= 3 && WEB_NAMES.any { it.startsWith(head) || head.startsWith(it) }) return true
+            val c = extractCommand(r) ?: return false
+            if (!WebTools.isWebCommand(c)) return false
+            val rest = r.replace(c, "").replace(Regex("```(run|terminal)?"), "").replace("`", "").trim()
+            return rest.length <= 80
+        }
+
+        /** the output of a lookup, as sent to the model ("$ termux_pkg …") */
+        fun isLookupOutput(text: String): Boolean = WEB_NAMES.any { text.startsWith("$ $it") }
+
         private val ANY_BLOCK = Regex("```[A-Za-z]*[ \\t]*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
 
         /** Files the model wrote (```file NAME blocks): (path, content). */
