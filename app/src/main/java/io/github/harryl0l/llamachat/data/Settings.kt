@@ -46,6 +46,10 @@ data class AppSettings(
     val modelCommands: Boolean = true,
     /** run the model's commands without asking (still asks for ones that reach outside the workspace) */
     val autoRunCommands: Boolean = false,
+    /** the model may look things up online (termux_pkg, web_search, web_open), each request approved by the user */
+    val webAccess: Boolean = false,
+    /** the user's own SearXNG (e.g. http://127.0.0.1:8888) for web_search; "" = Wikipedia and GitHub only */
+    val searxngUrl: String = "",
     val linkedFolders: Set<String> = emptySet(),
     val contextSize: Int = 4096,
     /** 0 = Auto: the fast cores (see CpuInfo) */
@@ -97,6 +101,8 @@ class SettingsStore(private val context: Context) {
         val codeCheck = booleanPreferencesKey("code_check")
         val modelCommands = booleanPreferencesKey("model_commands")
         val autoRunCommands = booleanPreferencesKey("auto_run_commands")
+        val webAccess = booleanPreferencesKey("web_access")
+        val searxngUrl = stringPreferencesKey("searxng_url")
         val folders = stringSetPreferencesKey("folders")
     }
 
@@ -121,6 +127,8 @@ class SettingsStore(private val context: Context) {
             codeCheck = p[K.codeCheck] ?: d.codeCheck,
             modelCommands = p[K.modelCommands] ?: d.modelCommands,
             autoRunCommands = p[K.autoRunCommands] ?: d.autoRunCommands,
+            webAccess = p[K.webAccess] ?: d.webAccess,
+            searxngUrl = p[K.searxngUrl] ?: d.searxngUrl,
             linkedFolders = p[K.folders] ?: d.linkedFolders,
             contextSize = p[K.ctx] ?: d.contextSize,
             threads = p[K.threads] ?: d.threads,
@@ -176,6 +184,8 @@ class SettingsStore(private val context: Context) {
             p[K.codeCheck] = n.codeCheck
             p[K.modelCommands] = n.modelCommands
             p[K.autoRunCommands] = n.autoRunCommands
+            p[K.webAccess] = n.webAccess
+            p[K.searxngUrl] = n.searxngUrl
             p[K.folders] = n.linkedFolders
         }
     }

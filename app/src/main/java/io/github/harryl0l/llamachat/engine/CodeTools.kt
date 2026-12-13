@@ -254,13 +254,25 @@ class CodeTools(context: Context) {
      * folder, with `shellcheck` and the Termux helpers (recipe, search_recipes, termux_docs) defined
      * as shell functions. `termux_lint FILE` on its own runs [lint]. No input, 60 s limit.
      */
+    /** the user turned web access on (Settings); the internet tools answer only then */
+    @Volatile var webEnabled = false
+    @Volatile var searxng = ""
+    val web = WebTools({ searxng })
+
     suspend fun run(command: String): ToolResult = withContext(Dispatchers.IO) {
         LINT_CMD.matchEntire(command.trim())?.let { return@withContext lint(it.groupValues[1].trim('"', '\'')) }
+        if (WebTools.isWebCommand(command)) {
+            return@withContext if (webEnabled) web.run(command)
+            else ToolResult(command, 2, "Web access is off (the user can turn it on in Settings). Answer from what you know and say it may be out of date.")
+        }
         val data = termux.ensure()
         val prelude = buildString {
             if (available) append("shellcheck() { '${shellcheck.absolutePath}' \"\$@\"; }\n")
             if (data) append("_td='${termux.dir.absolutePath}'\n").append(HELPERS)
             append("termux_lint() { echo 'termux_lint: run it as a command on its own (termux_lint build.sh)'; return 2; }\n")
+            for (w in listOf("termux_pkg", "web_search", "web_open")) {
+                append("$w() { echo '$w: write it alone, on one line, in its own run block'; return 2; }\n")
+            }
         }
         exec(listOf("/system/bin/sh", "-c", prelude + command), command, 60)
     }
@@ -343,8 +355,15 @@ class CodeTools(context: Context) {
         private val OUTSIDE = Regex("(^|[\\s'\"=<>|;&(])(\\.\\.(/|\\s|$)|/(?!system/|dev/null\\b|proc/self\\b)[A-Za-z])")
 
         /** The first command the model asked to run (a ```run block), or null. */
-        fun extractCommand(reply: String): String? =
-            RUN.find(normalize(reply))?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+        fun extractCommand(reply: String): String? {
+            val r = normalize(reply)
+            RUN.find(r)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            // small models often write a web lookup bare, or in a plain code block: the user still approves it
+            val bare = r.trim().trim('`').trim()
+            if (WebTools.isWebCommand(bare)) return bare
+            return ANY_BLOCK.findAll(r).map { it.groupValues[1].trim() }.firstOrNull { WebTools.isWebCommand(it) }
+        }
+        private val ANY_BLOCK = Regex("```[A-Za-z]*[ \\t]*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
 
         /** Files the model wrote (```file NAME blocks): (path, content). */
         fun extractFiles(reply: String): List<Pair<String, String>> =
@@ -354,6 +373,11 @@ class CodeTools(context: Context) {
         fun touchesOutside(command: String): Boolean = OUTSIDE.containsMatchIn(command)
 
         /** What the model is told when it may use the terminal (added to the system prompt). */
+        /** The terminal tools, plus the internet ones when [web] is on. */
+        fun toolsPrompt(web: Boolean): String =
+            if (web) TOOLS_PROMPT.replace("There is no internet, no package manager", "There is no package manager") + " " + WebTools.PROMPT
+            else TOOLS_PROMPT
+
         const val TOOLS_PROMPT =
             "You can use a terminal on this phone. To run a command, write it in a block that starts with ```run " +
                 "and then stop: the user approves it and the output comes back to you. Use one command (or a short " +

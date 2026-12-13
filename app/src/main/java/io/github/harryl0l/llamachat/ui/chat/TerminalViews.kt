@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,7 +65,8 @@ private val Mono = FontFamily.Monospace
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CommandCard(msg: ChatMessage, vm: ChatViewModel) {
-    val outside = io.github.harryl0l.llamachat.engine.CodeTools.touchesOutside(msg.text)
+    val web = io.github.harryl0l.llamachat.engine.WebTools.isWebCommand(msg.text)
+    val outside = !web && io.github.harryl0l.llamachat.engine.CodeTools.touchesOutside(msg.text)
     Surface(
         color = MaterialTheme.colorScheme.inverseSurface,
         contentColor = MaterialTheme.colorScheme.inverseOnSurface,
@@ -73,12 +75,12 @@ private fun CommandCard(msg: ChatMessage, vm: ChatViewModel) {
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Terminal, null, Modifier.size(16.dp))
+                Icon(if (web) Icons.Rounded.Public else Icons.Rounded.Terminal, null, Modifier.size(16.dp))
                 Spacer(Modifier.size(6.dp))
                 Text(
                     when (msg.cmdState) {
-                        0 -> "The model wants to run this in the workspace:"
-                        1 -> "Ran in the workspace"
+                        0 -> if (web) "The model wants to look this up online:" else "The model wants to run this in the workspace:"
+                        1 -> if (web) "Looked up online" else "Ran in the workspace"
                         else -> "Not run"
                     },
                     style = MaterialTheme.typography.labelMedium,
@@ -86,8 +88,15 @@ private fun CommandCard(msg: ChatMessage, vm: ChatViewModel) {
             }
             Spacer(Modifier.size(6.dp))
             SelectionContainer {
-                Text("$ " + msg.text, fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp,
+                Text((if (web) "" else "$ ") + msg.text, fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp,
                     modifier = Modifier.horizontalScroll(rememberScrollState()))
+            }
+            if (web && msg.cmdState == 0) {
+                Text(
+                    "This text is sent to the internet. Check it holds nothing private.",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
             if (outside && msg.cmdState == 0) {
                 Text(
@@ -103,7 +112,7 @@ private fun CommandCard(msg: ChatMessage, vm: ChatViewModel) {
                     androidx.compose.material3.Button(onClick = { vm.approveCommand(msg) }, enabled = !vm.generating) {
                         Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(4.dp))
-                        Text("Run")
+                        Text(if (web) "Allow" else "Run")
                     }
                     androidx.compose.material3.OutlinedButton(onClick = { vm.skipCommand(msg) }) { Text("Skip") }
                 }

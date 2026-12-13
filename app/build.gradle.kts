@@ -160,6 +160,8 @@ dependencies {
     // reading uploaded source archives (.tar.gz/.tar.xz/.tar.bz2/.zip) for the code tools
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("org.tukaani:xz:1.9")
+    // the model's web tools (only when the user turns web access on): web pages to plain text
+    implementation("org.jsoup:jsoup:1.18.3")
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -168,4 +170,5 @@ dependencies {
     implementation(libs.compose.material.icons.extended)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303") // Android's org.json is only a stub in JVM tests
 }

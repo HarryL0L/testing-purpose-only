@@ -1404,6 +1404,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         nextToolTurn = false
         if (!toolTurn) {
             commandsThisRequest = 0 // a new request from the user: the command budget starts over
+            webThisRequest = false
             codeTools.request = text // recipes get checked against the project and version it names
         }
         val chatId = currentChatId ?: System.currentTimeMillis().toString().also { currentChatId = it }
@@ -1556,6 +1557,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val codeTools = io.github.harryl0l.llamachat.engine.CodeTools(app)
 
+    init {
+        // the internet tools follow the setting (declared here: codeTools must exist first)
+        viewModelScope.launch {
+            settings.collect {
+                codeTools.webEnabled = it.webAccess && it.modelCommands
+                codeTools.searxng = it.searxngUrl
+            }
+        }
+    }
+
     /** the next send() is tool output for the model (shown as a terminal card) */
     private var nextToolTurn = false
     /** fix rounds so far for the script being checked */
@@ -1601,11 +1612,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** the model's commands since the user's last message */
     private var commandsThisRequest = 0
+    /** the model read something from the web for this request: its commands always ask first from then on */
+    private var webThisRequest = false
 
     /** What the model is told: the user's system prompt, plus the terminal tools when it may use them. */
     private fun effectiveSystemPrompt(s: AppSettings): String =
         if (!s.modelCommands) s.systemPrompt
-        else listOf(s.systemPrompt, io.github.harryl0l.llamachat.engine.CodeTools.TOOLS_PROMPT).filter { it.isNotBlank() }.joinToString("\n\n")
+        else listOf(s.systemPrompt, io.github.harryl0l.llamachat.engine.CodeTools.toolsPrompt(s.webAccess)).filter { it.isNotBlank() }.joinToString("\n\n")
 
     /**
      * After a reply: files the model wrote (```file blocks) are saved in the workspace; a command it
@@ -1645,7 +1658,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val card = ChatMessage(nextId++, Role.User, command, tool = 3)
         messages += card
         val s = settings.value
-        if (s.autoRunCommands && !io.github.harryl0l.llamachat.engine.CodeTools.touchesOutside(command)) approveCommand(card)
+        // web requests always ask (the user sees what is sent); after one, so does everything else: a page
+        // could have talked the model into a harmful command
+        val web = io.github.harryl0l.llamachat.engine.WebTools.isWebCommand(command)
+        if (s.autoRunCommands && !web && !webThisRequest && !io.github.harryl0l.llamachat.engine.CodeTools.touchesOutside(command)) approveCommand(card)
     }
 
     /** The user OK'd the model's command: run it, then hand the output back to the model. */
@@ -1653,6 +1669,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (card.tool != 3 || card.cmdState != 0 || generating) return
         card.cmdState = 1
         viewModelScope.launch {
+            if (io.github.harryl0l.llamachat.engine.WebTools.isWebCommand(card.text)) webThisRequest = true
             val r = codeTools.run(card.text)
             terminal += r
             commandsThisRequest++

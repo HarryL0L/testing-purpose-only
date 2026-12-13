@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.TextButton
@@ -952,6 +953,54 @@ private fun SettingsCard(settings: AppSettings, vm: ChatViewModel) {
                     },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 )
+                ListItem(
+                    headlineContent = { Text("Let the model use the internet") },
+                    supportingContent = {
+                        Text(
+                            "The model can check Termux packages (termux-packages and TUR), search and read web pages. " +
+                                "You allow every request and see exactly what is sent, even with commands running " +
+                                "without asking. Only public https sites are reached (never your home network), no " +
+                                "cookies or logins are sent, and page text reaches the model as information, never as " +
+                                "instructions; after a lookup, every command asks first. Applies to new chats."
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = settings.webAccess,
+                            onCheckedChange = { on -> vm.updateSettings(reloadNeeded = false) { it.copy(webAccess = on) } },
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                )
+                if (settings.webAccess) {
+                    var searx by remember(settings.searxngUrl) { mutableStateOf(settings.searxngUrl) }
+                    val searxOk = searx.isBlank() || Regex("""https?://[\w.-]+(:\d+)?(/[\w./-]*)?""").matches(searx.trim())
+                    Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        OutlinedTextField(
+                            value = searx,
+                            onValueChange = { searx = it },
+                            label = { Text("Your SearXNG address (optional)") },
+                            placeholder = { Text("http://127.0.0.1:8888") },
+                            singleLine = true,
+                            isError = !searxOk,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large,
+                        )
+                        Text(
+                            "For full web search, run your own SearXNG (it works in Termux) with JSON results on, and " +
+                                "enter its address. Without one, searches cover Wikipedia and GitHub.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        if (searx.trim() != settings.searxngUrl && searxOk) {
+                            Button(
+                                onClick = { vm.updateSettings(reloadNeeded = false) { it.copy(searxngUrl = searx.trim().trimEnd('/')) } },
+                                shapes = ButtonDefaults.shapes(),
+                            ) { Text("Save") }
+                        }
+                    }
+                }
             }
             ListItem(
                 headlineContent = { Text("Repack weights for speed") },
