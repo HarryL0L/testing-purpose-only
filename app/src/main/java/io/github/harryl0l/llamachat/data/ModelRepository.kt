@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.text.format.Formatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -12,7 +13,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** A ready-made vision model that can be downloaded from Hugging Face. */
+/** A ready-made model that can be downloaded from Hugging Face (with its vision projector, if it has one). */
 data class ModelPreset(
     val id: String,
     val title: String,
@@ -21,18 +22,31 @@ data class ModelPreset(
     /** repository commit the files are pinned to, so they can't change between download attempts */
     val revision: String,
     val modelFile: String,
-    val mmprojFile: String,
+    /** null for a text-only model */
+    val mmprojFile: String?,
     val modelSize: Long,
     val mmprojSize: Long,
     /** SHA-256 of the files (Hugging Face LFS ids), checked after every download */
     val modelSha256: String,
     val mmprojSha256: String,
 ) {
+    val vision: Boolean get() = mmprojFile != null
     val sizeBytes: Long get() = modelSize + mmprojSize
     fun url(file: String) = "https://huggingface.co/$repo/resolve/$revision/$file?download=true"
 }
 
 val MODEL_PRESETS = listOf(
+    ModelPreset(
+        "mellum2.1-12b", "Mellum 2.1 12B",
+        "Best for coding, Termux recipes and web lookups: the model the app's tools were tested with. " +
+            "12B, but only 2.5B work per word, so it runs like a small model. Text only. Needs ~8 GB RAM " +
+            "(close other apps; use context 8192).",
+        "bartowski/Mellum2.1-12B-A2.5B-Instruct-GGUF", "cb1e1bfdce9d7d92d2604f6fd639004d10c84419",
+        "Mellum2.1-12B-A2.5B-Instruct-Q3_K_S.gguf", null,
+        6_052_704_608L, 0L,
+        "bdadb600e0b3cbf6a579e9b371f9e36d32358ab3040a519e0e7b79e92b0cb199",
+        "",
+    ),
     ModelPreset(
         "smolvlm2-500m", "SmolVLM2 500M Video",
         "Tiny and fast. Trained for video. Good first try on any phone.",
@@ -295,7 +309,7 @@ class ModelRepository(private val context: Context) {
 
     fun isDownloaded(preset: ModelPreset): Boolean =
         isVerified(File(presetDir(preset), preset.modelFile), preset.modelSize, preset.modelSha256) &&
-            isVerified(File(presetDir(preset), preset.mmprojFile), preset.mmprojSize, preset.mmprojSha256)
+            (preset.mmprojFile == null || isVerified(File(presetDir(preset), preset.mmprojFile), preset.mmprojSize, preset.mmprojSha256))
 
     /**
      * A file counts as downloaded only with the right size *and* a marker saying its checksum was
@@ -313,8 +327,8 @@ class ModelRepository(private val context: Context) {
     ) = downloader.download(url, target, expectedSize, sha256, onBytes, onVerify)
     private suspend fun sha256Of(file: File, onProgress: (Float) -> Unit) = Downloader.sha256Of(file, onProgress)
 
-    fun presetFiles(preset: ModelPreset): Pair<File, File> =
-        File(presetDir(preset), preset.modelFile) to File(presetDir(preset), preset.mmprojFile)
+    fun presetFiles(preset: ModelPreset): Pair<File, File?> =
+        File(presetDir(preset), preset.modelFile) to preset.mmprojFile?.let { File(presetDir(preset), it) }
 
     /** GGUFs in app storage plus those found in the linked folders. */
     fun localModels(folders: Set<String>): List<LocalModel> {
@@ -424,8 +438,8 @@ class ModelRepository(private val context: Context) {
     suspend fun download(preset: ModelPreset, onProgress: (Float, Boolean) -> Unit) = withContext(Dispatchers.IO) {
         val dir = presetDir(preset).apply { mkdirs() }
         downloadAll(
-            listOf(
-                RemoteFile(preset.url(preset.mmprojFile), File(dir, preset.mmprojFile), preset.mmprojSize, preset.mmprojSha256),
+            listOfNotNull(
+                preset.mmprojFile?.let { RemoteFile(preset.url(it), File(dir, it), preset.mmprojSize, preset.mmprojSha256) },
                 RemoteFile(preset.url(preset.modelFile), File(dir, preset.modelFile), preset.modelSize, preset.modelSha256),
             ),
             onProgress,
@@ -437,6 +451,21 @@ class ModelRepository(private val context: Context) {
 
     private suspend fun downloadAll(files: List<RemoteFile>, onProgress: (Float, Boolean) -> Unit) {
         val total = files.sumOf { it.size }.coerceAtLeast(1)
+        // say so now, not after gigabytes: what is still missing (finished and partial files count) plus some room
+        val missing = files.sumOf { f ->
+            when {
+                f.target.length() == f.size -> 0L
+                else -> f.size - File(f.target.path + ".part").let { if (it.exists()) it.length().coerceAtMost(f.size) else 0L }
+            }
+        }
+        files.firstOrNull()?.target?.parentFile?.let { dir ->
+            dir.mkdirs()
+            val free = dir.usableSpace
+            if (missing > 0 && free < missing + (200L shl 20)) {
+                error("Not enough free space: this needs ${Formatter.formatShortFileSize(context, missing + (200L shl 20))}, " +
+                    "the phone has ${Formatter.formatShortFileSize(context, free)} free.")
+            }
+        }
         var doneBefore = 0L
         for (f in files) {
             f.target.parentFile?.mkdirs()

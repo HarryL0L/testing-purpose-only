@@ -151,7 +151,7 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item { SectionTitle("Recommended vision models") }
+            item { SectionTitle("Recommended models") }
             items(MODEL_PRESETS, key = { it.id }) { preset ->
                 PresetCard(
                     preset = preset,
@@ -719,7 +719,7 @@ private fun PresetCard(
                 Column(Modifier.weight(1f)) {
                     Text(preset.title, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        Formatter.formatShortFileSize(context, preset.sizeBytes) + " · image + video",
+                        Formatter.formatShortFileSize(context, preset.sizeBytes) + if (preset.vision) " · image + video" else " · text, code, tools",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

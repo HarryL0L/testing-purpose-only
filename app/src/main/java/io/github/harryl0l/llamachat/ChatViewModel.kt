@@ -399,7 +399,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadPreset(preset: ModelPreset) {
         val (m, p) = repo.presetFiles(preset)
-        load(m.absolutePath, p.absolutePath)
+        load(m.absolutePath, p?.absolutePath)
     }
 
     fun download(preset: ModelPreset) {
