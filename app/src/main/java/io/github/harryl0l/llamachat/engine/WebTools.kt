@@ -303,10 +303,15 @@ class WebTools(
                     append("$name: in $repo, folder ${r.dir}/$name, version $version\n")
                     v["TERMUX_PKG_DESCRIPTION"]?.let { append("  ").append(it).append('\n') }
                     v["TERMUX_PKG_HOMEPAGE"]?.let { append("  homepage: ").append(it).append('\n') }
+                    v["TERMUX_PKG_RECOMMENDS"]?.takeIf { it.isNotBlank() }?.let {
+                        append("  also recommended (pkg usually installs these too; \"a | b\" means either): ").append(it).append('\n')
+                    }
                     append("  the user installs it in Termux with: ").append(r.how(name)).append('\n')
-                    if (r.dir == "x11-packages" && name != "x11-repo") {
-                        append("  if it is a graphical program, its window needs a display: the Termux:X11 app plus " +
-                            "pkg install termux-x11-nightly, then start it with termux-x11 :0 & and run the program with DISPLAY=:0\n")
+                    if (r.dir == "x11-packages" && name != "x11-repo" && !name.startsWith("lib") && !Regex("-(dev|headers|static|data|common)$").containsMatchIn(name)) {
+                        append("  it is graphical, so to see its window the user needs ALL of these, in order (not either/or): " +
+                            "1. install the Termux:X11 Android app (github.com/termux/termux-x11/releases), " +
+                            "2. pkg install termux-x11-nightly, 3. termux-x11 :0 &, 4. DISPLAY=:0 $name, " +
+                            "5. open the Termux:X11 app\n")
                     }
                     append("  recipe: ${r.web}/${r.dir}/$name/build.sh\n")
                 }
