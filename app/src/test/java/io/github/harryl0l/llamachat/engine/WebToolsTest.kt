@@ -124,6 +124,12 @@ class WebToolsTest {
         assertEquals("web_search ppsspp", CodeTools.extractCommand("Let me check.\n```sh\nweb_search ppsspp\n```"))
         assertEquals(null, CodeTools.extractCommand("Run termux_pkg ppsspp to check."))
         assertEquals(null, CodeTools.extractCommand("```sh\nls -l\n```"))
+        // an answer that shows commands is not a lookup request (seen on a phone: it was run as one)
+        val answer = "To install Prismlauncher in Termux:\n\n1. First install the X11 repository:\n```\ntermux_pkg x11-repo\n```\n\n" +
+            "2. Then install Prismlauncher:\n```\ntermux_pkg prismlauncher\n```"
+        assertEquals(null, CodeTools.extractCommand(answer))
+        assertEquals(null, CodeTools.extractCommand("Prismlauncher is a launcher for Minecraft. To get its version and the steps, " +
+            "I will check the Termux repositories now, then explain everything:\n```\ntermux_pkg prismlauncher\n```"))
         val p = CodeTools.toolsPrompt(true)
         assertFalse("There is no internet" in p)
         assertTrue("termux_pkg NAME" in p)

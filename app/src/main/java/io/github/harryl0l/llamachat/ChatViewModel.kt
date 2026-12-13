@@ -1405,6 +1405,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (!toolTurn) {
             commandsThisRequest = 0 // a new request from the user: the command budget starts over
             webThisRequest = false
+            webDone.clear()
             codeTools.request = text // recipes get checked against the project and version it names
         }
         val chatId = currentChatId ?: System.currentTimeMillis().toString().also { currentChatId = it }
@@ -1614,6 +1615,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var commandsThisRequest = 0
     /** the model read something from the web for this request: its commands always ask first from then on */
     private var webThisRequest = false
+    /** web lookups already done for this request */
+    private val webDone = mutableSetOf<String>()
 
     /** What the model is told: the user's system prompt, plus the terminal tools when it may use them. */
     private fun effectiveSystemPrompt(s: AppSettings): String =
@@ -1655,6 +1658,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     "Send a message to let it continue.", tool = 2)
             return
         }
+        if (io.github.harryl0l.llamachat.engine.WebTools.isWebCommand(command)) {
+            // the same lookup twice in one request only repeats what the model already has
+            if (!webDone.add(command.trim())) return
+        }
         val card = ChatMessage(nextId++, Role.User, command, tool = 3)
         messages += card
         val s = settings.value
@@ -1677,7 +1684,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             codeRound = 0
             input = "$ ${r.command}\n${r.output.ifEmpty { "(no output)" }}" + if (r.exitCode != 0 || r.timedOut) "\n($status)" else ""
             nextToolTurn = true
-            nextPromptExtra = "That is the output of the command you asked to run ($status). Continue the task: run " +
+            nextPromptExtra = if (io.github.harryl0l.llamachat.engine.WebTools.isWebCommand(card.text))
+                "That is the result of your lookup. Nothing was installed or run on the user's phone. Now answer the " +
+                    "user's question from it, completely, in this one reply (look up something else only if the answer " +
+                    "really needs it)."
+            else "That is the output of the command you asked to run ($status). Continue the task: run " +
                 "another command if needed, or give your final answer."
             send()
         }

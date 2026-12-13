@@ -361,7 +361,13 @@ class CodeTools(context: Context) {
             // small models often write a web lookup bare, or in a plain code block: the user still approves it
             val bare = r.trim().trim('`').trim()
             if (WebTools.isWebCommand(bare)) return bare
-            return ANY_BLOCK.findAll(r).map { it.groupValues[1].trim() }.firstOrNull { WebTools.isWebCommand(it) }
+            // or alone in a plain code block with hardly any text around it; a reply with more blocks or more
+            // text is an answer that shows commands (e.g. install steps), not a lookup request
+            val blocks = ANY_BLOCK.findAll(r).toList()
+            if (blocks.size != 1) return null
+            val inside = blocks[0].groupValues[1].trim()
+            val around = r.replace(blocks[0].value, "").trim()
+            return inside.takeIf { WebTools.isWebCommand(it) && around.length <= 80 }
         }
         private val ANY_BLOCK = Regex("```[A-Za-z]*[ \\t]*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
 
