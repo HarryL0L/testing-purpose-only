@@ -30,7 +30,7 @@ with its signal as before. While a prompt is on screen kwalletd6 keeps
 serving other calls, and a second open of the same wallet simply waits for
 the first one instead of asking again.
 
-Three things come with this because they are the same code:
+Four things come with this because they are the same code:
 
   - A failed asynchronous open is reported. We used to emit
     walletAsyncOpened() only on success, so KWallet::Wallet never emitted
@@ -39,15 +39,24 @@ Three things come with this because they are the same code:
   - Opening a wallet with an empty name is refused right away.
   - The window id the application passed to open() is handed to the prompt,
     so the dialog is attached to that window. It used to be dropped.
+  - A negative window id is no longer refused. open() and openAsync() both
+    returned -1 for wId < 0, but the id is just what the application's
+    toolkit hands out. On Wayland Qt uses the wl_surface pointer, and on
+    Android heap pointers carry a tag in the top byte (0xb4...), so the value
+    is negative as a qlonglong. Creating a wallet from System Settings in a
+    Wayland session on Android therefore did nothing at all: no dialog, no
+    message. Ids that cannot be X11 window ids are simply not passed on to
+    the prompt.
 
 Tested with the real kwalletd6 and ksecretd under Xvfb, with a QtKeychain
 client and an asynchronous KWallet client started together and the dialog
 answered after 3 and after 35 seconds: creating the first wallet, unlocking
-it in a later session, and cancelling the dialog and trying again.
+it in a later session, cancelling the dialog and trying again, and a client
+that passes a window id with the top bit set.
 
 --- a/src/runtime/kwalletd/kwalletd.cpp
 +++ b/src/runtime/kwalletd/kwalletd.cpp
-@@ -292,49 +292,84 @@
+@@ -292,68 +292,100 @@
      return m_enabled && m_backend->isAvailable();
  }
  
@@ -145,12 +154,19 @@ it in a later session, and cancelling the dialog and trying again.
  {
 -    int rnd = openInternal(wallet, wId, appId);
 -    if (rnd < 0) {
-+    if (wId < 0 || !calledFromDBus()) {
++    if (!calledFromDBus()) {
          return -1;
      }
  
 -    Q_EMIT walletOpened(wallet);
 -    return rnd;
++    // wId is deliberately not checked. It is whatever the application's toolkit
++    // calls a window id, and a negative value is not a broken one: on Wayland
++    // it is a pointer, and on Android pointers carry a tag in the top byte, so
++    // as a qlonglong it comes out negative. We used to refuse those, which
++    // meant an application passing its window could never open a wallet there,
++    // without a dialog and without an error.
++
 +    // The reply is sent from finishOpen()
 +    setDelayedReply(true);
 +    queueOpen({wallet, wId, appId, false, 0, message()});
@@ -159,9 +175,14 @@ it in a later session, and cancelling the dialog and trying again.
  }
  
  int KWalletD::openAsync(const QString &wallet, qlonglong wId, const QString &appId, bool handleSession)
-@@ -346,14 +381,7 @@
-     }
+ {
+     Q_UNUSED(handleSession);
  
+-    if (wId < 0) {
+-        return -1;
+-    }
+-
++    // No check of wId here either, see open()
      const int tid = ++s_lastTransaction;
 -
 -    QTimer::singleShot(0, [this, wallet, wId, appId, tid]() {
@@ -235,7 +256,7 @@ it in a later session, and cancelling the dialog and trying again.
      m_openCollections.clear();
  
      if (available && !m_service) {
-@@ -487,6 +493,170 @@
+@@ -487,6 +493,174 @@
      return true;
  }
  
@@ -364,7 +385,11 @@ it in a later session, and cancelling the dialog and trying again.
 +
 +    QDBusMessage call =
 +        QDBusMessage::createMethodCall(m_serviceBusName, promptPath, QStringLiteral("org.freedesktop.Secret.Prompt"), QStringLiteral("Prompt"));
-+    call << QString::number(windowId);
++    // ksecretd reads this as an X11 window id. What doesn't fit one (on Wayland
++    // it is a pointer inside the application) is no use to it, so leave it out
++    // and let the dialog come up without a parent.
++    const bool isX11WindowId = windowId > 0 && windowId <= 0xffffffffLL;
++    call << (isX11WindowId ? QString::number(windowId) : QString());
 +
 +    auto watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), this);
 +    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, promptPath](QDBusPendingCallWatcher *watcher) {

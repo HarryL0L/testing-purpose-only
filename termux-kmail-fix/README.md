@@ -23,10 +23,10 @@ Desktop distributions rarely see the problems below because the wallet is
 created and unlocked at login by kwallet-pam, before any application asks. On
 Termux nothing does that, so KMail's account setup is the first thing to ask
 for a wallet, several of its components ask at the same time, and the user
-has to type a password on a phone while they wait. All three bugs are in the
+has to type a password on a phone while they wait. All four bugs are in the
 shim.
 
-## The three bugs
+## The four bugs
 
 ### 1. kwalletd6 answers nobody while a wallet dialog is open
 
@@ -53,7 +53,8 @@ handled one at a time; the two steps that can prompt use plain D-Bus calls to
 the Secret Service (`CreateCollection`, `Unlock`, `Prompt`, `Completed`)
 instead of the blocking libsecret helpers. Failed asynchronous opens are
 reported, an empty wallet name is refused, and the caller's window id is
-passed on to the prompt.
+passed on to the prompt. The same patch fixes bug 4, which sits in the code it
+rewrites.
 
 ### 2. The shim's wallet list is stale right after a wallet is created
 
@@ -77,13 +78,29 @@ error, and `KWallet::Wallet::NetworkWallet()` returns an empty string.
 **Fix:** `kf6-kwallet/networkwallet-fallback-when-no-default-collection.patch`.
 Return the configured name (`kdewallet`) instead, as the old kwalletd did.
 
+### 4. A window id that looks negative is refused (Wayland on Android)
+
+`KWalletD::open()` and `openAsync()` return -1 when `wId < 0`, without a
+dialog and without a log message. The id is whatever the application's toolkit
+hands out. On Wayland Qt uses the `wl_surface` pointer
+(`QWaylandWindow::winId()`), and on Android heap pointers carry a tag in the
+top byte (`0xb4...`), so the value is negative once it is sent as a
+`qlonglong`. An application that passes its window can then never open a
+wallet. The System Settings wallet page does
+(`openWallet(name, topLevelWidget()->winId())`), so "New" there does nothing
+in a Plasma Wayland session on Android. Requests with window id 0, which is
+what libkgapi and QtKeychain send, are not affected.
+
+**Fix:** part of `kf6-kwallet/nonblocking-open.patch`. The check is gone, and
+an id that cannot be an X11 window id is not passed on to the prompt.
+
 ## Installing the patches
 
 Drop the three files from `kf6-kwallet/` into `x11-packages/kf6-kwallet/` in
 termux-packages and bump `TERMUX_PKG_REVISION`. They apply in filename order to
 kwallet v6.32.0. Each patch header is written as a commit message.
 
-For upstream (invent.kde.org/frameworks/kwallet): all three bugs are still in
+For upstream (invent.kde.org/frameworks/kwallet): all four bugs are still in
 master. Patches 2 and 3 apply to master as they are. `nonblocking-open.patch`
 needs a small rebase there, because master replaced `QPair` with `std::pair`
 in the code it rewrites.
@@ -108,6 +125,7 @@ starts from an empty home directory.
 | user cancels, then tries again | (fails as above) | both clients get an error instead of hanging; the retry succeeds |
 | later session: unlock, user answers after 35 s | not reachable, no wallet | one unlock dialog, both succeed, stored password reads back |
 | client passes its window id | dialog not attached to the window | dialog's `WM_TRANSIENT_FOR` is the client's window |
+| client opens `kdewallet` like the System Settings page, window id with the top bit set | fails in 0.1 s, no dialog, no daemon message | one dialog, `kdewallet` created |
 
 An intermediate patch set that fixed bugs 2 and 3 and only reported failed
 asynchronous opens still hung in the 35 second cases (second dialog for a
@@ -116,7 +134,8 @@ That is what was seen on the device as "still the same".
 
 The table is from an Ubuntu development-release chroot (KDE Frameworks 6.30
 libraries, kwallet 6.32.0 sources). The patched shim was also compiled there
-with clang 22 without new warnings.
+with clang without new warnings. After the window id change every row was run
+again in a freshly built chroot.
 
 ### Real Termux packages (termux-docker)
 
@@ -131,6 +150,9 @@ was built there with Termux's clang 21, unpatched and with the three patches.
   both clients with a 35 second user; cancel and retry; later session with a
   35 second unlock (stored password reads back); window id passed to the
   dialog.
+
+This run predates the window id change (bug 4), which has only been tested in
+the Ubuntu chroot.
 
 Limits of both environments: no Android and no Termux:X11 (the X server is
 Xvfb); x86_64 instead of ARM; the wallet is created without GPG support, so
@@ -152,6 +174,10 @@ bug 2 in isolation. `./repro/run.sh` shows two wallets (`kdewallet`,
   `org.kde.pim.akonadicontrol ... NoReply` in the log.
 * The current set has not been run on a device yet. It has been run against
   the real Termux packages in termux-docker, see above.
+* In a Plasma Wayland session, "New" on the System Settings wallet page did
+  nothing, and the session log had no wallet message after `kwalletd6` was
+  activated. That is bug 4; an earlier device log shows a tagged pointer
+  (`0xb40000704d5b2f20`) for a window in the same kind of process.
 
 ## Testing on a device
 
@@ -185,9 +211,10 @@ browser at all.
 
 * **Wallet dialogs can still open behind other windows.** The window id is
   now passed on, but libkgapi and QtKeychain pass none, so for KMail's own
-  requests ksecretd still shows a dialog without a parent window. The
-  applications no longer freeze while it is open, and it can be brought
-  forward from the taskbar.
+  requests ksecretd still shows a dialog without a parent window. On Wayland
+  no dialog gets a parent at all, because ksecretd can only use X11 window
+  ids. The applications no longer freeze while it is open, and it can be
+  brought forward from the taskbar.
 * **ksecretd accepts an empty collection label** and then cannot complete the
   prompt. The shim no longer sends one, but another Secret Service client
   could.

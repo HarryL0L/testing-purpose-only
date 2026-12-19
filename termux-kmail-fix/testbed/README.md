@@ -45,6 +45,7 @@ dialog the driver can fill in.
 | `cancel-then-retry` | the user cancels the dialogs, then both clients try again |
 | `later-session` | create the wallet, restart both daemons, then unlock with two clients |
 | `window-parent` | a client with a window passes its window id; prints the dialog's `WM_TRANSIENT_FOR` |
+| `tagged-window-id` | a client opens `kdewallet` like the System Settings wallet page, with a window id that has the top bit set (a Wayland window on Android) |
 
 Each run uses a fresh home directory, so every scenario starts without a
 wallet.

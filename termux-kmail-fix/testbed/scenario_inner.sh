@@ -42,6 +42,7 @@ case "$scen" in
       new_session; echo unlock > $R/mode
       keychain_client smtp read & sleep 1.5; async_client gmail 90; wait %2 2>/dev/null
       keychain_client smtp2 read ;;
+  tagged-window-id) tagged_id_client ;;
   window-parent)
       window_client &
       sleep 4
