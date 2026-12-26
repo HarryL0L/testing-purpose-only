@@ -175,7 +175,7 @@ def fabric(name, col, rough=.75, sheen=.4, scale=230, strength=.6, wrinkle=0., s
 
 
 PINK = (.92, .54, .61)
-white_m = fabric("Blouse", (.90, .88, .89), .75, .3, 260, .5, .24)
+white_m = fabric("Blouse", (.86, .89, .95), .8, .25, 260, .6, .10)
 pink_m = fabric("PinkCloth", PINK, .7, .4, 230, .6)
 skirt_m = fabric("Skirt", PINK, .60, .5, 200, .8, .14, stripe=(.12, .012))
 sock_m = fabric("Socks", (.92, .90, .90), .85, .6, 330, 1.0)
@@ -231,12 +231,16 @@ def torso_r(a, z):                            # body surface distance from the w
 BLOUSE_HEM = .908
 for v, n in zip(shirt.data.vertices, nrm):
     v.co += n * (.004 + .009 * smooth((abs(v.co.x) - .15) / .08))
-    if v.co.z < 1.16 and abs(v.co.x) < .15:   # semi-fitted: skims the waist, loosens towards the hem
+    if abs(v.co.x) > .16 and v.co.z > 1.0:    # softly puffed sleeve, gathered into the cuff
+        v.co += n * .013 * math.sin(math.pi * max(0, min(1, (along(v.co) - .02) / (edge - .024 - .02)))) ** .8
+    if v.co.z < 1.16 and abs(v.co.x) < .15:   # classic sailor cut: falls straight from the chest to the hem
         u = (1.16 - v.co.z) / (1.16 - BLOUSE_HEM); a = math.atan2(v.co.x, v.co.y + .045)
         r_ = math.hypot(v.co.x, v.co.y + .045)
-        want = max(torso_r(a, max(z_, .85)) for z_ in (v.co.z + .02, v.co.z, v.co.z - .02)) + .007 + .013 * u
-        r2 = max(r_, want) * u ** .5 + r_ * (1 - u ** .5) if u < 1 else want
+        line = (torso_r(a, 1.15) + .014) * (1 - u) + (torso_r(a, .90) + .020) * u
+        want = max(max(torso_r(a, max(z_, .85)) for z_ in (v.co.z + .02, v.co.z, v.co.z - .02)) + .010, line)
+        k = smooth(u / .22); r2 = r_ * (1 - k) + want * k
         v.co.x, v.co.y = math.sin(a) * r2, -.045 + math.cos(a) * r2
+shirt_rest = np.array([v.co[:] for v in shirt.data.vertices])
 shirt_tree = bvh(shirt)
 add_solid(shoes, .003); add_sub(shoes)
 
@@ -456,7 +460,7 @@ def grow(root, nrm_, layer, end):
             p = Vector((HEADC.x + rel.x * k_, HEADC.y + rel.y * k_, tz))
         if p.z < 1.42:                         # drape over collar and back
             h = collide.ray_cast(Vector((max(-.13, min(.13, p.x)), .6, min(p.z, 1.30))), Vector((0, -1, 0)))
-            floor_y = (h[0].y if h[0] else .03) + .008 + layer * .14
+            floor_y = (h[0].y if h[0] else .03) + .013 + layer * .14
             if p.y < floor_y: p.y += (floor_y - p.y) * smooth((1.42 - p.z) / .10)
             else: p.y += (floor_y - p.y) * .10 * smooth((1.36 - p.z) / .10)
         d = (p - pts[-1]).normalized() if (p - pts[-1]).length > 1e-5 else d
@@ -841,7 +845,7 @@ for v in shirt.data.vertices:                  # held at yoke and shoulder seams
     if abs(v.co.x) > .16 and v.co.z > 1.0: sp_.append(max(.25, 1 - max(0, along(v.co) - .04) / .08))
     else:
         side = smooth((abs(v.co.x) - .075) / .04)          # side seams stay put up to the armpit
-        sp_.append(max(.03, 1 - max(0, 1.19 - .10 * side - v.co.z) / .07))
+        sp_.append(max(.08, 1 - max(0, 1.19 - .10 * side - v.co.z) / .07))
 cloth(shirt, sp_, .16, 15, 1.6, .003, (torso_c, proxy))
 collider(shirt, .003); shirt.hide_render = False
 cloth(collar, collar_pin, .25, 25, 30, .003, (shirt,))
@@ -907,7 +911,78 @@ for a in baked["SkirtCloth"]:
     bl = lambda A: (A[v0, a0] * (1 - fa) + A[v0, a1] * fa) * (1 - fv) + (A[v0 + 1, a0] * (1 - fa) + A[v0 + 1, a1] * fa) * fv
     pleat.append(bl(G_) + bl(nn) * dep[:, None])
 bake(skirt, pleat); bake(collar, baked["SailorCollar"]); bake(tails, baked["BowTails"]); bake(shirt, baked[shirt.name])
-add_solid(shirt, .0022); add_sub(shirt, 1)
+
+
+# ---- sewn-in folds: drawn as ridge lines on a height map, applied as real displacement on the fine mesh
+FW, FH = 1536, 1024
+Z0, Z1, SL = .89, 1.27, .24                   # body part covers these heights; sleeves cover SL metres along the arm
+BR = .135                                     # average body radius, turns angles into metres
+def ridge(img, X, Y, pts, width, amp, wrap):
+    """One soft fold: rounded crest, a shallow valley on either side, fading out at both ends."""
+    P_ = np.array(pts); best = np.full(X.shape, 9.); tt = np.zeros(X.shape); L_ = len(P_) - 1
+    for n_ in range(L_):
+        a, b_ = P_[n_], P_[n_ + 1]; d = b_ - a
+        dx = (X - a[0] + wrap / 2) % wrap - wrap / 2; dy = Y - a[1]
+        t = np.clip((dx * d[0] + dy * d[1]) / (d @ d), 0, 1); q = np.hypot(dx - t * d[0], dy - t * d[1])
+        m_ = q < best; best[m_] = q[m_]; tt[m_] = (n_ + t[m_]) / L_
+    x_ = best / width; img += amp * np.sin(np.pi * np.clip(tt, 0, 1) ** .7) ** .7 * (1 - .9 * x_ ** 2) * np.exp(-x_ ** 2 * .9)
+def bend(p0, p1, sag, n=7):
+    p0, p1 = np.array(p0, float), np.array(p1, float); d = p1 - p0; nn_ = np.array([-d[1], d[0]])
+    return [p0 + d * t + nn_ * sag * math.sin(math.pi * t) for t in np.linspace(0, 1, n)]
+frng = np.random.default_rng(12)
+yy, xx = np.mgrid[0:FH, 0:FW]; BV = .6        # lower 60 % of the map = body, upper 35 % = sleeves
+Xb, Zb = (xx / FW - .5) * 2 * np.pi * BR, Z0 + yy / FH / BV * (Z1 - Z0); wb = 2 * np.pi * BR
+CZ = min(c[2] for c in cv)                    # folds start just under the collar
+still, swing = np.zeros((FH, FW)), np.zeros((FH, FW))
+for a in np.linspace(-2.7, 2.7, 13):          # long drapes hanging from the shoulder blades to the hem
+    a += frng.normal(0, .07); x0 = a * BR; top = CZ - frng.uniform(.0, .07)
+    ridge(still, Xb, Zb, bend((x0 * .93, top), (x0 * 1.02 + frng.normal(0, .010), Z0 - .06), frng.normal(0, .05)), frng.uniform(.010, .017), frng.uniform(.0035, .0065), wb)
+for sd in (-1, 1):                            # pull lines running from the armpits
+    ap = sd * 1.42 * BR
+    for k_, (dx, dz) in enumerate(((.075, -.035), (.085, -.075), (.060, -.115), (.028, -.140))):
+        ridge(still, Xb, Zb, bend((ap - sd * .008, CZ + .012 - .012 * k_), (ap - sd * dx, CZ + .012 + dz), sd * .12), .0085, .0042 - .0004 * k_, wb)
+    for k_ in range(3):                       # twist creases across the small of the back, one side per step
+        z_ = .985 + .030 * k_
+        ridge(swing, Xb, Zb, bend((sd * 1.25 * BR, z_ + .02), (sd * .18 * BR, z_ - .022), sd * .16), .010, sd * .0050, wb)
+hem = Zb - BLOUSE_HEM
+still += -.0011 * np.exp(-((hem - .017) / .0016) ** 2) + .0009 * (hem < .017)          # turned and stitched hem
+AR = .055; Xs = (xx / FW - .5) * 2 * np.pi * AR; Ss = (yy / FH - .63) / .35 * SL; ws = 2 * np.pi * AR
+slv = np.zeros((FH, FW)); cuff_ = edge - .026
+for k_ in range(15):                          # gathers above the cuff
+    x0 = (k_ / 15 - .5) * ws + frng.normal(0, .003)
+    ridge(slv, Xs, Ss, bend((x0, cuff_ + .010), (x0 + frng.normal(0, .006), cuff_ - frng.uniform(.030, .062)), frng.normal(0, .06)), .0062, frng.uniform(.0022, .0034), ws)
+for k_ in range(5):                           # soft creases crossing the sleeve from the underarm
+    x0 = frng.uniform(-.5, .5) * ws
+    ridge(slv, Xs, Ss, bend((x0, .035 + .012 * k_), (x0 + .085, .060 + .014 * k_), .18), .0085, .0032, ws)
+slv *= np.clip((cuff_ - Ss) / .004, 0, 1)
+slv += -.0010 * np.exp(-((Ss - cuff_) / .0018) ** 2)
+isb = yy / FH < BV
+still, swing = np.where(isb, still * np.clip((CZ + .03 - Zb) / .03, 0, 1), slv), np.where(isb, swing, 0)
+def height_tex(name, a):
+    im = bpy.data.images.new(name, FW, FH, float_buffer=True, is_data=True); px = np.ones((FH, FW, 4), np.float32)
+    px[..., :3] = np.clip(.5 + a / .02, 0, 1)[..., None]; im.pixels.foreach_set(px.reshape(-1)); im.pack()
+    t = bpy.data.textures.new(name, "IMAGE"); t.image = im; t.extension = "EXTEND"; return t
+fuv = shirt.data.uv_layers.new(name="folds").data
+for p in shirt.data.polygons:
+    c = shirt_rest[list(p.vertices)]; mid = c.mean(0); arm_ = abs(mid[0]) > .16 and mid[2] > 1.0
+    us = []
+    for q in c:
+        if arm_:
+            s_ = 1 if mid[0] > 0 else -1; rel = Vector((abs(q[0]), q[1], q[2])) - A_; al = rel.dot(ax_); off = rel - ax_ * al
+            e1 = Vector((0, 1, 0)) - ax_ * ax_.y; e1.normalize(); e2 = ax_.cross(e1)
+            us.append([math.atan2(off.dot(e2), off.dot(e1)) / 2 / math.pi + .5, .63 + max(0, min(1, al / SL)) * .35])
+        else: us.append([math.atan2(q[0], q[1] + .045) / 2 / math.pi + .5, max(0, min(1, (q[2] - Z0) / (Z1 - Z0))) * BV * .998])
+    if max(u[0] for u in us) - min(u[0] for u in us) > .5:                              # seam at the centre front
+        for u in us: u[0] += 1 if u[0] < .5 else 0
+        for u in us: u[0] = min(u[0], 1)
+    for li, u in zip(p.loop_indices, us): fuv[li].uv = u
+add_sub(shirt, 3)
+for nm, a in (("FoldsStill", still), ("FoldsSwing", swing)):
+    m = shirt.modifiers.new(nm, "DISPLACE"); m.texture = height_tex(nm, a); m.texture_coords = "UV"; m.uv_layer = "folds"
+    m.mid_level = .5; m.strength = .02
+for f in range(0, FRAMES + 1, 2):             # creases travel from side to side as the hips and shoulders twist
+    m.strength = .02 * math.sin(2 * math.pi * f / (2 * STEP_FRAMES)); m.keyframe_insert("strength", frame=f + 1)
+add_solid(shirt, .0016)
 add_solid(collar, .003); add_sub(collar, 1); add_solid(tails, .0012); add_sub(tails, 1)
 for o in (proxy, legs_c, sock_c, torso_c, hull, wind): bpy.data.objects.remove(o)
 for g in [g for g in bpy.data.collections if g.name.endswith("_hits")]: bpy.data.collections.remove(g)
