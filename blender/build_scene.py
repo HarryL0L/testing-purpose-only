@@ -175,9 +175,9 @@ def fabric(name, col, rough=.75, sheen=.4, scale=230, strength=.6, wrinkle=0., s
 
 
 PINK = (.92, .54, .61)
-white_m = fabric("Blouse", (.90, .88, .89), .75, .3, 260, .5, .10)
+white_m = fabric("Blouse", (.90, .88, .89), .75, .3, 260, .5, .24)
 pink_m = fabric("PinkCloth", PINK, .7, .4, 230, .6)
-skirt_m = fabric("Skirt", PINK, .68, .45, 200, .6, .08, stripe=(.12, .012))
+skirt_m = fabric("Skirt", PINK, .60, .5, 200, .8, .14, stripe=(.12, .012))
 sock_m = fabric("Socks", (.92, .90, .90), .85, .6, 330, 1.0)
 nt = sock_m.node_tree; b = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
 uv = nt.nodes.new("ShaderNodeUVMap"); uv.uv_map = "rib"; sp = nt.nodes.new("ShaderNodeSeparateXYZ"); nt.links.new(uv.outputs[0], sp.inputs[0])
@@ -426,13 +426,14 @@ collide = BVHTree.FromPolygons([v.co.copy() for v in shirt.data.vertices] + [Vec
                                [tuple(p.vertices) for p in shirt.data.polygons] + [tuple(len(shirt.data.vertices) + k for k in q) for q in cf])
 def grow(root, nrm_, layer, end):
     """Comb a strand: over the skull towards the crown/back, then straight down the back."""
-    pts = [root - nrm_ * .002]
-    p = root.copy(); d = (nrm_ * .25 + Vector((0, .8, .1))).normalized()
+    pts = [root - nrm_ * .007]
+    p = root.copy(); d = (nrm_ * .04 + Vector((0, .8, .02))).normalized()
     total, step = 0, .012
-    AX, AY, AZ = .074 * (1 + layer), .092 * (1 + layer), .099 * (1 + layer)
     # where across the back this strand ends up: gathered so the collar stays visible
     x_goal = math.copysign(.086 * min(1, abs(root.x) / .062) ** .75, root.x)
     while p.z > end and total < .9:
+        lay = .02 + (layer - .02) * smooth(total / .09)   # lift off the scalp gradually, so roots never kink
+        AX, AY, AZ = .074 * (1 + lay), .092 * (1 + lay), .099 * (1 + lay)
         rel = p - HEADC
         n = Vector((rel.x / AX ** 2, rel.y / AY ** 2, max(rel.z, 0) / AZ ** 2)).normalized()
         back = smooth((rel.y + .045) / .075)              # 0 at the face, 1 once behind the ears
@@ -470,10 +471,11 @@ for q in (tris[i] for i in rng.choice(len(tris), NG, p=area)):
     r0 = (q[0] * (1 - a) + q[1] * a) * (1 - c) + (q[3 % len(q)] * (1 - a) + q[2] * a) * c
     n0 = (r0 - HEADC).normalized()
     x_end = HAIR_END + .11 * (abs(r0.x) / .074) ** 1.6 + .13 * rng.random() ** 1.8   # layered, V-shaped ends
-    guides.append(grow(r0, n0, .05 + .17 * rng.random() ** 1.2, x_end)); roots.append(list(r0))
+    crown = smooth((r0.z - 1.49) / .035)       # lie flatter on top of the head
+    guides.append(grow(r0, n0, .05 + (.17 - .13 * crown) * rng.random() ** 1.2, x_end)); roots.append(list(r0))
 guides = np.array(guides); roots = np.array(roots)
 for _ in range(5):                             # iron out kinks along each strand
-    guides[:, 2:-1] = (guides[:, 1:-2] + 2 * guides[:, 2:-1] + guides[:, 3:]) / 4
+    guides[:, 1:-1] = (guides[:, :-2] + 2 * guides[:, 1:-1] + guides[:, 2:]) / 4
 # loose waves: neighbouring locks share a phase, amplitude grows towards the tips
 tg = np.linspace(0, 1, STR_PTS)[None, :]
 lock = np.round(roots[:, 0] / .013) * 1.9 + np.round(roots[:, 2] / .03) * .8
@@ -485,11 +487,16 @@ NC = 20
 parent_i = np.repeat(np.arange(NG), NC); N = len(parent_i)
 t_ = np.linspace(0, 1, STR_PTS)[None, :, None]
 spread = rng.normal(0, 1, (N, 1, 3)) * np.array([.0046, .0032, .0032])
+top_ = np.clip((roots[parent_i, 2] - 1.49) / .035, 0, 1)[:, None, None]
+spread = spread * (1 - top_ * np.array([0, .3, .75]))
+rn_ = roots - np.array(HEADC); rn_ = (rn_ / np.linalg.norm(rn_, axis=1, keepdims=True))[parent_i][:, None, :]
+out_ = np.clip((spread * rn_).sum(2, keepdims=True), 0, None) * rn_      # outward part of the scatter...
+spread = spread - out_ * (1 - np.clip(t_ / .14, 0, 1))                   # ...fades in, so no root floats off the scalp
 tip = rng.normal(0, 1, (N, 1, 3)) * np.array([.0050, .0045, .012])
 freq, phs = rng.uniform(1, 3, (N, 1, 1)), rng.uniform(0, 6.28, (N, 1, 3))
-strands = guides[parent_i] + spread * (1 - .45 * np.sin(np.pi * t_) ** 2) + tip * t_ ** 3 + np.sin(t_ * 6.28 * freq + phs) * .0016 * t_
+strands = guides[parent_i] + spread * (1 - .45 * np.sin(np.pi * t_) ** 2) + tip * t_ ** 3 + np.sin(t_ * 6.28 * freq + phs) * .0016 * t_ * (1 - .7 * top_ * (t_ < .3))
 fly = rng.random(N) < .025                     # a few flyaways catch the rim light
-strands[fly] += (np.sin(t_ * 5 + phs[fly]) * .016 * t_)
+strands[fly] += (np.sin(t_ * 5 + phs[fly]) * .016 * t_ ** 2)
 strands = strands.astype(np.float32)
 
 hc = bpy.data.hair_curves.new("Hair")
@@ -503,9 +510,9 @@ hair = link(bpy.data.objects.new("Hair", hc))
 hair_m = bpy.data.materials.new("Hair"); hair_m.use_nodes = True; nt = hair_m.node_tree; nt.nodes.clear()
 hb = nt.nodes.new("ShaderNodeBsdfHairPrincipled"); hb.parametrization = "COLOR"
 ci = nt.nodes.new("ShaderNodeAttribute"); ci.attribute_name = "tone"; rp = nt.nodes.new("ShaderNodeValToRGB")
-rp.color_ramp.elements[0].color = (.050, .022, .016, 1); rp.color_ramp.elements[1].color = (.30, .145, .095, 1)
+rp.color_ramp.elements[0].color = (.020, .009, .0065, 1); rp.color_ramp.elements[1].color = (.125, .056, .036, 1)
 nt.links.new(ci.outputs["Fac"], rp.inputs[0]); nt.links.new(rp.outputs[0], hb.inputs["Color"])
-hb.inputs["Roughness"].default_value = .30; hb.inputs["Radial Roughness"].default_value = .45
+hb.inputs["Roughness"].default_value = .26; hb.inputs["Radial Roughness"].default_value = .45
 ho = nt.nodes.new("ShaderNodeOutputMaterial"); nt.links.new(hb.outputs[0], ho.inputs[0])
 hc.materials.append(hair_m)
 scalp_m, nt, b, _ = new_mat("ScalpUnderHair"); b.inputs["Base Color"].default_value = (.035, .017, .012, 1); b.inputs["Roughness"].default_value = .9
@@ -1149,29 +1156,29 @@ def light(name, kind, energy, color, loc, target, size):
     o.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
     return o
 if NIGHT:
-    light("Rim_L", "AREA", 75, (.80, .87, 1), (-1.9, -2.3, 2.7), (0, 0, 1.0), .8)
-    light("Rim_R", "AREA", 66, (1, .84, .84), (1.9, -2.1, 2.4), (0, 0, 1.0), .8)
-    light("Key_Soft", "AREA", 50, (1, .93, .88), (-1.6, 2.3, 2.7), (0, 0, 1.0), 1.0)
-    light("Hair_Top", "AREA", 26, (1, .93, .88), (0, .9, 2.9), (0, 0, 1.3), .7)
-    light("Fill_Pink", "AREA", 7, (1, .80, .88), (1.9, 2.2, 1.0), (0, 0, .9), 1.5)
+    # two matched lights do most of the work: a soft white key and a cool rim from the opposite side
+    light("Key_White", "AREA", 95, (1, .97, .95), (-2.0, 2.6, 2.6), (0, 0, 1.0), .8)
+    light("Rim_Cyan", "AREA", 85, (.42, .86, 1), (2.3, -1.5, 2.3), (0, 0, 1.0), .6)
+    light("Rim_Pink", "AREA", 26, (1, .70, .80), (-2.2, -1.6, 2.2), (0, 0, 1.0), .7)
+    light("Hair_Top", "AREA", 22, (1, .95, .92), (0, .9, 2.9), (0, 0, 1.3), .7)
 else:
     light("Sun", "SUN", 4.0, (1, .92, .80), (3.0, -3.0, 5.0), (0, 0, 1), 1.5)
     light("Key_Soft", "AREA", 55, (1, .95, .93), (-1.7, 2.6, 2.5), (0, 0, 1.1), 1.6)
 
 cam = link(bpy.data.objects.new("FollowCam", bpy.data.cameras.new("FollowCam"))); scene.camera = cam
-cam.data.lens = 50; cam.data.sensor_fit = "VERTICAL"; cam.data.sensor_height = 36
+cam.data.lens = 85; cam.data.sensor_fit = "VERTICAL"; cam.data.sensor_height = 36
 look = link(bpy.data.objects.new("CameraTarget", None))
 con = cam.constraints.new("TRACK_TO"); con.target = look; con.track_axis = "TRACK_NEGATIVE_Z"; con.up_axis = "UP_Y"
 for f in range(0, FRAMES + 1, 3):
     a = 2 * math.pi * f / FRAMES
     push = smooth(.5 - .5 * math.cos(a))      # full body -> hair, bow and collar -> full body
     st = 2 * math.pi * f / STEP_FRAMES
-    cam.location = (.32 * math.sin(a) + .006 * math.sin(st), 2.70 - 1.10 * push, 1.12 + .22 * push + .005 * math.cos(2 * st))
+    cam.location = (.50 * math.sin(a) + .006 * math.sin(st), 4.60 - 1.87 * push, 1.38 + .06 * push + .005 * math.cos(2 * st))
     look.location = (0, -.03, .76 + .46 * push + .003 * math.cos(2 * st + 1))
     cam.data.dof.focus_distance = (cam.location - look.location).length - .06
     for o in (cam, look): o.keyframe_insert("location", frame=f + 1)
     cam.data.dof.keyframe_insert("focus_distance", frame=f + 1)
-cam.data.dof.use_dof = True; cam.data.dof.aperture_fstop = 1.8
+cam.data.dof.use_dof = True; cam.data.dof.aperture_fstop = 2.8
 
 r = scene.render
 r.engine = "CYCLES"; r.resolution_x, r.resolution_y = 1080, 1920
