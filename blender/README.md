@@ -24,3 +24,13 @@ resumable: frames that already exist are skipped.
 - Body, skin, shoes, base T-shirt: MakeHuman / MPFB community assets
   (shoes by Margaret Toigo, T-shirt by Joel Palmius), modified
 - `sakura_bark`, `square_concrete_pavers`, `leafy_grass`, `meadow_2`: Poly Haven
+
+## Wearing a downloaded outfit
+Garments are not included here; download your own and keep its author credited.
+
+    FIT_YAW=36 FIT_NECK=.058,.040 FIT_X=.010 FIT_Y=.012 FIT_ROLL=3 python fit_outfit.py garment.glb outfit_hoodie.blend parker skirt
+    OUTFIT=$PWD/outfit_hoodie.blend python build_scene.py scene.blend
+
+The values above fit "hoodie and skirt" by takeru1124 (Sketchfab, CC Attribution):
+https://sketchfab.com/3d-models/none-3a3d8d3fc80c42baab590a63b180a65e
+The skirt and hoodie are both cloth-simulated and baked into the loop. Without `OUTFIT` she wears the built-in uniform.

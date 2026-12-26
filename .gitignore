@@ -3,3 +3,7 @@ __pycache__/
 blender/frames/
 /blender/sakura_walk.blend
 blender/ao/
+
+# downloaded garments (not ours to redistribute)
+*.glb
+outfit_*.blend
