@@ -177,7 +177,7 @@ def fabric(name, col, rough=.75, sheen=.4, scale=230, strength=.6, wrinkle=0., s
 PINK = (.92, .54, .61)
 white_m = fabric("Blouse", (.86, .89, .95), .8, .25, 260, .6, .10)
 pink_m = fabric("PinkCloth", PINK, .7, .4, 230, .6)
-skirt_m = fabric("Skirt", PINK, .60, .5, 200, .8, .14, stripe=(.12, .012))
+skirt_m = fabric("Skirt", PINK, .58, .55, 200, 1.0, .26, stripe=(.12, .012))
 sock_m = fabric("Socks", (.92, .90, .90), .85, .6, 330, 1.0)
 nt = sock_m.node_tree; b = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
 uv = nt.nodes.new("ShaderNodeUVMap"); uv.uv_map = "rib"; sp = nt.nodes.new("ShaderNodeSeparateXYZ"); nt.links.new(uv.outputs[0], sp.inputs[0])
@@ -230,14 +230,14 @@ def torso_r(a, z):                            # body surface distance from the w
     return (h[0] - o).length if h[0] else .1
 BLOUSE_HEM = .908
 for v, n in zip(shirt.data.vertices, nrm):
-    v.co += n * (.004 + .009 * smooth((abs(v.co.x) - .15) / .08))
+    v.co += n * (.003 + .004 * smooth((abs(v.co.x) - .15) / .08))
     if abs(v.co.x) > .16 and v.co.z > 1.0:    # softly puffed sleeve, gathered into the cuff
-        v.co += n * .013 * math.sin(math.pi * max(0, min(1, (along(v.co) - .02) / (edge - .024 - .02)))) ** .8
+        v.co += n * .005 * math.sin(math.pi * max(0, min(1, (along(v.co) - .02) / (edge - .024 - .02)))) ** .8
     if v.co.z < 1.16 and abs(v.co.x) < .15:   # classic sailor cut: falls straight from the chest to the hem
         u = (1.16 - v.co.z) / (1.16 - BLOUSE_HEM); a = math.atan2(v.co.x, v.co.y + .045)
         r_ = math.hypot(v.co.x, v.co.y + .045)
-        line = (torso_r(a, 1.15) + .014) * (1 - u) + (torso_r(a, .90) + .020) * u
-        want = max(max(torso_r(a, max(z_, .85)) for z_ in (v.co.z + .02, v.co.z, v.co.z - .02)) + .010, line)
+        line = (torso_r(a, 1.15) + .004) * (1 - u) + (torso_r(a, .90) + .009) * u - .012 * math.sin(math.pi * u)
+        want = max(max(torso_r(a, max(z_, .85)) for z_ in (v.co.z + .02, v.co.z, v.co.z - .02)) + .006, line)
         k = smooth(u / .22); r2 = r_ * (1 - k) + want * k
         v.co.x, v.co.y = math.sin(a) * r2, -.045 + math.cos(a) * r2
 shirt_rest = np.array([v.co[:] for v in shirt.data.vertices])
@@ -396,7 +396,7 @@ def body_radius(a, z):
 def skirt_r(a, v):
     z = WAIST_Z + (HEM_Z - WAIST_Z) * v
     clear = max(body_radius(a, zz) for zz in (z, z - .015, z + .015)) + .013 * smooth(v / .1)
-    return max(body_radius(a, WAIST_Z) + .006 + .116 * v ** .85, clear)     # soft A-line that clears the hips
+    return max(body_radius(a, WAIST_Z) + .006 + .106 * v ** .85, clear)     # soft A-line that clears the hips
 rad = np.array([[skirt_r(2 * math.pi * i / 96, v) for i in range(96)] for v in np.linspace(0, 1, 9)])
 for _ in range(3): rad = (np.roll(rad, 1, 1) + rad * 2 + np.roll(rad, -1, 1)) / 4
 def skirt_p(a, v, off=0):
@@ -833,19 +833,20 @@ def cloth(o, pin, mass, tension, bend, coll, against, air=1.0, damp=5, stiff=1.0
     st.vertex_group_mass = "Pin"; st.pin_stiffness = stiff
     grp = bpy.data.collections.new(o.name + "_hits")          # each garment only collides with what it touches
     for x in against: grp.objects.link(x)
+    st.effector_weights.gravity = .6
     m.collision_settings.collection = grp
     m.collision_settings.collision_quality = 4; m.collision_settings.distance_min = coll
     m.point_cache.frame_start, m.point_cache.frame_end = SIM0, 3 * FRAMES + 1
     return m
 # a faint pull towards the flared shape stands in for the stiffness of pressed pleats
-cloth(proxy, [1 if i < 2 * PX else .06 * (1 - .6 * (i // PX) / PY) for i in range(PX * PY)], .20, 18, 9, .004, (legs_c, sock_c))
+cloth(proxy, [1 if i < 2 * PX else .025 * (1 - .6 * (i // PX) / PY) for i in range(PX * PY)], .20, 18, 9, .004, (legs_c, sock_c))
 collider(proxy, .004)
 sp_ = []
 for v in shirt.data.vertices:                  # held at yoke and shoulder seams, free below
-    if abs(v.co.x) > .16 and v.co.z > 1.0: sp_.append(max(.25, 1 - max(0, along(v.co) - .04) / .08))
+    if abs(v.co.x) > .16 and v.co.z > 1.0: sp_.append(max(.50, 1 - max(0, along(v.co) - .04) / .12))   # puff keeps its shape
     else:
         side = smooth((abs(v.co.x) - .075) / .04)          # side seams stay put up to the armpit
-        sp_.append(max(.08, 1 - max(0, 1.19 - .10 * side - v.co.z) / .07))
+        sp_.append(max(.03, 1 - max(0, 1.19 - .10 * side - v.co.z) / .07))
 cloth(shirt, sp_, .16, 15, 1.6, .003, (torso_c, proxy))
 collider(shirt, .003); shirt.hide_render = False
 cloth(collar, collar_pin, .25, 25, 30, .003, (shirt,))
@@ -936,11 +937,11 @@ CZ = min(c[2] for c in cv)                    # folds start just under the colla
 still, swing = np.zeros((FH, FW)), np.zeros((FH, FW))
 for a in np.linspace(-2.7, 2.7, 13):          # long drapes hanging from the shoulder blades to the hem
     a += frng.normal(0, .07); x0 = a * BR; top = CZ - frng.uniform(.0, .07)
-    ridge(still, Xb, Zb, bend((x0 * .93, top), (x0 * 1.02 + frng.normal(0, .010), Z0 - .06), frng.normal(0, .05)), frng.uniform(.010, .017), frng.uniform(.0035, .0065), wb)
+    ridge(still, Xb, Zb, bend((x0 * .93, top), (x0 * 1.02 + frng.normal(0, .010), Z0 - .06), frng.normal(0, .05)), frng.uniform(.008, .014), frng.uniform(.0045, .0080), wb)
 for sd in (-1, 1):                            # pull lines running from the armpits
     ap = sd * 1.42 * BR
     for k_, (dx, dz) in enumerate(((.075, -.035), (.085, -.075), (.060, -.115), (.028, -.140))):
-        ridge(still, Xb, Zb, bend((ap - sd * .008, CZ + .012 - .012 * k_), (ap - sd * dx, CZ + .012 + dz), sd * .12), .0085, .0042 - .0004 * k_, wb)
+        ridge(still, Xb, Zb, bend((ap - sd * .008, CZ + .012 - .012 * k_), (ap - sd * dx, CZ + .012 + dz), sd * .12), .0075, .0054 - .0005 * k_, wb)
     for k_ in range(3):                       # twist creases across the small of the back, one side per step
         z_ = .985 + .030 * k_
         ridge(swing, Xb, Zb, bend((sd * 1.25 * BR, z_ + .02), (sd * .18 * BR, z_ - .022), sd * .16), .010, sd * .0050, wb)
@@ -950,10 +951,10 @@ AR = .055; Xs = (xx / FW - .5) * 2 * np.pi * AR; Ss = (yy / FH - .63) / .35 * SL
 slv = np.zeros((FH, FW)); cuff_ = edge - .026
 for k_ in range(15):                          # gathers above the cuff
     x0 = (k_ / 15 - .5) * ws + frng.normal(0, .003)
-    ridge(slv, Xs, Ss, bend((x0, cuff_ + .010), (x0 + frng.normal(0, .006), cuff_ - frng.uniform(.030, .062)), frng.normal(0, .06)), .0062, frng.uniform(.0022, .0034), ws)
+    ridge(slv, Xs, Ss, bend((x0, cuff_ + .010), (x0 + frng.normal(0, .006), cuff_ - frng.uniform(.030, .062)), frng.normal(0, .06)), .0058, frng.uniform(.0032, .0048), ws)
 for k_ in range(5):                           # soft creases crossing the sleeve from the underarm
     x0 = frng.uniform(-.5, .5) * ws
-    ridge(slv, Xs, Ss, bend((x0, .035 + .012 * k_), (x0 + .085, .060 + .014 * k_), .18), .0085, .0032, ws)
+    ridge(slv, Xs, Ss, bend((x0, .035 + .012 * k_), (x0 + .085, .060 + .014 * k_), .18), .0080, .0030, ws)
 slv *= np.clip((cuff_ - Ss) / .004, 0, 1)
 slv += -.0010 * np.exp(-((Ss - cuff_) / .0018) ** 2)
 isb = yy / FH < BV
