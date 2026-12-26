@@ -4,7 +4,7 @@
 IN=(-framerate 24 -stream_loop 2 -i "$1/%04d.png"); SRC="[0]format=gbrp,scale=1080:1920:flags=lanczos"
 if [ -n "$3" ]; then
   IN+=(-framerate 24 -stream_loop 2 -i "$3/%04d.png")
-  SRC="[0]format=gbrp,scale=1080:1920:flags=lanczos[c];[1]format=gbrp,scale=1080:1920:flags=lanczos[o];[c][o]blend=all_mode=multiply:all_opacity=0.6,format=gbrp"
+  SRC="[0]format=gbrp,scale=1080:1920:flags=lanczos[c];[1]format=gbrp,scale=1080:1920:flags=lanczos[o];[c][o]blend=all_mode=multiply:all_opacity=0.35,format=gbrp"
 fi
 # faint glow + faint horizontal light streak, soft contrast, colour fringe, sharpen, vignette, grain
 FX="split=3[a][b][s];[b]curves=all='0/0 0.7/0 1/0.7',gblur=sigma=22[g];\
