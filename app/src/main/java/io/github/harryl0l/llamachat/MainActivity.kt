@@ -4,7 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -19,7 +18,7 @@ import io.github.harryl0l.llamachat.ui.models.ModelsScreen
 import io.github.harryl0l.llamachat.ui.theme.LlamaChatTheme
 
 class MainActivity : ComponentActivity() {
-    private val vm: ChatViewModel by viewModels()
+    private val vm by lazy { LlamaApp.chat(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

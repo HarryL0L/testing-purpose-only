@@ -46,6 +46,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1301,6 +1302,58 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (generating) stopReason = reason
         imageEngine.cancel() // a running image generation only notices this, not coroutine cancellation
         genJob?.cancel()
+    }
+
+    // ---------------------------------------------------------------- assistant bar
+
+    /** the bar's question is waiting for the model to load */
+    var assistantWaiting by mutableStateOf(false)
+        private set
+    private var assistantJob: Job? = null
+
+    /**
+     * Sends [text] from the assistant bar, loading the last model first if none is loaded. With
+     * [newChat] it starts a new chat (the open one is saved). Returns false if the app is busy;
+     * [onNotSent] runs if it could not be sent after all (no model, stopped while loading).
+     */
+    fun askFromAssistant(text: String, newChat: Boolean, onNotSent: () -> Unit): Boolean {
+        if (generating || assistantWaiting) { snackbar = "Still answering in the app"; return false }
+        assistantWaiting = true
+        assistantJob = viewModelScope.launch {
+            var sent = false
+            try {
+                if (newChat) {
+                    val files = pendingFiles.toList() // picked in the bar: they belong to the new chat
+                    startNewChat()
+                    pendingFiles += files
+                }
+                engine.state.first { it !is EngineState.Loading }
+                if (engine.state.value !is EngineState.Ready) {
+                    val s = store.current()
+                    val model = s.modelPath?.takeIf { withContext(Dispatchers.IO) { repo.exists(it) } }
+                    if (model == null) { snackbar = "Choose a model in LlamaChat first"; return@launch }
+                    val mmproj = s.mmprojPath?.takeIf { withContext(Dispatchers.IO) { repo.exists(it) } }
+                    loadNow(model, mmproj)
+                    if (engine.state.value !is EngineState.Ready) return@launch // loadNow said why
+                    chatUnloadedForRoom = false
+                }
+                val draft = input
+                imageMode = false
+                input = text
+                send()
+                sent = true
+                input = draft // what was being typed in the app stays there
+            } finally {
+                assistantWaiting = false
+                if (!sent) onNotSent()
+            }
+        }
+        return true
+    }
+
+    fun stopAssistant() {
+        assistantJob?.cancel()
+        stop()
     }
 
     // ---------------------------------------------------------------- Google Images card

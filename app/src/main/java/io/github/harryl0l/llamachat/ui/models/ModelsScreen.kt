@@ -189,6 +189,8 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             }
             item { SectionTitle("Benchmark") }
             item { BenchmarkCard(vm, settings) }
+            item { SectionTitle("Assistant bar") }
+            item { AssistantCard() }
             item { SectionTitle("Settings") }
             item { SettingsCard(settings, vm) }
         }
@@ -873,6 +875,36 @@ private fun FileRow(name: String, selected: Boolean, supporting: String, onSelec
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.clickable(onClick = onSelect),
     )
+}
+
+/** The floating bar over other apps: how to make LlamaChat the phone's assistant, and a preview. */
+@Composable
+private fun AssistantCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun open(vararg intents: android.content.Intent) {
+        intents.any { runCatching { context.startActivity(it) }.isSuccess }
+    }
+    Card(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Ask from any screen. Choose LlamaChat as the phone's digital assistant app, then open the bar the way " +
+                    "you open Gemini now. It replaces Gemini there; you can switch back in the same place.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button(onClick = {
+                    open(
+                        android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS),
+                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                    )
+                }) { Text("Set as assistant") }
+                androidx.compose.material3.OutlinedButton(onClick = {
+                    open(android.content.Intent(context, io.github.harryl0l.llamachat.AssistantActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }) { Text("Try it") }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)

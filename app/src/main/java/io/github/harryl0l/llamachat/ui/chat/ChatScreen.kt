@@ -500,7 +500,7 @@ private fun EmptyState(
 }
 
 @Composable
-private fun MessageBubble(msg: ChatMessage, vm: ChatViewModel, onOpenImage: (Attachment) -> Unit) {
+internal fun MessageBubble(msg: ChatMessage, vm: ChatViewModel, onOpenImage: (Attachment) -> Unit) {
     val isUser = msg.role == Role.User
     // web lookups read like Claude's tool steps: one line each (the lookup card), no raw output or
     // in-between "termux_pkg …" replies; only the answer is a bubble

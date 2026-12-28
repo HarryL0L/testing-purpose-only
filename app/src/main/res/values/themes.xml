@@ -2,4 +2,10 @@
     <style name="Theme.LlamaChat" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/system_neutral1_10</item>
     </style>
+    <style name="Theme.LlamaChat.Assistant" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.3</item>
+    </style>
 </resources>
