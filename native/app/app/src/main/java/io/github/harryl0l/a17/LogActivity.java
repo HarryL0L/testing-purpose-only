@@ -147,6 +147,14 @@ public final class LogActivity extends Activity {
         // Last, so the end of a paste carries it: why apps stopped (crashes,
         // native aborts, ANRs, process deaths) and browser (Gecko) lines.
         // The display's frame rate (ncomposer logs it every 10 s)
+        sb.append("== app compiling (end)\n");
+        for (String l : LogTail.lines(new File(root, "data/local/tmp/dexopt.log"), 4096)) {
+            sb.append(l).append('\n');
+        }
+        sb.append("== busiest programs (% of one CPU core)\n");
+        for (String l : LogTail.lines(new File(root, "data/local/tmp/cpu.log"), 6144)) {
+            sb.append(l).append('\n');
+        }
         sb.append("== frame rate\n");
         List<String> fr = new java.util.ArrayList<>();
         for (String l : LogTail.lines(LogTail.file(this), 16 << 20)) {

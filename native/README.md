@@ -157,3 +157,13 @@ ION's ion_mm_heap (nalloc; MediaTek's 4.19 ION, legacy allocation
 interface): kbase refused buffers from the system heap.
 native/gfx/nvkprobe checks a Vulkan driver inside the root,
 native/gfx/nionprobe what ION offers an app.
+
+Speed (v0.49). The image's apps have no compiled code, so SystemUI, the
+launcher and the rest ran interpreted after every start: nzygote now has ART
+Service compile them once a root, in the background after boot
+(/data/local/tmp/dexopt.log). nbinder looked at every thread of the system
+after each message; it now only looks at processes with new work
+(nbinder/test/nbbench.cpp). The Log screen lists the busiest programs.
+Under qemu, for testing the whole system: patch ART's single-threaded check,
+keep setuid bits (chown drops them; clatd's are checked), set
+ro.hw_timeout_multiplier=50 and debug.sf.nobootanimation=1.

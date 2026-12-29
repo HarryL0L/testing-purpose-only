@@ -203,9 +203,28 @@ public final class RuntimeService extends Service {
             + "mediametrics </dev/null >/dev/null 2>&1 &\n"
             + "cameraserver </dev/null >/dev/null 2>&1 &\n";
 
+    // The image's apps come without compiled code, and setup only verifies
+    // them: SystemUI, the launcher and the rest ran in ART's interpreter after
+    // every start, until its JIT caught up. ART Service compiles them, once a
+    // root, in the background; a program uses it from its next start.
+    private static final String DEXOPT =
+            "# The system's apps, compiled once (ART Service; /data/local/tmp/dexopt.log)\n"
+            + "(until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 5; done; sleep 40\n"
+            + "d=/data/local/tmp/dexopt.done; touch $d\n"
+            + "for p in com.android.systemui com.android.launcher3 com.android.settings \\\n"
+            + "    com.android.inputmethod.latin com.android.documentsui com.android.gallery3d \\\n"
+            + "    com.android.wallpaper com.android.permissioncontroller \\\n"
+            + "    com.android.providers.media.module com.android.phone; do\n"
+            + "  grep -qx $p $d && continue\n"
+            + "  echo \"$(date) $p\"\n"
+            + "  r=$(cmd package compile -m speed -f $p 2>&1); echo \"$r\"\n"
+            + "  case \"$r\" in *Success*) echo $p >> $d;; esac\n"
+            + "done; echo \"$(date) done\") </dev/null >>/data/local/tmp/dexopt.log 2>&1 &\n";
+
     // SurfaceFlinger and zygote restart when they end, as init restarts them
     // (native/tools/mini_root.py has the same lines): with SurfaceFlinger gone,
     // system_server waits for it forever and its watchdog kills it.
+    private static final String AUDIOSERVER = "audioserver </dev/null >/dev/null 2>&1 &\n";
     private static final String SURFACEFLINGER = "surfaceflinger </dev/null >/dev/null 2>&1 &\n";
     private static final String SURFACEFLINGER_RESTART =
             "# SurfaceFlinger restarts when it ends, and zygote with it, as init does\n"
@@ -303,6 +322,7 @@ public final class RuntimeService extends Service {
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
             if (!t.contains("/dev/socket/.zygote") && t.contains(SURFACEFLINGER) && t.contains(ZYGOTE))
                 t = t.replace(SURFACEFLINGER, SURFACEFLINGER_RESTART).replace(ZYGOTE, ZYGOTE_RESTART);
+            if (!t.contains("dexopt.done")) t = t.replace(AUDIOSERVER, AUDIOSERVER + DEXOPT);
             if (t.equals(s)) return;
             java.nio.file.Files.write(f.toPath(), t.getBytes());
         } catch (java.io.IOException e) {
@@ -327,6 +347,10 @@ public final class RuntimeService extends Service {
         // Settings' Compose pages ask only this property (SpaEnvironment), and
         // SettingsThemeHelper (Settings, SystemUI, Launcher3) asks it first.
         props.add("is_expressive_design_enabled=true");
+        // PanVK's debug build and libui log several errors a frame in every
+        // process that draws: silent (liblog drops them before writing).
+        props.add("log.tag.PANVKANB=S");
+        props.add("log.tag.Fence=S");
         // the phone's time zone (the clock is the phone's already)
         props.add("persist.sys.timezone=" + java.util.TimeZone.getDefault().getID());
         // Zygote hides other apps' data by mounting a tmpfs over /data/data
@@ -349,6 +373,7 @@ public final class RuntimeService extends Service {
         if (!watching) {
             watching = true;
             new Thread(() -> watchPower(dir), "a17-power").start();
+            new Thread(() -> new CpuLog(dir).run(() -> watching), "a17-cpu").start();
         }
     }
 

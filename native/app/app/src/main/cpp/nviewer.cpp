@@ -31,6 +31,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -354,6 +355,30 @@ int ClearDir(const std::string& path, FILE* log) {
   return failed;
 }
 
+// nbinder carries every call between Android 17's programs, on one thread:
+// behind a busy app's threads it holds everyone up. (The kernel's binder runs
+// in the caller, and lends the callee its priority.)
+void RaisePriority(const std::string& dir, const char* program, int nice) {
+  char real[PATH_MAX];
+  std::string file = dir + "/root" + program;  // static: it is its own /proc/PID/exe
+  std::string want = realpath(file.c_str(), real) ? real : file;
+  DIR* d = opendir("/proc");
+  if (!d) return;
+  while (struct dirent* e = readdir(d)) {
+    long pid = strtol(e->d_name, nullptr, 10);
+    if (pid <= 0) continue;
+    char path[64], exe[PATH_MAX];
+    snprintf(path, sizeof(path), "/proc/%ld/exe", pid);
+    ssize_t n = readlink(path, exe, sizeof(exe) - 1);
+    if (n <= 0) continue;
+    exe[n] = '\0';
+    if (std::string(exe) != want) continue;
+    int r = setpriority(PRIO_PROCESS, (id_t)pid, nice);
+    LOG("%s (%ld): priority %d%s", program, pid, nice, r ? " refused" : "");
+  }
+  closedir(d);
+}
+
 void Supervise(std::string dir, std::vector<std::string> props) {
   // Orphans of Android 17's daemons come here instead of going to init.
   prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
@@ -382,6 +407,7 @@ void Supervise(std::string dir, std::vector<std::string> props) {
   int st;
   while (waitpid(b, &st, 0) < 0 && errno == EINTR) {
   }
+  RaisePriority(dir, "/system/bin/nbinder", -16);
   // MediaProvider's FUSE library on this kernel, once (it ends itself
   // within 1 s): its own report of how a FUSE session over a socket goes.
   std::string ft = dir + "/root/data/local/tmp/fusetest.log";
