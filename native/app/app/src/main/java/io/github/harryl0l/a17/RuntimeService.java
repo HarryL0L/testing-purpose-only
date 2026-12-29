@@ -102,6 +102,9 @@ public final class RuntimeService extends Service {
             // kernel (tools/fusetest); libfuse.so is MediaProvider's own.
             {"fusetest", "root/data/local/tmp/fusetest/fusetest"},
             {"libfuse.so", "root/data/local/tmp/fusetest/libfuse.so"},
+            // the boot animation (tools/make_bootanimation.py); /product's is
+            // played before /system's
+            {"bootanimation.zip", "root/product/media/bootanimation.zip"},
         };
         for (String[] f : files) {
             java.io.File dst = new java.io.File(dir, f[1]);
