@@ -102,9 +102,6 @@ public final class RuntimeService extends Service {
             // kernel (tools/fusetest); libfuse.so is MediaProvider's own.
             {"fusetest", "root/data/local/tmp/fusetest/fusetest"},
             {"libfuse.so", "root/data/local/tmp/fusetest/libfuse.so"},
-            // the boot animation (tools/make_bootanimation.py); /product's is
-            // played before /system's
-            {"bootanimation.zip", "root/product/media/bootanimation.zip"},
         };
         for (String[] f : files) {
             java.io.File dst = new java.io.File(dir, f[1]);
@@ -318,12 +315,18 @@ public final class RuntimeService extends Service {
 
     private void startAndroid(String dir) {
         installUpdates(dir);
+        // v0.47's boot animation; the image has none, only the built-in logo
+        new java.io.File(dir, "root/product/media/bootanimation.zip").delete();
         patchNzygote(dir);
         linkSharedStorage(dir);
         repairAppDataOwners(dir);
         new java.io.File(dir, POWERCTL).delete();
         java.util.List<String> props = MainActivity.Paths.screenProps(this);
         props.add("ro.input.video_enabled=false");
+        // Material 3 Expressive: its aconfig flag is on in this image, but
+        // Settings' Compose pages ask only this property (SpaEnvironment), and
+        // SettingsThemeHelper (Settings, SystemUI, Launcher3) asks it first.
+        props.add("is_expressive_design_enabled=true");
         // the phone's time zone (the clock is the phone's already)
         props.add("persist.sys.timezone=" + java.util.TimeZone.getDefault().getID());
         // Zygote hides other apps' data by mounting a tmpfs over /data/data
