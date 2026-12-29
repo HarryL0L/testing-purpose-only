@@ -109,11 +109,14 @@ bool send_all(int sock, const void* data, size_t len, const int* fds, size_t nfd
   return true;
 }
 
-// Receive exactly len bytes; fds arriving with them are appended to fds.
-bool recv_all(int sock, void* data, size_t len, int* fds, size_t* nfds) {
+// Receive at least `need` and at most `max` bytes (*got: how many); fds
+// arriving with them are appended to fds.
+bool recv_some(int sock, void* data, size_t need, size_t max, size_t* got_len, int* fds,
+               size_t* nfds) {
   char* p = static_cast<char*>(data);
-  while (len > 0) {
-    struct iovec iov = {p, len};
+  *got_len = 0;
+  while (*got_len < need) {
+    struct iovec iov = {p + *got_len, max - *got_len};
     struct msghdr msg = {};
     msg.msg_iov = &iov;
     msg.msg_iovlen = 1;
@@ -138,10 +141,15 @@ bool recv_all(int sock, void* data, size_t len, int* fds, size_t* nfds) {
         }
       }
     }
-    p += n;
-    len -= static_cast<size_t>(n);
+    *got_len += static_cast<size_t>(n);
   }
   return true;
+}
+
+// Receive exactly len bytes.
+bool recv_all(int sock, void* data, size_t len, int* fds, size_t* nfds) {
+  size_t got;
+  return recv_some(sock, data, len, len, &got, fds, nfds);
 }
 
 bool send_msg(int sock, uint32_t type, const void* a, size_t alen, const void* b, size_t blen,
@@ -162,26 +170,34 @@ bool send_msg(int sock, uint32_t type, const void* a, size_t alen, const void* b
 // payload (if any) is returned in *extra (malloc'ed) with its length.
 bool recv_reply(int sock, void* out, size_t fixed, char** extra, size_t* extra_len, int* fds,
                 size_t* nfds) {
+  // One read takes a whole reply, nearly always: nbinder sends each with one
+  // write, and nothing follows it until the next request on this socket.
+  char buf[512];
   nb_hdr h;
-  if (!recv_all(sock, &h, sizeof(h), fds, nfds)) return false;
-  if (h.len < fixed) {
+  size_t got;
+  if (!recv_some(sock, buf, sizeof(h) + fixed, sizeof(buf), &got, fds, nfds)) return false;
+  memcpy(&h, buf, sizeof(h));
+  if (h.len < fixed || got > sizeof(h) + h.len) {
     errno = EPROTO;
     return false;
   }
-  if (!recv_all(sock, out, fixed, fds, nfds)) return false;
+  memcpy(out, buf + sizeof(h), fixed);
   size_t rest = h.len - fixed;
+  size_t have = got - sizeof(h) - fixed;  // of the rest, already read
   if (extra != nullptr) {
     *extra = nullptr;
     *extra_len = rest;
     if (rest > 0) {
       *extra = static_cast<char*>(malloc(rest));
-      if (*extra == nullptr || !recv_all(sock, *extra, rest, fds, nfds)) return false;
+      if (*extra == nullptr) return false;
+      memcpy(*extra, buf + sizeof(h) + fixed, have);
+      if (rest > have && !recv_all(sock, *extra + have, rest - have, fds, nfds)) return false;
     }
-  } else if (rest > 0) {
-    char sink[256];
+  } else {
+    rest -= have;
     while (rest > 0) {
-      size_t k = rest < sizeof(sink) ? rest : sizeof(sink);
-      if (!recv_all(sock, sink, k, fds, nfds)) return false;
+      size_t k = rest < sizeof(buf) ? rest : sizeof(buf);
+      if (!recv_all(sock, buf, k, fds, nfds)) return false;
       rest -= k;
     }
   }

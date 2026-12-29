@@ -38,6 +38,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <deque>
 #include <iterator>
 #include <list>
@@ -97,7 +98,11 @@ struct Work {
   uint32_t cmd = 0;
 };
 
-typedef std::deque<Work*> WorkList;
+// Work for a thread or a process; owner is the process pump() has to look at
+// when some is added (none for a node's async_todo, which nobody reads).
+struct WorkList : std::deque<Work*> {
+  Proc* owner = nullptr;
+};
 
 // Death notification state, as binder_ref_death and its work type.
 enum DeathType { D_DEAD_BINDER, D_DEAD_BINDER_AND_CLEAR, D_CLEAR };
@@ -218,6 +223,7 @@ struct Proc {
   uint32_t requested_threads_started = 0;
   bool has_poller = false;
   bool wake_pending = false;
+  bool dirty = false;  // on g_dirty
 };
 
 enum ConnType { C_NEW, C_MAIN, C_THREAD };
@@ -236,10 +242,15 @@ struct Conn {
 
 std::map<int, Conn*> g_conns;
 std::map<uint64_t, Proc*> g_procs;
+// Processes whose waiting threads may have something to read now. pump() goes
+// through these only: going through every thread of every process after every
+// message (over a thousand in a booted Android) was most of a call's cost.
+std::vector<Proc*> g_dirty;
 std::map<std::string, Node*> g_ctx_mgr;  // device -> context manager node
 std::set<Node*> g_dead_nodes;
 uint64_t g_next_id = 1;
 int g_epoll = -1;
+bool g_any_broken = false;  // some Conn is broken: main() closes it
 
 // ---------------------------------------------------------------- utilities
 
@@ -270,6 +281,7 @@ bool send_all(Conn* c, const void* data, size_t len, const int* fds, size_t nfds
         if (poll(&pfd, 1, 10000) > 0) continue;
       }
       c->broken = true;
+      g_any_broken = true;
       return false;
     }
     first = false;
@@ -294,8 +306,15 @@ bool reply_status(Conn* c, int error) {
   return reply(c, &st, sizeof(st));
 }
 
+void mark_dirty(Proc* proc) {
+  if (proc->dirty) return;
+  proc->dirty = true;
+  g_dirty.push_back(proc);
+}
+
 void enqueue(WorkList& list, Work* w) {
   list.push_back(w);
+  if (list.owner) mark_dirty(list.owner);
 }
 
 bool list_has_work(const WorkList& list) {
@@ -1442,6 +1461,7 @@ void release_proc(Proc* proc) {
   }
   proc->delivered_death.clear();
   if (proc->map) munmap(proc->map, proc->map_size);
+  if (proc->dirty) g_dirty.erase(std::find(g_dirty.begin(), g_dirty.end(), proc));
   g_procs.erase(proc->id);
   delete proc;
 }
@@ -1451,19 +1471,18 @@ void release_proc(Proc* proc) {
 // After any change: answer the reads that can be answered now, and wake up
 // processes that wait in poll().
 void pump() {
-  bool again = true;
-  while (again) {
-    again = false;
-    for (auto& [id, proc] : g_procs) {
-      (void)id;
-      for (auto& [tid, th] : proc->threads) {
-        (void)tid;
-        if (th->waiting && try_complete_read(th)) again = true;
+  while (!g_dirty.empty()) {
+    Proc* proc = g_dirty.back();
+    g_dirty.pop_back();
+    proc->dirty = false;  // answering a read may give it (or others) more work
+    for (auto& [tid, th] : proc->threads) {
+      (void)tid;
+      // Both cheap checks first: most threads wait with nothing to read.
+      if (th->waiting && (list_has_work(th->todo) ||
+                          (list_has_work(proc->todo) && thread_wants_proc_work(th)))) {
+        try_complete_read(th);
       }
     }
-  }
-  for (auto& [id, proc] : g_procs) {
-    (void)id;
     if (!proc->has_poller || proc->wake_pending || proc->main == nullptr) continue;
     bool work = list_has_work(proc->todo);
     for (auto& [tid, th] : proc->threads) {
@@ -1490,6 +1509,7 @@ void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
       memcpy(&hello, p, sizeof(hello));
       hello.device[sizeof(hello.device) - 1] = '\0';
       Proc* proc = new Proc;
+      proc->todo.owner = proc;
       proc->id = g_next_id++;
       proc->pid = c->pid ? c->pid : hello.pid;
       // The uid the process believes it has (libc's virtual ids), as the
@@ -1528,6 +1548,7 @@ void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
       }
       Thread* th = new Thread;
       th->proc = proc;
+      th->todo.owner = proc;
       th->tid = hello.tid;
       th->conn = c;
       proc->threads[th->tid] = th;
@@ -1641,6 +1662,7 @@ void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
       uint32_t consumed = 0;
       int err = thread_write(th, p + sizeof(req), req.write_len, fds, &consumed, req.read_size > 0);
       for (int fd : fds) close(fd);  // fds no object took
+      if (proc->has_poller) mark_dirty(proc);  // it may need another wake-up for what it leaves
       th->pending_write_cmds = consumed;
       th->pending_read_size = req.read_size;
       if (err != 0 || req.read_size == 0) {
@@ -1707,6 +1729,8 @@ void read_conn(Conn* c) {
       for (size_t i = 0; i < k; i++) c->fds.push_back(got[i]);
     }
     c->in.insert(c->in.end(), buf, buf + n);
+    // Usually all there is; epoll (level-triggered) says so if not.
+    if (n < static_cast<ssize_t>(sizeof(buf))) break;
   }
   size_t pos = 0;
   while (c->in.size() - pos >= sizeof(nb_hdr)) {
@@ -1826,6 +1850,11 @@ int main(int argc, char** argv) {
       if (g_conns.count(fd) && c->broken) close_conn(c);
     }
     // Connections whose replies failed.
+    if (!g_any_broken) {
+      pump();
+      continue;
+    }
+    g_any_broken = false;
     std::vector<Conn*> broken;
     for (auto& [cfd, c] : g_conns) {
       (void)cfd;
