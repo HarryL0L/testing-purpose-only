@@ -250,3 +250,9 @@ v0.61: fully open Quick Settings has its icons level with the camera, as half
 open, and the big clock and the date below the camera (tools/shade-header-overlay).
 Settings' "Connected devices" no longer crashes without Bluetooth
 (SettingsPatch).
+
+v0.62: "Phone is starting..." stayed for WindowManager's whole 30 second limit,
+because the boot animation's process never ended when asked to; napexd's
+nmode.BootAnim stops it. (Test this with the animation: without
+debug.sf.nobootanimation=1.) The app removes two test apps of the image,
+ThreadNetworkDemoApp and Browser2 (WebView Browser Tester; not WebView).

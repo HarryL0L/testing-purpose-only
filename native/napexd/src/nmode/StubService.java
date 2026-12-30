@@ -48,6 +48,7 @@ public class StubService extends Binder {
 
     public static void main(String[] args) {
         Looper.prepareMainLooper();
+        new BootAnim().start();
         for (String arg : args) {
             int eq = arg.indexOf('=');
             String name = arg.substring(0, eq), descriptor = arg.substring(eq + 1);

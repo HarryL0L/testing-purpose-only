@@ -418,6 +418,20 @@ public final class RuntimeService extends Service {
         }
     }
 
+    /** Test apps of the image that are of no use here (PackageManager forgets them at boot). */
+    private static void removeTestApps(String dir) {
+        for (String f : new String[] {
+                // Thread (smart home radio) demo; there is no such radio
+                "system_ext/priv-app/ThreadNetworkDemoApp/ThreadNetworkDemoApp.apk",
+                "system_ext/priv-app/ThreadNetworkDemoApp",
+                "system_ext/etc/permissions/privapp-permissions-com.android.threadnetwork.demoapp.xml",
+                // "WebView Browser Tester" (org.chromium.webview_shell), not WebView itself
+                "product/app/Browser2/Browser2.apk",
+                "product/app/Browser2"}) {
+            new java.io.File(dir, "root/" + f).delete();
+        }
+    }
+
     static final String ACTION_POWER_OFF = "io.github.harryl0l.a17.POWER_OFF";
     /** The refresh rate Android 17 was started with (MainActivity asks the phone for it), or 0. */
     static volatile int rate;
@@ -427,6 +441,7 @@ public final class RuntimeService extends Service {
         installUpdates(dir);
         // v0.47's boot animation; the image has none, only the built-in logo
         new java.io.File(dir, "root/product/media/bootanimation.zip").delete();
+        removeTestApps(dir);
         patchNzygote(dir);
         SettingsPatch.apply(dir);
         linkSharedStorage(dir);
