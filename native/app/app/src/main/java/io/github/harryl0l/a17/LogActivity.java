@@ -66,6 +66,16 @@ public final class LogActivity extends Activity {
             });
             switches.addView(rate);
         }
+        Button vk = new Button(this);
+        vk.setText(vulkan(this) ? "Vulkan UI: on" : "Vulkan UI: off");
+        vk.setOnClickListener(v -> {
+            boolean on = !vulkan(this);
+            getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean("vulkan_ui", on).apply();
+            vk.setText(on ? "Vulkan UI: on" : "Vulkan UI: off");
+            android.widget.Toast.makeText(this, "Takes effect when Android 17 starts again",
+                    android.widget.Toast.LENGTH_LONG).show();
+        });
+        switches.addView(vk);
         root.addView(bar);
         root.addView(switches);
         text = new TextView(this);
@@ -97,6 +107,11 @@ public final class LogActivity extends Activity {
     /** The switch: Android 17 at 120 Hz on a phone whose screen can. */
     static boolean highRate(android.content.Context c) {
         return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("high_rate", true);
+    }
+
+    /** The switch: Android 17's apps draw with Vulkan, not OpenGL ES through ANGLE. */
+    static boolean vulkan(android.content.Context c) {
+        return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("vulkan_ui", false);
     }
 
     /** The phone's 120 Hz mode at its present resolution, or null. */
@@ -236,6 +251,7 @@ public final class LogActivity extends Activity {
             }
         }
         android.view.Display d = getWindowManager().getDefaultDisplay();
+        sb.append("== Vulkan UI: ").append(vulkan(this) ? "on" : "off").append('\n');
         sb.append("== 120 Hz: ").append(highRate(this) ? "on" : "off").append('\n');
         sb.append("== the phone's screen: now ").append(d.getRefreshRate()).append(" Hz; has");
         for (android.view.Display.Mode m : d.getSupportedModes()) sb.append(' ').append(m);

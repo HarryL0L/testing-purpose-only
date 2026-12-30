@@ -502,6 +502,8 @@ public final class RuntimeService extends Service {
         // and again, had wrong 16x16 squares on the Mali (PanVK's tiles), most
         // likely from that (ngltest.log tells). Now the GPU copies them from a buffer.
         props.add("debug.angle.feature_overrides_disabled=supportsHostImageCopy");
+        // The apps' own drawing (HWUI) on Vulkan itself instead of through ANGLE
+        if (LogActivity.vulkan(this)) props.add("debug.hwui.renderer=skiavk");
         boolean fast = LogActivity.highRate(this) && LogActivity.fastMode(this) != null;
         rate = fast ? 120 : 60;
         props.add("native.display.fps=" + rate);

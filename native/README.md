@@ -303,6 +303,10 @@ with wrong tiles. debug.angle.feature_overrides_disabled turns that
 off: the GPU copies them. gfx/ngltest.c tries both ways after each start (Log
 screen, "GPU texture test"). The cause is read off a picture from the phone: it
 can't be reproduced without a Mali.
-HWUI on Vulkan itself (debug.hwui.renderer=skiavk) needs a driver with two
-graphics queues; upstream PanVK has one on a Mali-G77 (HWUI aborts, every app
-with it), so it isn't used.
+
+v0.71: a new GPU driver (PanVK, the user's build 17). Textures in exportable
+memory, written by the CPU, had stale 16x16 tiles (the CPU's cache was never
+cleaned); on a Mali-G77 its test has them right now. It also has two graphics
+queues instead of one, which HWUI needs to draw with Vulkan itself
+(debug.hwui.renderer=skiavk; with one queue it aborts, every app with it):
+"Vulkan UI" on the Log screen, off by default. SurfaceFlinger stays on ANGLE.
