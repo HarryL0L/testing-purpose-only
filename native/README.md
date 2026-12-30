@@ -183,3 +183,11 @@ has no libui, so SurfaceFlinger aborted on its first frame ("Failed to create a
 valid texture"). gfx/libui.cpp, installed next to the driver, answers those
 calls from the buffer's handle. ncomposer also survives SurfaceFlinger dying:
 its viewer thread belonged to the client that went away with it.
+
+v0.53: on the phone v0.52 used about one CPU core in all and waited 0.6-4 ms
+for the GPU, yet frames took 20-50 ms: short bursts on small cores at low
+clocks. app/.../cpp/clockfloor.h gives everything Android 17 starts a utilization
+floor (sched_setattr, UTIL_CLAMP_MIN; apps may call it and this phone's kernel
+honours it, kernel/sched/tune.c), and debug.sf.*.duration starts an app's frame
+30 ms ahead instead of one vsync, so a slow one isn't dropped. The Log screen
+shows the floor's effect ("clocks") and HWUI's frame statistics.

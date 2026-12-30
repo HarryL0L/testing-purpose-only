@@ -49,6 +49,7 @@
 #include <thread>
 #include <vector>
 
+#include "clockfloor.h"
 #include "nviewer.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "nviewer", __VA_ARGS__)
@@ -173,6 +174,7 @@ struct Smoothness {
 };
 
 void ViewerLoop(ANativeWindow* win) {
+  clockfloor::Apply();
   EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   eglInitialize(dpy, nullptr, nullptr);
   const EGLint cfg_attrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE,
@@ -371,9 +373,13 @@ std::atomic<bool> g_running{false};
 extern "C" int naudio_run(const char* root);
 std::atomic<bool> g_naudio{false};
 
-pid_t Spawn(const std::string& dir, const std::vector<std::string>& args, const std::string& log) {
+// floor: with the clock floor (clockfloor.h), which all it starts inherits.
+pid_t Spawn(const std::string& dir, const std::vector<std::string>& args, const std::string& log,
+            bool floor = false) {
+  floor = floor && clockfloor::Works();
   pid_t pid = fork();
   if (pid != 0) return pid;
+  if (floor) clockfloor::Set(clockfloor::kFloor);
   // No setsid(): nzygote execs into zygote, which starts with setpgid(0, 0),
   // and a session leader may not do that (EPERM: zygote aborted at once).
   int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
@@ -470,7 +476,7 @@ void Supervise(std::string dir, std::vector<std::string> props) {
   }
   std::vector<std::string> boot = {"/system/bin/sh", dir + "/run.sh", "nboot"};
   boot.insert(boot.end(), props.begin(), props.end());
-  pid_t b = Spawn(dir, boot, log);
+  pid_t b = Spawn(dir, boot, log, true);
   int st;
   while (waitpid(b, &st, 0) < 0 && errno == EINTR) {
   }
@@ -482,8 +488,17 @@ void Supervise(std::string dir, std::vector<std::string> props) {
   pid_t t = Spawn(dir, {"/system/bin/sh", dir + "/run.sh", "/data/local/tmp/fusetest/fusetest"}, ft);
   while (waitpid(t, &st, 0) < 0 && errno == EINTR) {
   }
-  pid_t z = Spawn(dir, {"/system/bin/sh", dir + "/run.sh", "nzygote"}, log);
+  pid_t z = Spawn(dir, {"/system/bin/sh", dir + "/run.sh", "nzygote"}, log, true);
   LOG("zygote started: %d", z);
+  std::thread([dir] {  // once the boot is over, for the Log screen
+    sleep(60);
+    std::string l = clockfloor::Measure();
+    LOG("%s", l.c_str());
+    if (FILE* f = fopen((dir + "/root/data/local/tmp/clock.log").c_str(), "we")) {
+      fprintf(f, "%s\n", l.c_str());
+      fclose(f);
+    }
+  }).detach();
   while (true) {  // reap whatever ends up here, as init does
     pid_t p = waitpid(-1, &st, 0);
     if (p < 0) {

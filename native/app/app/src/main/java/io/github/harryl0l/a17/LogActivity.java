@@ -151,6 +151,12 @@ public final class LogActivity extends Activity {
         for (String l : LogTail.lines(new File(root, "data/local/tmp/dexopt.log"), 4096)) {
             sb.append(l).append('\n');
         }
+        sb.append("== clocks\n");
+        for (String l : LogTail.lines(new File(root, "data/local/tmp/clock.log"), 1024)) {
+            sb.append(l).append('\n');
+        }
+        sb.append("== the apps' own frames, since they started\n");
+        for (String l : drawing()) sb.append(l).append('\n');
         sb.append("== busiest programs (% of one CPU core)\n");
         for (String l : LogTail.lines(new File(root, "data/local/tmp/cpu.log"), 6144)) {
             sb.append(l).append('\n');
@@ -179,6 +185,30 @@ public final class LogActivity extends Activity {
         }
         for (String l : cr.subList(Math.max(0, cr.size() - 200), cr.size())) sb.append(l).append('\n');
         return sb.toString();
+    }
+
+    // HWUI's own count of an app's frames, and what the slow ones waited for.
+    private List<String> drawing() {
+        List<String> out = new java.util.ArrayList<>();
+        if (!Native.running()) return out;
+        String dir = MainActivity.Paths.a17(this).getPath();
+        File f = new File(dir, "root/data/local/tmp/gfxinfo.log");
+        for (String app : new String[] {"com.android.launcher3", "com.android.systemui", "com.android.settings"}) {
+            f.delete();
+            Native.run(dir, new String[] {"/system/bin/sh", dir + "/run.sh", "/system/bin/timeout", "5",
+                    "/system/bin/dumpsys", "gfxinfo", app}, f.getPath());
+            StringBuilder l = new StringBuilder();
+            for (String s : LogTail.lines(f, 1 << 20)) {
+                s = s.trim();
+                if (s.startsWith("Profile data in ms")) break;  // then one block per window
+                if (s.startsWith("Total frames") || s.startsWith("Janky frames:") || s.startsWith("Number ")
+                        || s.matches("(50|90|95|99)th (gpu )?percentile.*") || s.startsWith("Pipeline=")) {
+                    l.append(l.length() == 0 ? "" : "; ").append(s);
+                }
+            }
+            if (l.length() > 0) out.add(app + ": " + l);
+        }
+        return out;
     }
 
     // The newest stack dump in /data/anr: the threads blocked on a lock or

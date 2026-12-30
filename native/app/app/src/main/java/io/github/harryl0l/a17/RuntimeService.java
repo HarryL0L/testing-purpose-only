@@ -371,6 +371,16 @@ public final class RuntimeService extends Service {
         // nprops' default is SwiftShader (vulkan.pastel.so)
         if (new java.io.File(dir, PANVK).exists()) props.add("ro.hardware.vulkan=panvk");
         props.add("log.tag.Fence=S");
+        // How long before its vsync a frame is started. AOSP's defaults leave
+        // an app one frame (16.6 ms) for its part; here a frame takes 20-50 ms
+        // now and then, and each such one was dropped. With 30 ms the app
+        // starts earlier and a slow frame still makes it, for one frame more
+        // between touch and picture. SurfaceFlinger's own part stays.
+        props.add("debug.sf.use_phase_offsets_as_durations=1");
+        for (String when : new String[] {"late", "early", "earlyGl"}) {
+            props.add("debug.sf." + when + ".app.duration=30000000");
+            props.add("debug.sf." + when + ".sf.duration=15600000");
+        }
         // compiling apps in the background: on the four small cores only
         props.add("dalvik.vm.background-dex2oat-cpu-set=0,1,2,3");
         props.add("dalvik.vm.background-dex2oat-threads=4");
