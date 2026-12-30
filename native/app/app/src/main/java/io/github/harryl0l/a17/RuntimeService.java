@@ -135,6 +135,8 @@ public final class RuntimeService extends Service {
             // Quick Settings' clock beside a camera in the corner, not under it
             // (tools/shade-header-overlay)
             {"shadeheader.apk", "root/product/overlay/A17ShadeHeader/A17ShadeHeader.apk"},
+            // the keyboard's Material 3 Expressive look (tools/expressive-keyboard)
+            {"keyboard.apk", "root/product/overlay/A17Keyboard/A17Keyboard.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this

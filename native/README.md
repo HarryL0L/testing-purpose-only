@@ -279,3 +279,8 @@ instead of spinning, and nzygote starts the service again when it ends.
 
 v0.66: several fingers at once (pinch to zoom). The viewer sent the first
 finger only; ninput's records now carry them all (NInput.java).
+
+v0.67: the keyboard has a Material 3 Expressive look: separate rounded keys,
+wallpaper colours, a dark version that follows the system, keys that change
+shape while pressed. It is an overlay on the image's own keyboard (AOSP
+LatinIME), made by tools/expressive-keyboard/gen.py.
