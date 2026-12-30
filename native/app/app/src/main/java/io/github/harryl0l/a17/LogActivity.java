@@ -207,6 +207,10 @@ public final class LogActivity extends Activity {
         for (String l : LogTail.lines(new File(root, "data/local/tmp/clock.log"), 1024)) {
             sb.append(l).append('\n');
         }
+        sb.append("== GPU texture test\n");
+        for (String l : LogTail.lines(new File(root, "data/local/tmp/ngltest.log"), 2048)) {
+            sb.append(l).append('\n');
+        }
         sb.append("== the apps' own frames, since they started\n");
         for (String l : drawing()) sb.append(l).append('\n');
         sb.append("== busiest programs (% of one CPU core)\n");

@@ -295,3 +295,14 @@ switch between light and dark at once.
 v0.69: the keyboard has a clipboard history: its clipboard button opens a page
 with the texts copied lately, to paste, pin or delete. Texts that aren't pinned
 go away after an hour, and texts marked as sensitive are never kept.
+
+v0.70: icons and the battery's number with 16x16 squares missing or filled.
+ANGLE wrote textures in place with the CPU (VK_EXT_host_image_copy); the small
+masks HWUI cuts shapes out with, in textures it uses again and again, came out
+with wrong tiles. debug.angle.feature_overrides_disabled turns that
+off: the GPU copies them. gfx/ngltest.c tries both ways after each start (Log
+screen, "GPU texture test"). The cause is read off a picture from the phone: it
+can't be reproduced without a Mali.
+HWUI on Vulkan itself (debug.hwui.renderer=skiavk) needs a driver with two
+graphics queues; upstream PanVK has one on a Mali-G77 (HWUI aborts, every app
+with it), so it isn't used.

@@ -144,6 +144,8 @@ public final class RuntimeService extends Service {
             // A one-off check at start of MediaProvider's FUSE library on this
             // kernel (tools/fusetest); libfuse.so is MediaProvider's own.
             {"fusetest", "root/data/local/tmp/fusetest/fusetest"},
+            // whether small textures arrive whole on the GPU (gfx/ngltest.c)
+            {"ngltest", "root/data/local/tmp/ngltest"},
             {"libfuse.so", "root/data/local/tmp/fusetest/libfuse.so"},
         };
         // v0.67 had the keyboard's look as an overlay
@@ -288,6 +290,11 @@ public final class RuntimeService extends Service {
             + "b=/data/local/tmp/blur.done\n"
             + "[ ! -e $b ] || { settings put global disable_window_blurs 0 && rm $b; }\n"
             + "sleep 40\n"
+            // textures written by the CPU (what the property below turns off) or the GPU
+            + "(cd /; t=/data/local/tmp/ngltest; $t 'GPU copies'\n"
+            + "export ANGLE_FEATURE_OVERRIDES_DISABLED=none\n"
+            + "export ANGLE_FEATURE_OVERRIDES_ENABLED=supportsHostImageCopy\n"
+            + "$t 'CPU writes') >/data/local/tmp/ngltest.log 2>&1\n"
             + "d=/data/local/tmp/dexopt.done; touch $d\n"
             + "for p in com.android.systemui com.android.launcher3 com.android.settings \\\n"
             + "    com.android.inputmethod.latin com.android.documentsui com.android.gallery3d \\\n"
@@ -490,6 +497,11 @@ public final class RuntimeService extends Service {
         // PanVK (its PANVK_DEBUG): no AFBC, the GPU's texture compression. Icons
         // had stray squares beside them, 16x16 with 4x4 holes: AFBC's blocks.
         props.add("debug.mesa.panvk.debug=noafbc");
+        // ANGLE wrote textures in place with the CPU (VK_EXT_host_image_copy).
+        // The small masks that cut out icons and digits, in textures used again
+        // and again, had wrong 16x16 squares on the Mali (PanVK's tiles), most
+        // likely from that (ngltest.log tells). Now the GPU copies them from a buffer.
+        props.add("debug.angle.feature_overrides_disabled=supportsHostImageCopy");
         boolean fast = LogActivity.highRate(this) && LogActivity.fastMode(this) != null;
         rate = fast ? 120 : 60;
         props.add("native.display.fps=" + rate);
