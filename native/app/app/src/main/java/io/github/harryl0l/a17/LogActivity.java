@@ -43,6 +43,10 @@ public final class LogActivity extends Activity {
         save.setText("Save .log");
         save.setOnClickListener(v -> save());
         bar.addView(save);
+        // here too, for a version of the app with which Android 17 doesn't start
+        Button update = new Button(this);
+        update.setText("Update");
+        update.setOnClickListener(v -> startActivity(new Intent(this, UpdateActivity.class)));
         // the switches: a row of their own (six buttons are wider than a phone)
         LinearLayout switches = new LinearLayout(this);
         Button zero = new Button(this);
@@ -76,8 +80,11 @@ public final class LogActivity extends Activity {
                     android.widget.Toast.LENGTH_LONG).show();
         });
         switches.addView(vk);
+        LinearLayout more = new LinearLayout(this);
+        more.addView(update);
         root.addView(bar);
         root.addView(switches);
+        root.addView(more);
         text = new TextView(this);
         text.setTextColor(Color.rgb(220, 220, 220));
         text.setTypeface(Typeface.MONOSPACE);

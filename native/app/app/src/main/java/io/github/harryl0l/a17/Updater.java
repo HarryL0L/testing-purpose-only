@@ -1,0 +1,253 @@
+package io.github.harryl0l.a17;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.StringReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.util.Properties;
+
+/**
+ * Newer versions of this app from its GitHub repository: looks for one,
+ * downloads it and has the phone ask to install it. UpdateActivity shows it;
+ * the work goes on while that is closed.
+ */
+final class Updater {
+    // tools/release.sh writes both files
+    private static final String BASE =
+            "https://raw.githubusercontent.com/HarryL0L/testing-purpose-only/native-android17/native/prebuilt/";
+    private static final String CHANNEL = "update";
+    private static final long EVERY = 12 * 60 * 60 * 1000L;
+    static final int NOTIFICATION = 3;
+
+    enum State { IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, INSTALLING, FAILED }
+
+    /** What prebuilt/update.properties says. */
+    static final class Release {
+        final int code;
+        final String name, sha256, notes;
+        final long size;
+
+        Release(String text) throws IOException {
+            Properties p = new Properties();
+            p.load(new StringReader(text));
+            try {
+                code = Integer.parseInt(p.getProperty("versionCode", "").trim());
+                size = Long.parseLong(p.getProperty("size", "").trim());
+            } catch (NumberFormatException e) {
+                throw new IOException("GitHub's version file can't be read");
+            }
+            name = p.getProperty("versionName", "" + code).trim();
+            sha256 = p.getProperty("sha256", "").trim();
+            notes = p.getProperty("notes", "").trim();
+            if (sha256.length() != 64 || size <= 0) throw new IOException("GitHub's version file can't be read");
+        }
+    }
+
+    static volatile State state = State.IDLE;
+    static volatile Release release;
+    static volatile String error;
+    static volatile int percent;
+    static volatile int session;  // the install under way; answers about others are old
+
+    static PackageInfo installed(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static synchronized boolean begin(State s) {
+        // INSTALLING may have been left without an answer: that can start over
+        if (state == State.CHECKING || state == State.DOWNLOADING) return false;
+        error = null;
+        percent = 0;
+        state = s;
+        return true;
+    }
+
+    static void fail(String why) {
+        error = why;
+        state = State.FAILED;
+    }
+
+    private static void fail(Exception e) {
+        android.util.Log.w("a17", "update", e);
+        fail(e instanceof java.net.UnknownHostException ? "No internet connection" :
+                e.getMessage() != null ? e.getMessage() : e.toString());
+    }
+
+    static void check(Context c) {
+        if (!begin(State.CHECKING)) return;
+        new Thread(() -> look(c.getApplicationContext()), "a17-update").start();
+    }
+
+    private static void look(Context c) {
+        try {
+            Release r = new Release(new String(get(BASE + "update.properties")));
+            release = r;
+            boolean newer = r.code > installed(c).getLongVersionCode();
+            if (!newer) new File(c.getCacheDir(), "update.apk").delete();
+            state = newer ? State.AVAILABLE : State.CURRENT;
+        } catch (Exception e) {
+            fail(e);
+        }
+    }
+
+    /** At Android 17's start, twice a day at most: a notification if there is a newer version. */
+    static void checkQuietly(Context context) {
+        Context c = context.getApplicationContext();
+        SharedPreferences p = c.getSharedPreferences("update", Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis(), last = p.getLong("checked", 0);
+        if (now >= last && now - last < EVERY || !begin(State.CHECKING)) return;
+        look(c);
+        if (state == State.FAILED) {  // no internet, say: at the next start, then
+            state = State.IDLE;
+            return;
+        }
+        p.edit().putLong("checked", now).apply();
+        if (state != State.AVAILABLE) return;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(
+                new NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.notify(NOTIFICATION, new Notification.Builder(c, CHANNEL)
+                .setContentTitle("Update to " + release.name)
+                .setContentText(release.notes)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(c, 4, new Intent(c, UpdateActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE))
+                .build());
+    }
+
+    /** Downloads the release found and hands it to the phone's installer. */
+    static void install(Context context) {
+        Release r = release;
+        if (r == null || !begin(State.DOWNLOADING)) return;
+        Context c = context.getApplicationContext();
+        new Thread(() -> {
+            File apk = new File(c.getCacheDir(), "update.apk");
+            try {
+                if (apk.length() != r.size || !r.sha256.equalsIgnoreCase(sha256(apk))) {
+                    download(BASE + "android17.apk", apk, r.size);
+                    // Just pushed: GitHub may serve one file new and the other old for 5 minutes
+                    if (!r.sha256.equalsIgnoreCase(sha256(apk))) {
+                        apk.delete();
+                        throw new IOException("The download isn't the version expected. If it was"
+                                + " released just now, try again in a few minutes.");
+                    }
+                }
+                state = State.INSTALLING;
+                commit(c, apk);
+            } catch (Exception e) {
+                fail(e);
+            }
+        }, "a17-update").start();
+    }
+
+    // The answer (first: "ask the user") goes to UpdateActivity.
+    private static void commit(Context c, File apk) throws IOException {
+        PackageInstaller pi = c.getPackageManager().getPackageInstaller();
+        for (PackageInstaller.SessionInfo old : pi.getMySessions()) {
+            try {
+                pi.abandonSession(old.getSessionId());
+            } catch (RuntimeException e) {
+                // over already
+            }
+        }
+        PackageInstaller.SessionParams sp =
+                new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        sp.setAppPackageName(c.getPackageName());
+        sp.setSize(apk.length());
+        int id = pi.createSession(sp);
+        session = id;
+        try (PackageInstaller.Session s = pi.openSession(id)) {
+            try (InputStream in = new FileInputStream(apk);
+                 OutputStream out = s.openWrite("a17", 0, apk.length())) {
+                byte[] buf = new byte[1 << 16];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                s.fsync(out);
+            }
+            Intent answer = new Intent(c, UpdateActivity.class).setAction(UpdateActivity.ACTION_RESULT)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            int mutable = android.os.Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+            s.commit(PendingIntent.getActivity(c, 5, answer,
+                    PendingIntent.FLAG_UPDATE_CURRENT | mutable).getIntentSender());
+        }
+    }
+
+    private static HttpURLConnection open(String url) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+        h.setConnectTimeout(15000);
+        h.setReadTimeout(30000);
+        h.setUseCaches(false);
+        h.setRequestProperty("User-Agent", "a17-updater");  // not the phone's model
+        int code = h.getResponseCode();
+        if (code != 200) {
+            h.disconnect();
+            throw new IOException("GitHub answered " + code);
+        }
+        return h;
+    }
+
+    static byte[] get(String url) throws IOException {
+        HttpURLConnection h = open(url);
+        try (InputStream in = h.getInputStream()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            for (int n; (n = in.read(buf)) > 0; ) {
+                out.write(buf, 0, n);
+                if (out.size() > 1 << 16) throw new IOException("GitHub's version file can't be read");
+            }
+            return out.toByteArray();
+        } finally {
+            h.disconnect();
+        }
+    }
+
+    static void download(String url, File to, long size) throws IOException {
+        HttpURLConnection h = open(url);
+        try (InputStream in = h.getInputStream(); OutputStream out = new FileOutputStream(to)) {
+            byte[] buf = new byte[1 << 16];
+            long done = 0;
+            for (int n; (n = in.read(buf)) > 0; ) {
+                out.write(buf, 0, n);
+                done += n;
+                if (done > size) break;  // another file: its checksum says so
+                percent = (int) (done * 100 / size);
+            }
+        } finally {
+            h.disconnect();
+        }
+    }
+
+    static String sha256(File f) throws Exception {
+        MessageDigest d = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(f)) {
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) d.update(buf, 0, n);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (byte b : d.digest()) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
+    private Updater() {}
+}

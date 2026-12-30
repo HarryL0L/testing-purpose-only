@@ -318,3 +318,10 @@ screen has the phone's vsync, its refresh rate settings, power saving and heat.
 v0.73: the app drawer has themed icons too with the Minimal icon style (AOSP's
 launcher keeps them to the home screen, folders and the taskbar): a patch of
 Launcher3QuickStep.apk like that of Settings (SettingsPatch.java).
+
+v0.74: the app updates itself (Updater.java): Settings > System > System updates
+in Android 17 (tools/update-app, which the image has nothing for), "Update" on
+the Log screen, or a notification when Android 17 starts and there is a newer
+version. It reads prebuilt/update.properties on GitHub, downloads
+prebuilt/android17.apk, checks its SHA-256 and has the phone ask to install it.
+tools/release.sh writes both files: push them together.

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.harryl0l.a17.update" android:versionCode="1" android:versionName="1">
+    <application android:label="@string/name" android:hasCode="true"
+        android:icon="@android:drawable/stat_sys_download_done">
+        <activity android:name=".UpdateActivity" android:exported="true"
+            android:excludeFromRecents="true" android:label="@string/name"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.settings.SYSTEM_UPDATE_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

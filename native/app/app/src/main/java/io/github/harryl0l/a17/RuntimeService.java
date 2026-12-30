@@ -136,6 +136,9 @@ public final class RuntimeService extends Service {
             // Quick Settings' clock beside a camera in the corner, not under it
             // (tools/shade-header-overlay)
             {"shadeheader.apk", "root/product/overlay/A17ShadeHeader/A17ShadeHeader.apk"},
+            // Settings > System > System updates: opens this app's updater
+            // (tools/update-app)
+            {"sysupdate.apk", "root/system_ext/app/A17Update/A17Update.apk"},
             // the keyboard: a fork of the image's own (native/keyboard), an APK
             // under another name so that the build compresses it
             {KEYBOARD, "root/product/app/LatinIME/LatinIME.apk"},
@@ -482,6 +485,7 @@ public final class RuntimeService extends Service {
         linkSharedStorage(dir);
         repairAppDataOwners(dir);
         new java.io.File(dir, POWERCTL).delete();
+        new java.io.File(dir, UPDATE).delete();
         java.util.List<String> props = MainActivity.Paths.screenProps(this);
         props.add("ro.input.video_enabled=false");
         // Material 3 Expressive: its aconfig flag is on in this image, but
@@ -547,6 +551,7 @@ public final class RuntimeService extends Service {
         if (!watching) {
             watching = true;
             new Thread(() -> watchPower(dir), "a17-power").start();
+            new Thread(() -> Updater.checkQuietly(this), "a17-update-check").start();
             new Thread(() -> new CpuLog(dir).run(() -> watching), "a17-cpu").start();
         }
     }
@@ -568,13 +573,19 @@ public final class RuntimeService extends Service {
     // which nprops writes to this file (init would act on it).
     private static final String POWERCTL = "root/data/local/tmp/npowerctl";
 
+    // Android 17's "System updates" was opened (tools/update-app).
+    private static final String UPDATE = "root/data/local/tmp/nupdate";
+
     private void watchPower(String dir) {
-        java.io.File f = new java.io.File(dir, POWERCTL);
+        java.io.File f = new java.io.File(dir, POWERCTL), update = new java.io.File(dir, UPDATE);
         while (watching) {
             try {
                 Thread.sleep(1000);
             } catch (InterruptedException e) {
                 return;
+            }
+            if (update.delete()) {
+                startActivity(new Intent(this, UpdateActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
             if (!f.exists()) continue;
             String v;
