@@ -3,8 +3,8 @@
 #
 #   build.sh OUT ROOT CRT
 #
-#   OUT   where nalloc, mapper.native.so, ncomposer, gralloc.default.so and
-#         libhardware.so go
+#   OUT   where nalloc, mapper.native.so, ncomposer, gralloc.default.so,
+#         libhardware.so and libui.so go
 #   ROOT  the image's files: ROOT/system/lib64, ROOT/vendor/lib64 and
 #         ROOT/apex/com.android.runtime/lib64/bionic (only linked against)
 #   CRT   bionic's crtbegin_dynamic.o, crtend_android.o, crtbegin_so.o, crtend_so.o
@@ -117,6 +117,10 @@ O=$W/obj && mkdir -p "$O"
 "${CXX[@]}" -fvisibility=hidden -c "$HERE/hardware.cpp" -o "$O/hardware.o"
 "${LINK[@]}" -shared -Wl,-soname,libhardware.so -Wl,--no-undefined \
   "$CRT/crtbegin_so.o" "$O/hardware.o" "$CRT/crtend_so.o" -o "$OUT/libhardware.so" -lc -ldl
+# libui.so: the layout of a buffer, for PanVK
+"${CXX[@]}" -fvisibility=hidden -c "$HERE/libui.cpp" -o "$O/libui.o"
+"${LINK[@]}" -shared -Wl,-soname,libui.so -Wl,--no-undefined \
+  "$CRT/crtbegin_so.o" "$O/libui.o" "$CRT/crtend_so.o" -o "$OUT/libui.so" -lc
 
 ls -la "$OUT/nalloc" "$OUT/mapper.native.so" "$OUT/ncomposer" "$OUT/gralloc.default.so" \
-  "$OUT/libhardware.so"
+  "$OUT/libhardware.so" "$OUT/libui.so"

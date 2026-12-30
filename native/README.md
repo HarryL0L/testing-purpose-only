@@ -176,3 +176,10 @@ wait for Android's GPU and its own drawing time to /data/local/tmp/viewer.log
 (Log screen, "smoothness"); "busiest programs" also shows the loaded Vulkan
 driver, the cores Android 17 may use and their clocks. Window blur, off in
 v0.50 on a wrong guess, is on again.
+
+v0.52: that driver asks libui for the layout of a buffer and refuses GPU-only
+buffers without an answer (older builds assumed linear). Its linker namespace
+has no libui, so SurfaceFlinger aborted on its first frame ("Failed to create a
+valid texture"). gfx/libui.cpp, installed next to the driver, answers those
+calls from the buffer's handle. ncomposer also survives SurfaceFlinger dying:
+its viewer thread belonged to the client that went away with it.

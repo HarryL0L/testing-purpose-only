@@ -482,6 +482,7 @@ final class RootBuilder {
         // PanVK's gralloc0 module (YUV buffers) and the libhardware that finds it
         "apex/com.google.cf.vulkan/lib64/hw/gralloc.default.so",
         "apex/com.google.cf.vulkan/lib64/libhardware.so",
+        "apex/com.google.cf.vulkan/lib64/libui.so",
         // native/naudio: the audio HAL's tinyalsa, to the phone's speaker
         "apex/com.android.hardware.audio/lib64/libtinyalsav2.so",
     };

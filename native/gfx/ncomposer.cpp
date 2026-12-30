@@ -363,6 +363,11 @@ class Display {
   Viewer viewer_;
 };
 
+Display* TheDisplay() {
+  static Display* d = new Display();
+  return d;
+}
+
 class Client : public BnComposerClient {
  public:
   Client() : vsync_thread_([this] { VsyncLoop(); }) {}
@@ -716,7 +721,9 @@ class Client : public BnComposerClient {
   std::map<int32_t, std::shared_ptr<Mapped>> slots_;
   std::shared_ptr<Mapped> target_;
   int target_fence_ = -1;  // its acquire fence, until presented
-  Display display_;
+  // One for the program's life: its viewer thread and socket outlive the
+  // client, which goes away when SurfaceFlinger dies and connects again.
+  Display& display_ = *TheDisplay();
   std::thread vsync_thread_;
 };
 

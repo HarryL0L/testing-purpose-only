@@ -101,6 +101,9 @@ public final class RuntimeService extends Service {
             // the GPU driver (PanVK, Mesa's Vulkan for Mali on kbase). The image
             // only has SwiftShader, which draws on the CPU.
             {"vulkan.panvk.so", PANVK},
+            // the driver asks libui for a buffer's layout, else it refuses
+            // SurfaceFlinger's buffers (native/gfx/libui.cpp)
+            {"libui.so", "root/apex/com.google.cf.vulkan/lib64/libui.so"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
