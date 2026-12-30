@@ -314,3 +314,7 @@ queues instead of one, which HWUI needs to draw with Vulkan itself
 v0.72: the phone's screen mostly stayed at 60 Hz with Android 17 at 120: the
 layer the picture is in asks for 120 Hz too, not only the window. The Log
 screen has the phone's vsync, its refresh rate settings, power saving and heat.
+
+v0.73: the app drawer has themed icons too with the Minimal icon style (AOSP's
+launcher keeps them to the home screen, folders and the taskbar): a patch of
+Launcher3QuickStep.apk like that of Settings (SettingsPatch.java).

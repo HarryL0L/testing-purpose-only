@@ -20,11 +20,16 @@ import java.util.zip.CRC32;
  * the first shows as on, the second as off, and neither does anything.
  * "Connected devices" crashes without Bluetooth: BluetoothUtils asks a null
  * BluetoothAdapter whether it can share audio, and two parts of the page
- * whether it is on. They are told no. The dex
- * files are stored uncompressed and the image has no compiled copy of them.
+ * whether it is on. They are told no.
+ * The launcher (Launcher3QuickStep.apk) themes icons on the home screen, in
+ * folders and in the taskbar, but not in the app drawer: there too, when the
+ * Minimal icon style is chosen. The dex files are stored uncompressed and the
+ * image has no compiled copy of them.
  */
 final class SettingsPatch {
-    private static final String APK = "root/system_ext/priv-app/Settings/Settings.apk";
+    private static final String SETTINGS = "root/system_ext/priv-app/Settings/Settings.apk";
+    private static final String LAUNCHER =
+            "root/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk";
     // {code as in the image, the same length without the call}; one dex file each
     private static final String[][] WIFI = {
         // scan throttling
@@ -50,33 +55,57 @@ final class SettingsPatch {
         {"5440ce376e10040300000a007020e7680400", "5440ce3713000a00000000007020e7680400"},
     };
 
-    /** Before Android 17 starts; does nothing once done, or with another Settings. */
+    private static final String[][] DRAWER = {
+        // BubbleTextView.shouldUseTheme: home screen, folder or taskbar? -> return true
+        {"5211698938010b00122032010800125033010300280312010f0112110f01",
+         "12110f0138010b00122032010800125033010300280312010f0112110f01"},
+    };
+
+    // The drawer's icons are read without their themed part, and stayed so until
+    // it was opened a second time: read them with it.
+    private static final String[][] DRAWER_ICONS = {
+        // LoaderTask.getAppInfoIconRequestInfo: flag.withUseLowRes(false), which it is
+        // -> flag.withThemeIcon()
+        {"6209320d6e20091d09000c0970403b2638941108", "6209320d6e10051d09000c0970403b2638941108"},
+        // IconCache.getTitleAndIcon (an app installed or updated): if (Utilities.ATLEAST_V),
+        // which it is -> flag = flag.withThemeIcon()
+        {"63006e073800100038030e006e10f5020300", "6e10051d04000c0438030e006e10f5020300"},
+    };
+
+    /** Before Android 17 starts; does nothing once done, or with other apps than the image's. */
     static void apply(String dir) {
-        File apk = new File(dir, APK), stamp = new File(dir, "settings-patch"), tmp = new File(dir, APK + ".new");
+        apply(dir, SETTINGS, "settings-patch", "com.android.settings", WIFI, BLUETOOTH, BLUETOOTH_PAGE);
+        apply(dir, LAUNCHER, "launcher-patch", "com.android.launcher3", DRAWER, DRAWER_ICONS);
+    }
+
+    private static void apply(String dir, String name, String done, String app, String[][]... patches) {
+        File apk = new File(dir, name), stamp = new File(dir, done), tmp = new File(dir, name + ".new");
         try {
             if (!apk.isFile()) return;
             if (stamp.isFile() && id(apk).equals(new String(Files.readAllBytes(stamp.toPath())))) return;
             Files.copy(apk.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            if (patch(tmp, WIFI) | patch(tmp, BLUETOOTH) | patch(tmp, BLUETOOTH_PAGE)) {
+            boolean any = false;
+            for (String[][] p : patches) any |= patch(tmp, p);
+            if (any) {
                 tmp.setReadable(true, false);
                 if (!tmp.renameTo(apk)) throw new IOException("can't replace " + apk);
-                android.util.Log.i("a17", "Settings: patched");
-                recompile(dir);
+                android.util.Log.i("a17", app + ": patched");
+                recompile(dir, app);
             }
             Files.write(stamp.toPath(), id(apk).getBytes());
         } catch (Exception e) {
-            android.util.Log.e("a17", "can't patch Settings", e);
+            android.util.Log.e("a17", "can't patch " + app, e);
         } finally {
             tmp.delete();
         }
     }
 
     // Its compiled code is for the old dex: nzygote's list of apps already compiled
-    private static void recompile(String dir) throws IOException {
+    private static void recompile(String dir, String app) throws IOException {
         File done = new File(dir, "root/data/local/tmp/dexopt.done");
         if (!done.isFile()) return;
         String s = new String(Files.readAllBytes(done.toPath()));
-        Files.write(done.toPath(), s.replace("com.android.settings\n", "").getBytes());
+        Files.write(done.toPath(), s.replace(app + "\n", "").getBytes());
     }
 
     private static String id(File f) {
