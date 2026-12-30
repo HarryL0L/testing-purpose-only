@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="qs_header_constraint" />
+    <item type="id" name="privacy_container" />
+    <item type="id" name="carrier_group" />
+    <item type="id" name="end_guide" />
+    <item type="id" name="clock" />
+    <item type="id" name="date" />
+    <item type="id" name="statusIcons" />
+    <item type="id" name="shade_header_system_icons" />
+    <item type="id" name="begin_guide" />
+    <attr name="layout_constraintBottom_toTopOf" format="reference|enum">
+        <enum name="parent" value="0" />
+    </attr>
+    <attr name="layout_constraintEnd_toEndOf" format="reference|enum">
+        <enum name="parent" value="0" />
+    </attr>
+    <attr name="layout_constraintHorizontal_bias" format="float" />
+    <attr name="layout_constraintTop_toTopOf" format="reference|enum">
+        <enum name="parent" value="0" />
+    </attr>
+    <attr name="layout_constraintBottom_toBottomOf" format="reference|enum">
+        <enum name="parent" value="0" />
+    </attr>
+    <attr name="layout_constraintStart_toStartOf" format="reference|enum">
+        <enum name="parent" value="0" />
+    </attr>
+    <attr name="layout_constraintTop_toBottomOf" format="reference|enum">
+        <enum name="parent" value="0" />
+    </attr>
+    <attr name="layout_constraintWidth_default">
+        <enum name="wrap" value="1" />
+    </attr>
+    <attr name="layout_constraintWidth_min" format="dimension" />
+    <attr name="layout_constraintStart_toEndOf" format="reference|enum">
+        <enum name="parent" value="0" />
+    </attr>
+</resources>

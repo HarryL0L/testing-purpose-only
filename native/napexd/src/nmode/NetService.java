@@ -124,8 +124,14 @@ public final class NetService {
       getaddrinfo(argv, out);
     } else if (argv.size() >= 4 && argv.get(0).equals("gethostbyname")) {
       gethostbyname(nul(argv.get(2)), Integer.parseInt(argv.get(3)), out);
+    } else if (argv.size() >= 4 && argv.get(0).equals("resnsend")) {
+      resnsend(argv.get(3), out);
+    } else if (argv.size() >= 2 && argv.get(0).equals("getdnsnetid")) {
+      DataOutputStream d = new DataOutputStream(out);
+      d.write(new byte[] {'2', '2', '2', 0});
+      d.writeInt(Integer.parseInt(argv.get(1)));
     } else {
-      fail(out, EAI_FAIL);  // gethostbyaddr, resnsend, ...: not offered
+      fail(out, EAI_FAIL);  // gethostbyaddr, ...: not offered
     }
     out.flush();
   }
@@ -245,6 +251,25 @@ public final class NetService {
     d.writeInt(0);
   }
 
+  /** "resnsend <netid> <flags> <query>" (DnsResolver, android_res_nsend): a DNS message as it is. */
+  private static void resnsend(String base64, OutputStream out) throws IOException {
+    DataOutputStream d = new DataOutputStream(out);
+    byte[] query = java.util.Base64.getDecoder().decode(base64);
+    for (InetAddress server : servers()) {
+      byte[] reply;
+      try {
+        reply = ask(server, query);
+      } catch (IOException e) {
+        continue;
+      }
+      d.writeInt(reply[3] & 0xf);
+      d.writeInt(reply.length);
+      d.write(reply);
+      return;
+    }
+    d.writeInt(-OsConstants.ETIMEDOUT);
+  }
+
   private static String nul(String s) {
     return s.equals("^") ? null : s;
   }
@@ -319,28 +344,10 @@ public final class NetService {
     SocketTimeoutException timeout = null;
     for (int attempt = 0; attempt < 2; attempt++) {
       for (InetAddress server : servers()) {
-        FileDescriptor fd = null;
         try {
-          // A socket of the server's own family: Java's are IPv6 ones,
-          // which fail where the kernel or network has no IPv6.
-          boolean v4 = server.getAddress().length == 4;
-          fd = Os.socket(v4 ? OsConstants.AF_INET : OsConstants.AF_INET6, OsConstants.SOCK_DGRAM, 0);
-          Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO,
-              StructTimeval.fromMillis(2500));
-          Os.sendto(fd, query, 0, query.length, 0, server, 53);
-          byte[] buf = new byte[4096];
-          int n;
-          while (true) {
-            try {
-              n = Os.recvfrom(fd, buf, 0, buf.length, 0, null);
-            } catch (ErrnoException e) {
-              if (e.errno == OsConstants.EAGAIN) throw new SocketTimeoutException(server.toString());
-              throw new IOException(e);
-            }
-            if (n >= 12 && buf[0] == query[0] && buf[1] == query[1]) break;
-          }
+          byte[] reply = ask(server, query);
           int[] ttl = {3600};
-          List<InetAddress> addrs = answers(buf, n, type, ttl);
+          List<InetAddress> addrs = answers(reply, reply.length, type, ttl);
           if (addrs != null) {
             synchronized (sCache) {
               sCache.put(key, new Cached(addrs, now + Math.max(30, Math.min(ttl[0], 600)) * 1000L));
@@ -352,20 +359,40 @@ public final class NetService {
         } catch (IOException e) {
           // unreachable server: try the next
           System.err.println("netservice: " + server.getHostAddress() + ": " + e);
-        } catch (ErrnoException e) {
-          System.err.println("netservice: " + server.getHostAddress() + ": " + e);
-        } finally {
-          if (fd != null) {
-            try {
-              Os.close(fd);
-            } catch (ErrnoException ignored) {
-            }
-          }
         }
       }
     }
     if (timeout != null) throw timeout;
     return new ArrayList<>();
+  }
+
+  /** One DNS message to a server, and its reply. */
+  private static byte[] ask(InetAddress server, byte[] query) throws IOException {
+    FileDescriptor fd = null;
+    try {
+      // A socket of the server's own family: Java's are IPv6 ones,
+      // which fail where the kernel or network has no IPv6.
+      boolean v4 = server.getAddress().length == 4;
+      fd = Os.socket(v4 ? OsConstants.AF_INET : OsConstants.AF_INET6, OsConstants.SOCK_DGRAM, 0);
+      Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO,
+          StructTimeval.fromMillis(2500));
+      Os.sendto(fd, query, 0, query.length, 0, server, 53);
+      byte[] buf = new byte[4096];
+      while (true) {
+        int n = Os.recvfrom(fd, buf, 0, buf.length, 0, null);
+        if (n >= 12 && buf[0] == query[0] && buf[1] == query[1]) return java.util.Arrays.copyOf(buf, n);
+      }
+    } catch (ErrnoException e) {
+      if (e.errno == OsConstants.EAGAIN) throw new SocketTimeoutException(server.toString());
+      throw new IOException(e);
+    } finally {
+      if (fd != null) {
+        try {
+          Os.close(fd);
+        } catch (ErrnoException ignored) {
+        }
+      }
+    }
   }
 
   /** The phone's DNS servers (written by the host app), then public ones. */

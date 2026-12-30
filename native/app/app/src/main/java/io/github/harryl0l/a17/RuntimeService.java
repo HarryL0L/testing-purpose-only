@@ -58,12 +58,29 @@ public final class RuntimeService extends Service {
         }
         if (network == null) {
             // The phone's DNS servers for Android 17's name lookups (napexd's
-            // nmode.NetService answers getaddrinfo with them)
+            // nmode.NetService answers getaddrinfo with them), and what the
+            // phone is connected with, for Android 17's own network
+            // (nmode.NetAgent): on Wi-Fi, on mobile data or offline with it
             android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
             network = new android.net.ConnectivityManager.NetworkCallback() {
                 @Override public void onLinkPropertiesChanged(android.net.Network n,
-                        android.net.LinkProperties lp) { writeDns(a17, lp); }
+                        android.net.LinkProperties lp) {
+                    links = lp;
+                    writeDns(a17, lp);
+                    writeNetwork(a17);
+                }
+                @Override public void onCapabilitiesChanged(android.net.Network n,
+                        android.net.NetworkCapabilities nc) {
+                    capabilities = nc;
+                    writeNetwork(a17);
+                }
+                @Override public void onLost(android.net.Network n) {
+                    links = null;
+                    capabilities = null;
+                    writeNetwork(a17);
+                }
             };
+            writeNetwork(a17);  // offline, until the phone says otherwise
             cm.registerDefaultNetworkCallback(network);
         }
         if (!Native.running()) {
@@ -110,6 +127,9 @@ public final class RuntimeService extends Service {
             {"themedicons.apk", "root/product/overlay/A17ThemedIcons/A17ThemedIcons.apk"},
             // and that page's sample of them (tools/camera-icon-overlay)
             {"cameraicon.apk", "root/product/overlay/A17CameraIcon/A17CameraIcon.apk"},
+            // Quick Settings' clock beside a camera in the corner, not under it
+            // (tools/shade-header-overlay)
+            {"shadeheader.apk", "root/product/overlay/A17ShadeHeader/A17ShadeHeader.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
@@ -199,6 +219,14 @@ public final class RuntimeService extends Service {
     private BroadcastReceiver battery;
 
     private android.net.ConnectivityManager.NetworkCallback network;
+    private android.net.LinkProperties links;
+    private android.net.NetworkCapabilities capabilities;
+    private String written;
+
+    private static final String NET_AGENT =
+            "# Android 17's network, as the phone's (nmode.NetAgent); it ends with system_server\n"
+            + "while :; do CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetAgent; sleep 5; done \\\n"
+            + "    </dev/null >/dev/null 2>&1 &\n";
 
     private static final String STUBS = "CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.StubService";
     private static final String NET_SERVICE =
@@ -281,10 +309,30 @@ public final class RuntimeService extends Service {
             + "  sleep 1\n"
             + "done\n";
 
-    /**
-     * The phone's battery for Android 17's battery HAL (napexd's nmode.Health),
-     * in BatteryManager's own numbers.
-     */
+    /** What the phone is connected with, for nmode.NetAgent (its file says how). */
+    private synchronized void writeNetwork(String dir) {
+        android.net.NetworkCapabilities nc = capabilities;
+        String transport = nc == null ? "none"
+                : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ? "wifi"
+                : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ? "cellular" : "ethernet";
+        StringBuilder sb = new StringBuilder(transport).append('\n').append(nc != null
+                && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                ? "unmetered\n" : "metered\n");
+        if (nc != null && links != null)
+            for (java.net.InetAddress a : links.getDnsServers()) sb.append(a.getHostAddress()).append('\n');
+        // (capabilities change with every signal strength)
+        if (sb.toString().equals(written) && new java.io.File(dir, "root/data/local/tmp/nnet").exists()) return;
+        java.io.File f = new java.io.File(dir, "root/data/local/tmp/nnet");
+        java.io.File tmp = new java.io.File(dir, "root/data/local/tmp/nnet.new");
+        if (!f.getParentFile().isDirectory()) return;
+        try {
+            java.nio.file.Files.write(tmp.toPath(), sb.toString().getBytes());
+            if (tmp.renameTo(f)) written = sb.toString();
+        } catch (java.io.IOException e) {
+            android.util.Log.e("a17", "can't write the network", e);
+        }
+    }
+
     private static void writeDns(String dir, android.net.LinkProperties lp) {
         StringBuilder sb = new StringBuilder();
         for (java.net.InetAddress a : lp.getDnsServers()) sb.append(a.getHostAddress()).append('\n');
@@ -298,6 +346,10 @@ public final class RuntimeService extends Service {
         }
     }
 
+    /**
+     * The phone's battery for Android 17's battery HAL (napexd's nmode.Health),
+     * in BatteryManager's own numbers.
+     */
     private void writeBattery(String dir, Intent i) {
         BatteryManager bm = getSystemService(BatteryManager.class);
         int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
@@ -343,6 +395,7 @@ public final class RuntimeService extends Service {
             if (!t.contains("mediaextractor </dev/null"))
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
+            if (!t.contains("nmode.NetAgent")) t = t.replace(STUBS, NET_AGENT + STUBS);
             if (!t.contains("/dev/socket/.zygote") && t.contains(SURFACEFLINGER) && t.contains(ZYGOTE))
                 t = t.replace(SURFACEFLINGER, SURFACEFLINGER_RESTART).replace(ZYGOTE, ZYGOTE_RESTART);
             // v0.49's block, or an older version of it, goes first

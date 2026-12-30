@@ -90,6 +90,9 @@ CLASSPATH=/system/framework/services.jar:/system/framework/napexd.jar \\
 # getaddrinfo() use (nmode.NetService)
 CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetService \\
     </dev/null >/dev/null 2>&1 &
+# Android 17's network, as the phone's (nmode.NetAgent); it ends with system_server
+while :; do CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetAgent; sleep 5; done \\
+    </dev/null >/dev/null 2>&1 &
 CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.StubService \\
     vold=android.os.IVold netd=android.net.INetd dnsresolver=android.net.IDnsResolver \\
     </dev/null >/dev/null 2>&1 &

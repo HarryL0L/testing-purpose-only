@@ -227,3 +227,12 @@ start.
 v0.58: the "Minimal" sample in Wallpaper & style's Icons page was a black
 square: it draws the monochrome layer of Camera's icon, which this Camera
 lacks. An overlay (tools/camera-icon-overlay) adds one.
+
+v0.59: apps that ask whether Android 17 is online were told no (their sockets
+did work): ConnectivityService had no network. napexd's nmode.NetAgent
+registers one that follows the phone's: Wi-Fi, mobile data (metered) or none,
+as the app writes it to /data/local/tmp/nnet, with the phone's DNS servers.
+NetService also answers raw DNS queries (DnsResolver, resnsend).
+Quick Settings, fully open, drew its clock under a camera in the screen's
+corner: an overlay on SystemUI's header (tools/shade-header-overlay) starts it
+where the notification shade's starts, beside the camera.

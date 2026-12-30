@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ids and attributes are here so that this file's mean SystemUI's. -->
+<overlay>
+    <item target="xml/qs_header" value="@xml/qs_header" />
+    <item target="id/qs_header_constraint" value="@id/qs_header_constraint" />
+    <item target="id/privacy_container" value="@id/privacy_container" />
+    <item target="id/carrier_group" value="@id/carrier_group" />
+    <item target="id/end_guide" value="@id/end_guide" />
+    <item target="id/clock" value="@id/clock" />
+    <item target="id/date" value="@id/date" />
+    <item target="id/statusIcons" value="@id/statusIcons" />
+    <item target="id/shade_header_system_icons" value="@id/shade_header_system_icons" />
+    <item target="id/begin_guide" value="@id/begin_guide" />
+    <item target="attr/layout_constraintBottom_toTopOf" value="@attr/layout_constraintBottom_toTopOf" />
+    <item target="attr/layout_constraintEnd_toEndOf" value="@attr/layout_constraintEnd_toEndOf" />
+    <item target="attr/layout_constraintHorizontal_bias" value="@attr/layout_constraintHorizontal_bias" />
+    <item target="attr/layout_constraintTop_toTopOf" value="@attr/layout_constraintTop_toTopOf" />
+    <item target="attr/layout_constraintBottom_toBottomOf" value="@attr/layout_constraintBottom_toBottomOf" />
+    <item target="attr/layout_constraintStart_toStartOf" value="@attr/layout_constraintStart_toStartOf" />
+    <item target="attr/layout_constraintTop_toBottomOf" value="@attr/layout_constraintTop_toBottomOf" />
+    <item target="attr/layout_constraintWidth_default" value="@attr/layout_constraintWidth_default" />
+    <item target="attr/layout_constraintWidth_min" value="@attr/layout_constraintWidth_min" />
+    <item target="attr/layout_constraintStart_toEndOf" value="@attr/layout_constraintStart_toEndOf" />
+</overlay>
