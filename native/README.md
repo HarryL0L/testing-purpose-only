@@ -191,3 +191,9 @@ floor (sched_setattr, UTIL_CLAMP_MIN; apps may call it and this phone's kernel
 honours it, kernel/sched/tune.c), and debug.sf.*.duration starts an app's frame
 30 ms ahead instead of one vsync, so a slow one isn't dropped. The Log screen
 shows the floor's effect ("clocks") and HWUI's frame statistics.
+
+v0.54: a probe for zero copy (Android 17 drawing straight into the phone's
+screen buffers, without the viewer's redraw). Once, while Android 17 starts:
+which of the phone's buffers have plain rows, whether PanVK can draw into one
+(gfx/nzcprobe.c), and whether the phone shows them as they are, at what rate,
+and at 120 Hz if asked (app/.../cpp/zcprobe.h). Log screen: "zero-copy probe".

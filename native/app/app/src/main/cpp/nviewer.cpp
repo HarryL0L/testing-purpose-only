@@ -51,6 +51,7 @@
 
 #include "clockfloor.h"
 #include "nviewer.h"
+#include "zcprobe.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "nviewer", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "nviewer", __VA_ARGS__)
@@ -173,8 +174,28 @@ struct Smoothness {
   }
 };
 
+std::string g_dir;  // Android 17's, once it is started (g_log_mu)
+
+// While Android 17 starts and has nothing to show yet: whether its frames
+// could go to the screen without this file's redrawing (zcprobe.h).
+void MaybeProbe(ANativeWindow* win) {
+  std::string dir;
+  for (int i = 0; i < 50 && g_view_run && dir.empty(); i++) {
+    int s = ConnectAbstract(NVIEWER_SOCKET, SOCK_SEQPACKET);
+    if (s >= 0) {  // it runs already
+      close(s);
+      return;
+    }
+    usleep(100000);
+    std::lock_guard<std::mutex> g(g_log_mu);
+    dir = g_dir;
+  }
+  if (!dir.empty() && g_view_run) zcprobe::Run(win, dir, g_view_run);
+}
+
 void ViewerLoop(ANativeWindow* win) {
   clockfloor::Apply();
+  MaybeProbe(win);
   EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   eglInitialize(dpy, nullptr, nullptr);
   const EGLint cfg_attrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE,
@@ -785,6 +806,10 @@ JNI(jboolean, start)(JNIEnv* env, jclass, jstring jdir, jobjectArray jprops) {
     g_view_log = dir + "/root/data/local/tmp/viewer.log";
   }
   StopAll(dir);  // leftovers of an earlier run
+  {
+    std::lock_guard<std::mutex> g(g_log_mu);
+    g_dir = dir;
+  }
   std::thread(Supervise, dir, props).detach();
   return JNI_TRUE;
 }

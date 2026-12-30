@@ -7,4 +7,4 @@ target_compile_definitions(nviewer PRIVATE NAUDIO_LIBRARY)
 # The display protocol is ncomposer's (native/gfx/nviewer.h).
 target_include_directories(nviewer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../gfx)
 target_compile_options(nviewer PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter)
-target_link_libraries(nviewer EGL GLESv2 android log)
+target_link_libraries(nviewer EGL GLESv2 android nativewindow sync log)

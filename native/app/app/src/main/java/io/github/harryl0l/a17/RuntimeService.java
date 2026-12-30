@@ -104,6 +104,9 @@ public final class RuntimeService extends Service {
             // the driver asks libui for a buffer's layout, else it refuses
             // SurfaceFlinger's buffers (native/gfx/libui.cpp)
             {"libui.so", "root/apex/com.google.cf.vulkan/lib64/libui.so"},
+            // a one-off check: can that driver draw into the phone's own
+            // screen buffers (app/.../cpp/zcprobe.h runs it)
+            {"nzcprobe", "root/data/local/tmp/nzcprobe"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
