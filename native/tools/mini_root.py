@@ -146,7 +146,10 @@ mediametrics </dev/null >/dev/null 2>&1 &
 cameraserver </dev/null >/dev/null 2>&1 &
 audioserver </dev/null >/dev/null 2>&1 &
 # The system's apps, compiled once (ART Service; /data/local/tmp/dexopt.log)
-(until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 5; done; sleep 40
+(until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
+b=/data/local/tmp/blur.done
+[ -e $b ] || { settings put global disable_window_blurs 1 && touch $b; }
+sleep 40
 d=/data/local/tmp/dexopt.done; touch $d
 for p in com.android.systemui com.android.launcher3 com.android.settings \\
     com.android.inputmethod.latin com.android.documentsui com.android.gallery3d \\
@@ -154,7 +157,7 @@ for p in com.android.systemui com.android.launcher3 com.android.settings \\
     com.android.providers.media.module com.android.phone; do
   grep -qx $p $d && continue
   echo "$(date) $p"
-  r=$(cmd package compile -m speed -f $p 2>&1); echo "$r"
+  r=$(cmd package compile -m speed -p PRIORITY_BACKGROUND -f $p 2>&1); echo "$r"
   case "$r" in *Success*) echo $p >> $d;; esac
 done; echo "$(date) done") </dev/null >>/data/local/tmp/dexopt.log 2>&1 &
 mkdir -p /data/misc/keystore

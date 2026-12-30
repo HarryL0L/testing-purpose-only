@@ -155,6 +155,10 @@ public final class LogActivity extends Activity {
         for (String l : LogTail.lines(new File(root, "data/local/tmp/cpu.log"), 6144)) {
             sb.append(l).append('\n');
         }
+        sb.append("== smoothness (the viewer)\n");
+        for (String l : LogTail.lines(new File(root, "data/local/tmp/viewer.log"), 3072)) {
+            sb.append(l).append('\n');
+        }
         sb.append("== frame rate\n");
         List<String> fr = new java.util.ArrayList<>();
         for (String l : LogTail.lines(LogTail.file(this), 16 << 20)) {

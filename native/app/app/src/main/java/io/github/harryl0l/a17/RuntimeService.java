@@ -209,7 +209,13 @@ public final class RuntimeService extends Service {
     // root, in the background; a program uses it from its next start.
     private static final String DEXOPT =
             "# The system's apps, compiled once (ART Service; /data/local/tmp/dexopt.log)\n"
-            + "(until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 5; done; sleep 40\n"
+            + "(until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 2; done\n"
+            // The GPU can't blur the whole screen in time (4-8 fps in the app
+            // drawer and the shade). Android's own switch, set once: Developer
+            // options > "Allow window-level blurs" turns it on again.
+            + "b=/data/local/tmp/blur.done\n"
+            + "[ -e $b ] || { settings put global disable_window_blurs 1 && touch $b; }\n"
+            + "sleep 40\n"
             + "d=/data/local/tmp/dexopt.done; touch $d\n"
             + "for p in com.android.systemui com.android.launcher3 com.android.settings \\\n"
             + "    com.android.inputmethod.latin com.android.documentsui com.android.gallery3d \\\n"
@@ -217,13 +223,15 @@ public final class RuntimeService extends Service {
             + "    com.android.providers.media.module com.android.phone; do\n"
             + "  grep -qx $p $d && continue\n"
             + "  echo \"$(date) $p\"\n"
-            + "  r=$(cmd package compile -m speed -f $p 2>&1); echo \"$r\"\n"
+            + "  r=$(cmd package compile -m speed -p PRIORITY_BACKGROUND -f $p 2>&1); echo \"$r\"\n"
             + "  case \"$r\" in *Success*) echo $p >> $d;; esac\n"
             + "done; echo \"$(date) done\") </dev/null >>/data/local/tmp/dexopt.log 2>&1 &\n";
 
     // SurfaceFlinger and zygote restart when they end, as init restarts them
     // (native/tools/mini_root.py has the same lines): with SurfaceFlinger gone,
     // system_server waits for it forever and its watchdog kills it.
+    private static final String DEXOPT_BEGIN = "# The system's apps, compiled once";
+    private static final String DEXOPT_END = ">>/data/local/tmp/dexopt.log 2>&1 &\n";
     private static final String AUDIOSERVER = "audioserver </dev/null >/dev/null 2>&1 &\n";
     private static final String SURFACEFLINGER = "surfaceflinger </dev/null >/dev/null 2>&1 &\n";
     private static final String SURFACEFLINGER_RESTART =
@@ -322,7 +330,11 @@ public final class RuntimeService extends Service {
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
             if (!t.contains("/dev/socket/.zygote") && t.contains(SURFACEFLINGER) && t.contains(ZYGOTE))
                 t = t.replace(SURFACEFLINGER, SURFACEFLINGER_RESTART).replace(ZYGOTE, ZYGOTE_RESTART);
-            if (!t.contains("dexopt.done")) t = t.replace(AUDIOSERVER, AUDIOSERVER + DEXOPT);
+            // v0.49's block, or an older version of it, goes first
+            int from = t.indexOf(DEXOPT_BEGIN);
+            int to = from < 0 ? -1 : t.indexOf(DEXOPT_END, from);
+            if (to >= 0) t = t.substring(0, from) + t.substring(to + DEXOPT_END.length());
+            t = t.replace(AUDIOSERVER, AUDIOSERVER + DEXOPT);
             if (t.equals(s)) return;
             java.nio.file.Files.write(f.toPath(), t.getBytes());
         } catch (java.io.IOException e) {
@@ -351,6 +363,9 @@ public final class RuntimeService extends Service {
         // process that draws: silent (liblog drops them before writing).
         props.add("log.tag.PANVKANB=S");
         props.add("log.tag.Fence=S");
+        // compiling apps in the background: on the four small cores only
+        props.add("dalvik.vm.background-dex2oat-cpu-set=0,1,2,3");
+        props.add("dalvik.vm.background-dex2oat-threads=4");
         // the phone's time zone (the clock is the phone's already)
         props.add("persist.sys.timezone=" + java.util.TimeZone.getDefault().getID());
         // Zygote hides other apps' data by mounting a tmpfs over /data/data

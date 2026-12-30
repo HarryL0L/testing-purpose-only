@@ -37,6 +37,7 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
+#include <time.h>
 #include <limits.h>
 #include <unistd.h>
 
@@ -109,6 +110,68 @@ struct Buffer {
   size_t map_len = 0;
 };
 
+// How smooth the picture is while it moves, for the Log screen: ncomposer's
+// frames per 10 s count the pauses in between too.
+std::mutex g_log_mu;
+std::string g_view_log;  // set when Android 17 starts
+
+int64_t NowNs() {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+struct Smoothness {
+  std::vector<float> gaps, gpu, draw;  // ms
+  int64_t last = 0, since = 0;
+
+  // A frame arrived at t0, Android 17's GPU was done with it at t1, and it
+  // was on its way to the screen at t2.
+  void Frame(int64_t t0, int64_t t1, int64_t t2) {
+    if (since == 0) since = t0;
+    if (last != 0 && t1 - last < 400000000LL) gaps.push_back((t1 - last) / 1e6f);
+    last = t1;
+    gpu.push_back((t1 - t0) / 1e6f);
+    draw.push_back((t2 - t1) / 1e6f);
+    if (t2 - since >= 10000000000LL) {
+      Write();
+      gaps.clear();
+      gpu.clear();
+      draw.clear();
+      since = t2;
+    }
+  }
+
+  static float At(std::vector<float>& v, float q) {
+    if (v.empty()) return 0;
+    std::sort(v.begin(), v.end());
+    return v[std::min(v.size() - 1, (size_t)(v.size() * q))];
+  }
+
+  void Write() {
+    if (gaps.size() < 10) return;  // nothing moved
+    double sum = 0;
+    for (float g : gaps) sum += g;
+    time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    char l[256];
+    snprintf(l, sizeof(l),
+             "%02d:%02d:%02d moving %.1f fps; frame gap median %.0f ms, slowest 5%% %.0f ms; "
+             "wait for Android's GPU median %.1f, slowest 5%% %.1f ms; own drawing %.1f, %.1f ms\n",
+             tm.tm_hour, tm.tm_min, tm.tm_sec, gaps.size() * 1000 / sum, At(gaps, .5f),
+             At(gaps, .95f), At(gpu, .5f), At(gpu, .95f), At(draw, .5f), At(draw, .95f));
+    std::lock_guard<std::mutex> g(g_log_mu);
+    if (g_view_log.empty()) return;
+    struct stat st;
+    bool big = stat(g_view_log.c_str(), &st) == 0 && st.st_size > 64 * 1024;
+    FILE* f = fopen(g_view_log.c_str(), big ? "we" : "ae");
+    if (!f) return;
+    fputs(l, f);
+    fclose(f);
+  }
+};
+
 void ViewerLoop(ANativeWindow* win) {
   EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   eglInitialize(dpy, nullptr, nullptr);
@@ -144,6 +207,7 @@ void ViewerLoop(ANativeWindow* win) {
   glUseProgram(prog);
 
   std::map<uint64_t, Buffer> bufs;
+  Smoothness smooth;
   int sock = -1;
   while (g_view_run) {
     if (sock < 0) {
@@ -189,6 +253,7 @@ void ViewerLoop(ANativeWindow* win) {
       continue;
     }
     if (n != sizeof(f) || f.magic != NVIEWER_FRAME) continue;
+    int64_t t0 = NowNs();
     Buffer& b = bufs[f.buffer_id];
     // The buffer's fd (first frame naming it) and the GPU's acquire fence,
     // in that order (nviewer.h)
@@ -212,6 +277,7 @@ void ViewerLoop(ANativeWindow* win) {
       close(fence);
     }
     if (b.fd < 0) continue;
+    int64_t t1 = NowNs();
     if (!b.tex) {
       glGenTextures(1, &b.tex);
       glBindTexture(GL_TEXTURE_2D, b.tex);
@@ -263,6 +329,7 @@ void ViewerLoop(ANativeWindow* win) {
     nviewer_ack a = {NVIEWER_ACK, f.frame};
     send(sock, &a, sizeof(a), MSG_NOSIGNAL);
     eglSwapBuffers(dpy, surf);
+    smooth.Frame(t0, t1, NowNs());
   }
   if (sock >= 0) close(sock);
   for (auto& [id, b] : bufs) {
@@ -697,6 +764,10 @@ JNI(jboolean, start)(JNIEnv* env, jclass, jstring jdir, jobjectArray jprops) {
     const char* c = env->GetStringUTFChars(s, nullptr);
     props.emplace_back(c);
     env->ReleaseStringUTFChars(s, c);
+  }
+  {
+    std::lock_guard<std::mutex> g(g_log_mu);
+    g_view_log = dir + "/root/data/local/tmp/viewer.log";
   }
   StopAll(dir);  // leftovers of an earlier run
   std::thread(Supervise, dir, props).detach();
