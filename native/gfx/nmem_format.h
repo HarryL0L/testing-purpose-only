@@ -49,7 +49,9 @@ static inline int32_t resolve(int32_t format, uint64_t usage) {
 static inline void rgb_plane(Layout* l, uint32_t w, uint32_t h, uint32_t bpp, uint32_t fcc,
                              int ncomp, const Component* comp) {
   l->bpp = bpp;
-  l->stride = (uint32_t)align(w, 16);
+  // Rows of a multiple of 64 bytes: PanVK refuses to import others ("WSI pitch
+  // not properly aligned"; YUV may have 16).
+  l->stride = (uint32_t)align(w, bpp == 1 || bpp == 3 ? 64 : bpp == 2 ? 32 : 16);
   l->fourcc = fcc;
   Plane& p = l->plane[0];
   p.offset = 0;

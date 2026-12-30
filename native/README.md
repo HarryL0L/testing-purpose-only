@@ -264,3 +264,9 @@ its last 32 MB when Android 17 starts.
 PanVK runs without AFBC (debug.mesa.panvk.debug=noafbc): stray 16x16 squares in
 an icon's colour showed beside home screen icons on the phone, the size of
 AFBC's blocks. A guess from the picture; the emulator has no Mali to try it on.
+
+v0.64: graphics buffers of 1, 2 and 3 bytes a pixel have rows of a multiple of
+64 bytes (gfx/nmem_format.h). They had 16 pixels, which PanVK refuses ("WSI
+pitch not properly aligned"), so the launcher's 8-bit images never reached the
+GPU. nalloc, libui.so and mapper.native.so must agree on it: the app now
+installs the mapper as well.

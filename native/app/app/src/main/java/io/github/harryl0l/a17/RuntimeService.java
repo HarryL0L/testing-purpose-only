@@ -126,6 +126,8 @@ public final class RuntimeService extends Service {
             {"libui.so", "root/apex/com.google.cf.vulkan/lib64/libui.so"},
             // the graphics allocator (screen buffers from the phone's own)
             {"nalloc", "root/vendor/bin/nalloc"},
+            // its other half, loaded by whatever draws: the same buffer layout
+            {"mapper.native.so", "root/vendor/lib64/hw/mapper.native.so"},
             // themed (Material You) icons in Wallpaper & style (tools/themed-icons-overlay)
             {"themedicons.apk", "root/product/overlay/A17ThemedIcons/A17ThemedIcons.apk"},
             // and that page's sample of them (tools/camera-icon-overlay)
