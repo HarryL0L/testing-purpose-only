@@ -205,3 +205,11 @@ frame is handed to the phone's SurfaceFlinger as it is, without the viewer's
 redraw (app/.../cpp/zerocopy.h; the probe is gone). Whatever can't go that way
 is drawn as before. ncomposer's vsync follows the phone's. The Log screen has a
 switch ("Zero copy"), which also works while Android 17 runs.
+
+v0.56: themed (Material You) icons in Wallpaper & style. ThemePicker offers them
+only if the launcher's manifest has "com.android.launcher3.themedicon.option",
+which AOSP's Launcher3 lacks although it can do them; an overlay
+(tools/themed-icons-overlay) has ThemePicker look for the key that is there.
+"Developer options" opens: two of its Wi-Fi switches crashed Settings, there
+being no Wi-Fi service (app/.../SettingsPatch.java). The viewer no longer waits
+for the phone's vsync when it closes: with the screen off that could hang it.

@@ -218,7 +218,7 @@ void ViewerLoop(ANativeWindow* win) {
   if (!screen) LOGE("no surface for zero copy");
   smooth.screen = screen.get();
   bool backdrop = false;
-  std::thread vsync([] { zerocopy::FollowVsync(g_view_run); });
+  zerocopy::FollowVsync();
   int sock = -1;
   while (g_view_run) {
     if (sock < 0) {
@@ -369,7 +369,6 @@ void ViewerLoop(ANativeWindow* win) {
     smooth.Frame(t0, t1, NowNs());
   }
   if (screen) screen->Remove();
-  vsync.join();
   if (sock >= 0) close(sock);
   for (auto& [id, b] : bufs) {
     if (b.image != EGL_NO_IMAGE_KHR) destroy_image(dpy, b.image);

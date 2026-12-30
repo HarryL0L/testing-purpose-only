@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ThemePicker offers themed icons if the launcher's manifest has this key.
+         AOSP's Launcher3 lacks "com.android.launcher3.themedicon.option", though
+         its provider under this other key answers the same requests. -->
+    <string name="themed_icon_metadata_key" translatable="false">com.android.launcher3.grid.control</string>
+</resources>

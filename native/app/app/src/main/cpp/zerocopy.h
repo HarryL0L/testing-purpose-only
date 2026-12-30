@@ -209,19 +209,32 @@ struct Ticker {
   }
 };
 
-inline void FollowVsync(const std::atomic<bool>& run) {
-  ALooper_prepare(0);
-  Ticker k;
-  k.ch = AChoreographer_getInstance();
-  // Until the last callback is in: it points at k
-  while (run || k.posted) {
-    if (run) k.Post();
-    ALooper_pollOnce(100, nullptr, nullptr, nullptr);
-  }
+inline std::atomic<ALooper*> g_vsync_looper{nullptr};
+
+// One thread for the life of the app, asleep while nothing moves. Nobody waits
+// for it: with the phone's screen off a callback may not come for hours.
+inline void FollowVsync() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    std::thread([] {
+      static Ticker k;
+      ALooper* looper = ALooper_prepare(0);
+      k.ch = AChoreographer_getInstance();
+      g_vsync_looper = looper;
+      for (;;) {
+        k.Post();
+        ALooper_pollOnce(-1, nullptr, nullptr, nullptr);
+      }
+    }).detach();
+  });
 }
 
 inline void SendAck(int sock, uint32_t frame) {
-  g_wanted = Now();
+  int64_t now = Now();
+  // The ticks stop a second after the last ack
+  bool idle = now - g_wanted.exchange(now) > 900000000LL;
+  ALooper* looper = g_vsync_looper;
+  if (idle && looper) ALooper_wake(looper);
   nviewer_ack a = {NVIEWER_ACK, frame, g_vsync, g_period};
   send(sock, &a, sizeof(a), MSG_NOSIGNAL | MSG_DONTWAIT);
 }

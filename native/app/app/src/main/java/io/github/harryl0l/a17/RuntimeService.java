@@ -106,6 +106,8 @@ public final class RuntimeService extends Service {
             {"libui.so", "root/apex/com.google.cf.vulkan/lib64/libui.so"},
             // the graphics allocator (screen buffers from the phone's own)
             {"nalloc", "root/vendor/bin/nalloc"},
+            // themed (Material You) icons in Wallpaper & style (tools/themed-icons-overlay)
+            {"themedicons.apk", "root/product/overlay/A17ThemedIcons/A17ThemedIcons.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
@@ -116,7 +118,10 @@ public final class RuntimeService extends Service {
         for (String[] f : files) {
             java.io.File dst = new java.io.File(dir, f[1]);
             java.io.File tmp = new java.io.File(dir, f[1] + ".new");
-            dst.getParentFile().mkdirs();
+            if (dst.getParentFile().mkdirs()) {
+                dst.getParentFile().setReadable(true, false);
+                dst.getParentFile().setExecutable(true, false);
+            }
             try (java.io.InputStream in = getAssets().open(f[0]);
                  java.io.OutputStream out = new java.io.FileOutputStream(tmp)) {
                 byte[] buf = new byte[1 << 16];
@@ -358,6 +363,7 @@ public final class RuntimeService extends Service {
         // v0.47's boot animation; the image has none, only the built-in logo
         new java.io.File(dir, "root/product/media/bootanimation.zip").delete();
         patchNzygote(dir);
+        SettingsPatch.apply(dir);
         linkSharedStorage(dir);
         repairAppDataOwners(dir);
         new java.io.File(dir, POWERCTL).delete();
