@@ -221,7 +221,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override public void surfaceCreated(SurfaceHolder h) {
         Native.viewerStart(h.getSurface());
         // Android 17 may have gone to sleep meanwhile (NInput.Awake wakes it)
-        Native.input(5, 0, 0);
+        Native.input(5, 0, 0, 0);
         // Back from the background: if Android 17 isn't there any more, say so
         // (checkConnected) rather than show a black screen.
         ui.removeCallbacks(checkScreen);
@@ -241,17 +241,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         float vw = surface.getWidth(), vh = surface.getHeight();
         float scale = Math.min(vw / d[0], vh / d[1]);
         float ox = (vw - d[0] * scale) / 2, oy = (vh - d[1] * scale) / 2;
-        float ex = e.getX() - surface.getLeft(), ey = e.getY() - surface.getTop();
-        int x = Math.round((ex - ox) / scale), y = Math.round((ey - oy) / scale);
         int kind;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: kind = 0; break;
             case MotionEvent.ACTION_UP: kind = 1; break;
             case MotionEvent.ACTION_MOVE: kind = 2; break;
             case MotionEvent.ACTION_CANCEL: kind = 3; break;
-            default: return true;  // a second finger: one pointer for now
+            case MotionEvent.ACTION_POINTER_DOWN: kind = 7; break;
+            case MotionEvent.ACTION_POINTER_UP: kind = 8; break;
+            default: return true;
         }
-        Native.input(kind, x, y);
+        // Where the other fingers are (kind 6), then the event with its own
+        int own = e.getActionIndex(), n = e.getPointerCount();
+        for (int k = 1; k <= n; k++) {
+            int i = (own + k) % n;
+            float ex = e.getX(i) - surface.getLeft(), ey = e.getY(i) - surface.getTop();
+            Native.input(i == own ? kind : 6, e.getPointerId(i),
+                    Math.round((ex - ox) / scale), Math.round((ey - oy) / scale));
+        }
         return true;
     }
 
@@ -259,14 +266,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public boolean onKeyDown(int code, KeyEvent e) {
         if (Native.displaySize() == null) return super.onKeyDown(code, e);
-        Native.input(4, code, 1);
+        Native.input(4, 0, code, 1);
         return true;
     }
 
     @Override
     public boolean onKeyUp(int code, KeyEvent e) {
         if (Native.displaySize() == null) return super.onKeyUp(code, e);
-        Native.input(4, code, 0);
+        Native.input(4, 0, code, 0);
         return true;
     }
 

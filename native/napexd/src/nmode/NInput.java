@@ -15,6 +15,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.util.TreeMap;
 
 /**
  * ninput: touches and keys from native mode's viewer, injected into Android
@@ -25,7 +26,9 @@ import java.lang.reflect.Method;
  *   kind 0/1/2/3  touch down / up / move / cancel at (x, y) in display pixels
  *   kind 4        key: x = Android key code, y = 1 down / 0 up
  *   kind 5        the viewer is on the phone's screen (again): wake up
- * One touch pointer for now (pointer is ignored).
+ *   kind 6        another finger's place, for the touch record that follows
+ *   kind 7/8      one more finger down / one of several up
+ * pointer is the finger's id, for the touches.
  *
  * It also keeps Android awake (Awake below).
  *
@@ -64,37 +67,36 @@ public final class NInput {
   private static void serve(LocalSocket s) {
     long downTime = 0;
     boolean waking = false;  // this touch only wakes the screen
+    TreeMap<Integer, int[]> fingers = new TreeMap<>();  // by pointer id: where
     byte[] rec = new byte[16];
     try (LocalSocket sock = s) {
       DataInputStream in = new DataInputStream(sock.getInputStream());
       while (true) {
         in.readFully(rec);
-        int kind = le(rec, 0), x = le(rec, 8), y = le(rec, 12);
+        int kind = le(rec, 0), id = le(rec, 4), x = le(rec, 8), y = le(rec, 12);
         long now = SystemClock.uptimeMillis();
         if (kind == 0) waking = Awake.wake("touch");
-        if (kind <= 3 && waking) continue;
+        if (kind != 4 && kind != 5 && waking) continue;
         if (kind == 5) {
           Awake.wake("viewer");
-        } else if (kind <= 3) {
-          int action = kind == 0 ? MotionEvent.ACTION_DOWN : kind == 1 ? MotionEvent.ACTION_UP
-              : kind == 2 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_CANCEL;
-          if (kind == 0) downTime = now;
-          // a finger, as `input tap` sends: apps such as Files ignore
-          // pointers whose tool type is unknown
-          MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
-          pp.id = 0;
-          pp.toolType = MotionEvent.TOOL_TYPE_FINGER;
-          MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
-          pc.x = x;
-          pc.y = y;
-          pc.pressure = kind == 1 ? 0f : 1f;
-          pc.size = 1f;
-          MotionEvent e = MotionEvent.obtain(downTime, now, action, 1,
-              new MotionEvent.PointerProperties[] {pp}, new MotionEvent.PointerCoords[] {pc},
-              0, 0, 1f, 1f, 0, 0, SOURCE_TOUCHSCREEN, 0);
-          inject(e);
-          e.recycle();
-        } else if (kind == 4) {
+        } else if (kind != 4) {
+          // the fingers on the screen; an event's others come first (kind 6)
+          if (kind == 0) {
+            fingers.clear();
+            downTime = now;
+          }
+          // (one that came down before the viewer connected: not begun here)
+          if (kind == 7 ? fingers.isEmpty() : kind != 0 && !fingers.containsKey(id)) continue;
+          fingers.put(id, new int[] {x, y});
+          if (kind == 6) continue;
+          int at = fingers.headMap(id).size() << MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+          touch(kind == 0 ? MotionEvent.ACTION_DOWN : kind == 1 ? MotionEvent.ACTION_UP
+              : kind == 2 ? MotionEvent.ACTION_MOVE : kind == 3 ? MotionEvent.ACTION_CANCEL
+              : kind == 7 ? MotionEvent.ACTION_POINTER_DOWN | at : MotionEvent.ACTION_POINTER_UP | at,
+              downTime, now, fingers, kind == 1 || kind == 8 ? id : -1);
+          if (kind == 1 || kind == 3) fingers.clear();
+          if (kind == 8) fingers.remove(id);
+        } else {
           KeyEvent e = new KeyEvent(now, now, y != 0 ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, x, 0);
           e.setSource(SOURCE_KEYBOARD);
           inject(e);
@@ -105,6 +107,31 @@ public final class NInput {
     } catch (Exception e) {
       System.err.println("ninput: " + e);
     }
+    // the viewer went in the middle of a touch
+    if (!fingers.isEmpty()) touch(MotionEvent.ACTION_CANCEL, downTime, SystemClock.uptimeMillis(), fingers, -1);
+  }
+
+  /** One event with all fingers on the screen; `up`: the id of the one that leaves. */
+  private static void touch(int action, long downTime, long now, TreeMap<Integer, int[]> fingers, int up) {
+    int n = fingers.size(), i = 0;
+    MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[n];
+    MotionEvent.PointerCoords[] pc = new MotionEvent.PointerCoords[n];
+    for (java.util.Map.Entry<Integer, int[]> f : fingers.entrySet()) {
+      pp[i] = new MotionEvent.PointerProperties();
+      pp[i].id = f.getKey();
+      // a finger, as `input tap` sends: apps such as Files ignore
+      // pointers whose tool type is unknown
+      pp[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+      pc[i] = new MotionEvent.PointerCoords();
+      pc[i].x = f.getValue()[0];
+      pc[i].y = f.getValue()[1];
+      pc[i].pressure = f.getKey() == up ? 0f : 1f;
+      pc[i].size = 1f;
+      i++;
+    }
+    MotionEvent e = MotionEvent.obtain(downTime, now, action, n, pp, pc, 0, 0, 1f, 1f, 0, 0, SOURCE_TOUCHSCREEN, 0);
+    inject(e);
+    e.recycle();
   }
 
   /**

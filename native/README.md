@@ -276,3 +276,6 @@ host"; Termux: all mirrors "bad"). nmode.NetService dropped the LocalSockets its
 two servers' descriptors came from, so the first garbage collection closed them,
 and both accept loops spun (150% CPU). They are kept now, a broken server ends
 instead of spinning, and nzygote starts the service again when it ends.
+
+v0.66: several fingers at once (pinch to zoom). The viewer sent the first
+finger only; ninput's records now carry them all (NInput.java).

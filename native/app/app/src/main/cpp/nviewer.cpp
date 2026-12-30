@@ -388,9 +388,9 @@ void ViewerLoop(ANativeWindow* win) {
 std::mutex g_in_mu;
 int g_in = -1;
 
-void SendInput(int kind, int x, int y) {
+void SendInput(int kind, int pointer, int x, int y) {
   std::lock_guard<std::mutex> g(g_in_mu);
-  int32_t rec[4] = {kind, 0, x, y};
+  int32_t rec[4] = {kind, pointer, x, y};
   for (int attempt = 0; attempt < 2; attempt++) {
     if (g_in < 0) g_in = ConnectAbstract("ninput", SOCK_STREAM);
     if (g_in < 0) return;
@@ -806,7 +806,9 @@ JNI(jintArray, displaySize)(JNIEnv* env, jclass) {
   return a;
 }
 
-JNI(void, input)(JNIEnv*, jclass, jint kind, jint x, jint y) { SendInput(kind, x, y); }
+JNI(void, input)(JNIEnv*, jclass, jint kind, jint pointer, jint x, jint y) {
+  SendInput(kind, pointer, x, y);
+}
 
 JNI(jboolean, start)(JNIEnv* env, jclass, jstring jdir, jobjectArray jprops) {
   if (g_running.exchange(true)) return JNI_FALSE;

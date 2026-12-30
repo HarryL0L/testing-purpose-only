@@ -14,9 +14,8 @@ final class Native {
     /** Android's display size once the viewer is connected: {width, height}, or null. */
     static native int[] displaySize();
 
-    // Input: records for ninput (socket @ninput). kind 0..3 touch, 4 key,
-    // 5 the viewer is shown.
-    static native void input(int kind, int x, int y);
+    // Input: records for ninput (socket @ninput; the kinds: NInput.java).
+    static native void input(int kind, int pointer, int x, int y);
 
     // Processes: Android 17 from a17Dir (run.sh nboot, then run.sh nzygote),
     // this process adopting their orphans; stop kills whatever runs from the root.

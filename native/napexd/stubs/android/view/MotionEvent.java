@@ -1,6 +1,6 @@
 package android.view;
 public final class MotionEvent extends InputEvent {
-  public static final int ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3;
+  public static final int ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3, ACTION_POINTER_DOWN = 5, ACTION_POINTER_UP = 6, ACTION_POINTER_INDEX_SHIFT = 8;
   public static final int TOOL_TYPE_FINGER = 1;
   public static final class PointerProperties { public int id; public int toolType; }
   public static final class PointerCoords { public float x, y, pressure, size; }
