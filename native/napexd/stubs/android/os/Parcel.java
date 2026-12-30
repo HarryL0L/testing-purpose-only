@@ -17,4 +17,5 @@ package android.os; public final class Parcel {
   public IBinder readStrongBinder() { return null; }
   public void writeStrongBinder(IBinder b) {}
   public void writeRawFileDescriptor(java.io.FileDescriptor fd) {}
+  public <T extends Parcelable> void writeTypedObject(T v, int flags) {}
 }

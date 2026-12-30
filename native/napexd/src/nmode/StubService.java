@@ -68,6 +68,12 @@ public class StubService extends Binder {
         // The battery HAL with the phone's battery (Health): the image's reports
         // a fixed one. nzygote no longer starts that one (the app patches it out).
         ServiceManager.addService(Health.NAME, new Health());
+        // The Wi-Fi service, showing the phone's connection
+        try {
+            new Wifi().serve();
+        } catch (Exception e) {
+            android.util.Log.e("nwifi", "no Wi-Fi service: " + e);
+        }
         Looper.loop();
     }
 }

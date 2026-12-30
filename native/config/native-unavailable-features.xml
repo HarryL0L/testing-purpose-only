@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Native mode: hardware the image declares but native mode has no HAL for yet
-     (each comes back with its bridge to the host app). SystemConfig drops
+     (each comes back with its bridge to the host app;
+     Wi-Fi did: nmode.Wifi). SystemConfig drops
      unavailable features after reading every permissions file. -->
 <permissions>
     <unavailable-feature name="android.hardware.bluetooth" />
@@ -20,7 +21,6 @@
     <unavailable-feature name="android.hardware.uwb" />
     <unavailable-feature name="android.hardware.usb.accessory" />
     <unavailable-feature name="android.hardware.usb.host" />
-    <unavailable-feature name="android.hardware.wifi" />
     <unavailable-feature name="android.hardware.wifi.direct" />
     <unavailable-feature name="android.hardware.wifi.passpoint" />
     <unavailable-feature name="android.hardware.sensor.accelerometer" />

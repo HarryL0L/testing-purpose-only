@@ -7,4 +7,6 @@
     <bool name="config_fillMainBuiltInDisplayCutout">false</bool>
     <!-- the phone's own status bar height (placeholder 1234px) -->
     <dimen name="status_bar_height_default">1234px</dimen>
+    <!-- status_bar_height: SystemUI's shade puts its clock in the middle of it -->
+    <dimen name="status_bar_height_portrait">1234px</dimen>
 </resources>

@@ -28,6 +28,7 @@ import java.util.List;
  *
  *   wifi|cellular|ethernet|none     (Android 17 is offline when the phone is)
  *   metered|unmetered
+ *   signal=0..4                     (Wi-Fi's bars)
  *   a DNS server per line
  *
  * Ends when system_server does (its Context is of no use to the next one):
@@ -71,6 +72,7 @@ public final class NetAgent {
     Agent agent = null;
     String now = "none";
     long seen = -1;
+    boolean wifi = false;
     while (service.isBinderAlive()) {
       long t = STATE.lastModified();
       if (t != seen) {
@@ -91,6 +93,12 @@ public final class NetAgent {
               agent.sendNetworkCapabilities(capabilities(l));
               agent.sendLinkProperties(link(l));
             }
+          }
+          if (Wifi.on(l) != wifi) {  // apps that listen for Wi-Fi's own switch
+            wifi = !wifi;
+            // wifi_state, previous_wifi_state: WifiManager's 1 off, 3 on
+            new ProcessBuilder("/system/bin/am", "broadcast", "--user", "0", "-a", "android.net.wifi.WIFI_STATE_CHANGED",
+                "--ei", "wifi_state", wifi ? "3" : "1", "--ei", "previous_wifi_state", wifi ? "1" : "3").start();
           }
           Log.i(TAG, "the phone's network: " + String.join(" ", l));
         } catch (Exception e) {
@@ -117,6 +125,7 @@ public final class NetAgent {
         .addCapability(INTERNET).addCapability(NOT_ROAMING).addCapability(NOT_CONGESTED)
         .addCapability(NOT_SUSPENDED).addCapability(NOT_VCN_MANAGED);
     if (l.size() > 1 && l.get(1).equals("unmetered")) b.addCapability(NOT_METERED);
+    if (Wifi.on(l)) b.setTransportInfo(Wifi.info(l));
     return b.build();
   }
 
@@ -131,7 +140,7 @@ public final class NetAgent {
     lp.addRoute(new RouteInfo(new IpPrefix("0.0.0.0/0"), InetAddress.getByName("192.0.2.1"), "nnet0"));
     int dns = 0;
     for (String a : l.subList(Math.min(2, l.size()), l.size())) {
-      if (a.isEmpty() || a.contains("%")) continue;
+      if (a.isEmpty() || a.contains("=") || a.contains("%")) continue;
       lp.addDnsServer(InetAddress.getByName(a));
       dns++;
     }

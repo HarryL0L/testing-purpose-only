@@ -111,6 +111,9 @@ public final class RuntimeService extends Service {
             {"linker64", "root/apex/com.android.runtime/bin/linker64"},
             // vold's stand-in (shared storage) and the codec store's (napexd)
             {"napexd.jar", "root/system/framework/napexd.jar"},
+            // hardware the image declares and native mode lacks (config/); Wi-Fi
+            // isn't in it any more: napexd shows the phone's
+            {"features.xml", "root/vendor/etc/permissions/native-unavailable-features.xml"},
             // video: PanVK's gralloc0 module (YUV buffers, else SurfaceFlinger
             // aborts on the first frame) and the libhardware that finds it
             {"gralloc.default.so", "root/apex/com.google.cf.vulkan/lib64/hw/gralloc.default.so"},
@@ -318,9 +321,14 @@ public final class RuntimeService extends Service {
         StringBuilder sb = new StringBuilder(transport).append('\n').append(nc != null
                 && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 ? "unmetered\n" : "metered\n");
+        // bars, from the signal strength (which changes all the time)
+        if (transport.equals("wifi")) {
+            int rssi = nc.getSignalStrength();
+            sb.append("signal=").append(rssi == android.net.NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED || rssi >= -55
+                    ? 4 : rssi >= -66 ? 3 : rssi >= -77 ? 2 : rssi >= -88 ? 1 : 0).append('\n');
+        }
         if (nc != null && links != null)
             for (java.net.InetAddress a : links.getDnsServers()) sb.append(a.getHostAddress()).append('\n');
-        // (capabilities change with every signal strength)
         if (sb.toString().equals(written) && new java.io.File(dir, "root/data/local/tmp/nnet").exists()) return;
         java.io.File f = new java.io.File(dir, "root/data/local/tmp/nnet");
         java.io.File tmp = new java.io.File(dir, "root/data/local/tmp/nnet.new");

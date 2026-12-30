@@ -46,7 +46,8 @@ final class CutoutOverlay {
             byte[] b = read(c.getAssets().open("cutout.apk"));
             replace(b, repeat('X', SPEC_LEN), spec);
             replace(b, repeat('Y', RECT_LEN), rect);
-            // status_bar_height_default (SystemBarUtils.getStatusBarHeight): as tall as the phone's own, at least
+            // status_bar_height_default (SystemBarUtils.getStatusBarHeight) and
+            // _portrait (the shade's clock): as tall as the phone's own, at least
             // the cutout (a dimension in px: the value << 8).
             // Phones (realme's) draw their status bar's clock below the middle of
             // the bar they report; Android 17 centres it: a fifth taller matches.
@@ -99,13 +100,14 @@ final class CutoutOverlay {
     private static void replaceDimen(byte[] b, int placeholderPx, int px) {
         byte[] ph = {8, 0, 0, 5, 0, 0, 0, 0};
         ByteBuffer.wrap(ph, 4, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(placeholderPx << 8);
+        int n = 0;
         outer:
         for (int i = 0; i + ph.length <= b.length; i++) {
             for (int k = 0; k < ph.length; k++) if (b[i + k] != ph[k]) continue outer;
             ByteBuffer.wrap(b, i + 4, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(px << 8);
-            return;
+            n++;
         }
-        throw new IllegalStateException("no status bar height in the cutout template");
+        if (n != 2) throw new IllegalStateException(n + " status bar heights in the cutout template");
     }
 
     // The patched entry is stored (not compressed): its CRC in both zip headers.

@@ -236,3 +236,12 @@ NetService also answers raw DNS queries (DnsResolver, resnsend).
 Quick Settings, fully open, drew its clock under a camera in the screen's
 corner: an overlay on SystemUI's header (tools/shade-header-overlay) starts it
 where the notification shade's starts, beside the camera.
+
+v0.60: Settings' "Network & internet" crashed, as other apps could, because
+there was no WifiManager. napexd's nmode.Wifi stands in for the Wi-Fi service
+and shows the phone's: on and connected ("Phone's Wi-Fi", with its bars) while
+the phone is on Wi-Fi, else off. Nothing can be switched from Android 17.
+config/native-unavailable-features.xml no longer drops the Wi-Fi feature; the
+app installs it from assets/features.xml (a copy).
+The shade's clock is in the middle of the real status bar's height, level with
+the camera, half open and fully open (it was laid out for the stock 24dp).
