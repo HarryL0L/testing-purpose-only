@@ -15,11 +15,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Android 17's log, all or problems only, with a Share button. */
+/** Android 17's log, all or problems only, with Share and Save buttons. */
 public final class LogActivity extends Activity {
     private TextView text;
     private ScrollView scroll;
     private boolean problemsOnly = true;
+    private static final int SAVE = 1;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -38,6 +39,12 @@ public final class LogActivity extends Activity {
         bar.addView(filter);
         bar.addView(refresh);
         bar.addView(share);
+        Button save = new Button(this);
+        save.setText("Save .log");
+        save.setOnClickListener(v -> save());
+        bar.addView(save);
+        // the switches: a row of their own (six buttons are wider than a phone)
+        LinearLayout switches = new LinearLayout(this);
         Button zero = new Button(this);
         zero.setText(zeroCopy(this) ? "Zero copy: on" : "Zero copy: off");
         zero.setOnClickListener(v -> {
@@ -46,7 +53,7 @@ public final class LogActivity extends Activity {
             Native.zeroCopy(on);
             zero.setText(on ? "Zero copy: on" : "Zero copy: off");
         });
-        bar.addView(zero);
+        switches.addView(zero);
         if (fastMode(this) != null) {
             Button rate = new Button(this);
             rate.setText(highRate(this) ? "120 Hz: on" : "120 Hz: off");
@@ -57,9 +64,10 @@ public final class LogActivity extends Activity {
                 android.widget.Toast.makeText(this, "Takes effect when Android 17 starts again",
                         android.widget.Toast.LENGTH_LONG).show();
             });
-            bar.addView(rate);
+            switches.addView(rate);
         }
         root.addView(bar);
+        root.addView(switches);
         text = new TextView(this);
         text.setTextColor(Color.rgb(220, 220, 220));
         text.setTypeface(Typeface.MONOSPACE);
@@ -370,5 +378,36 @@ public final class LogActivity extends Activity {
                     .putExtra(Intent.EXTRA_TEXT, log);
             runOnUiThread(() -> startActivity(Intent.createChooser(send, "Share the log")));
         }, "log-share").start();
+    }
+
+    // Everything, uncut, to the phone's Download folder.
+    private void save() {
+        toast("Saving the log…");
+        new Thread(() -> {
+            String msg;
+            try {
+                // log.txt itself follows whole: no part of it in the report
+                msg = "Saved in Download: " + LogSaver.save(this, collect(0));
+            } catch (SecurityException e) {
+                runOnUiThread(() -> requestPermissions(
+                        new String[] {android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, SAVE));
+                return;
+            } catch (Exception e) {
+                msg = "Not saved: " + e.getMessage();
+            }
+            String m = msg;
+            runOnUiThread(() -> toast(m));
+        }, "log-save").start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request != SAVE || results.length == 0) return;
+        if (results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) save();
+        else toast("Not saved: the app may not write to Download");
+    }
+
+    private void toast(String s) {
+        android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show();
     }
 }

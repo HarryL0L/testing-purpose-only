@@ -256,3 +256,11 @@ because the boot animation's process never ended when asked to; napexd's
 nmode.BootAnim stops it. (Test this with the animation: without
 debug.sf.nobootanimation=1.) The app removes two test apps of the image,
 ThreadNetworkDemoApp and Browser2 (WebView Browser Tester; not WebView).
+
+v0.63: the log screen's "Save .log" writes everything, uncut (the report, then
+each log file whole, log.txt last), to the phone's Download folder as
+android17-DATE-TIME.log. log.txt grew without limit: past 64 MB it is cut to
+its last 32 MB when Android 17 starts.
+PanVK runs without AFBC (debug.mesa.panvk.debug=noafbc): stray 16x16 squares in
+an icon's colour showed beside home screen icons on the phone, the size of
+AFBC's blocks. A guess from the picture; the emulator has no Mali to try it on.

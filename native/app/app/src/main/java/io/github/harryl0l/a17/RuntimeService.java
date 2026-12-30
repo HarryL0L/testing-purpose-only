@@ -441,6 +441,7 @@ public final class RuntimeService extends Service {
         installUpdates(dir);
         // v0.47's boot animation; the image has none, only the built-in logo
         new java.io.File(dir, "root/product/media/bootanimation.zip").delete();
+        LogSaver.trim(LogTail.file(this));
         removeTestApps(dir);
         patchNzygote(dir);
         SettingsPatch.apply(dir);
@@ -459,6 +460,9 @@ public final class RuntimeService extends Service {
         // nprops' default is SwiftShader (vulkan.pastel.so)
         if (new java.io.File(dir, PANVK).exists()) props.add("ro.hardware.vulkan=panvk");
         props.add("log.tag.Fence=S");
+        // PanVK (its PANVK_DEBUG): no AFBC, the GPU's texture compression. Icons
+        // had stray squares beside them, 16x16 with 4x4 holes: AFBC's blocks.
+        props.add("debug.mesa.panvk.debug=noafbc");
         boolean fast = LogActivity.highRate(this) && LogActivity.fastMode(this) != null;
         rate = fast ? 120 : 60;
         props.add("native.display.fps=" + rate);
