@@ -40,6 +40,8 @@ final class CpuLog {
             String l = sample(hz * (now - t0) / 1000.0);
             t0 = now;
             if (l.isEmpty()) continue;
+            if (lines.isEmpty() || lines.size() % 30 == 0) lines.add(machine());
+            l += clocks();
             lines.add(time.format(new java.util.Date()) + l);
             if (lines.size() > KEEP) lines.remove(0);
             try (FileOutputStream f = new FileOutputStream(out)) {
@@ -83,6 +85,43 @@ final class CpuLog {
             double pct = t[0] * 100 / period;
             if (pct < 1) break;
             sb.append(String.format(java.util.Locale.US, " %s %.0f%%,", name((int) t[1]), pct));
+        }
+        return sb.toString();
+    }
+
+    /** What draws, and where the phone lets Android 17 run. */
+    private String machine() {
+        StringBuilder sb = new StringBuilder("-- ");
+        for (Integer pid : last.keySet()) {
+            String n = name(pid);
+            if (!n.equals("surfaceflinger") && !n.equals("com.android.systemui") && !n.equals("nbinder")) continue;
+            sb.append(n).append(':');
+            for (String l : read("/proc/" + pid + "/maps").split("\n")) {
+                int i = l.indexOf("/vulkan.");
+                if (i < 0 || !l.endsWith(".so")) continue;
+                sb.append(' ').append(l.substring(i + 1));
+                break;
+            }
+            for (String l : read("/proc/" + pid + "/status").split("\n")) {
+                if (l.startsWith("Cpus_allowed_list:")) sb.append(" cores ").append(l.substring(18).trim());
+            }
+            sb.append(" cpuset ").append(read("/proc/" + pid + "/cpuset").trim());
+            String s = read("/proc/" + pid + "/stat");
+            String[] f = s.substring(s.lastIndexOf(')') + 1).trim().split(" ");
+            if (f.length > 16) sb.append(" nice ").append(f[16]);
+            sb.append("; ");
+        }
+        return sb.toString();
+    }
+
+    /** The cores' clocks now, of their highest, in MHz (one per cluster). */
+    private static String clocks() {
+        StringBuilder sb = new StringBuilder(" clocks");
+        for (int c : new int[] {0, 4, 7}) {
+            String d = "/sys/devices/system/cpu/cpu" + c + "/cpufreq/";
+            String now = read(d + "scaling_cur_freq").trim(), max = read(d + "scaling_max_freq").trim();
+            if (now.isEmpty() || max.isEmpty()) continue;
+            sb.append(' ').append(Integer.parseInt(now) / 1000).append('/').append(Integer.parseInt(max) / 1000);
         }
         return sb.toString();
     }

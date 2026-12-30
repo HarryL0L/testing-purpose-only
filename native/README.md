@@ -168,10 +168,11 @@ Under qemu, for testing the whole system: patch ART's single-threaded check,
 keep setuid bits (chown drops them; clatd's are checked), set
 ro.hw_timeout_multiplier=50 and debug.sf.nobootanimation=1.
 
-v0.50: a phone recording showed 4-8 picture changes a second in the app
-drawer and the shade, with the phone's own recorder stalling while blurred
-windows were drawn. Window blur is switched off once per root (Android's
-disable_window_blurs setting; Developer options turns it on again). Not
-proven to be the cause: qemu draws on the CPU and can't tell. The viewer now
-writes frame gaps, the wait for Android's GPU and its own drawing time to
-/data/local/tmp/viewer.log (Log screen, "smoothness").
+v0.51: the GPU driver (vulkan.panvk.so, Mesa 26.2.3 PanVK for kbase, the
+user's build) ships in the app and is always selected. Until then only a root
+imported from Termux had one: a root from the app's own setup drew everything
+on the CPU (nprops' default, SwiftShader). The viewer writes frame gaps, the
+wait for Android's GPU and its own drawing time to /data/local/tmp/viewer.log
+(Log screen, "smoothness"); "busiest programs" also shows the loaded Vulkan
+driver, the cores Android 17 may use and their clocks. Window blur, off in
+v0.50 on a wrong guess, is on again.

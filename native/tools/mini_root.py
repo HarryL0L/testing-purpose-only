@@ -148,7 +148,7 @@ audioserver </dev/null >/dev/null 2>&1 &
 # The system's apps, compiled once (ART Service; /data/local/tmp/dexopt.log)
 (until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
 b=/data/local/tmp/blur.done
-[ -e $b ] || { settings put global disable_window_blurs 1 && touch $b; }
+[ ! -e $b ] || { settings put global disable_window_blurs 0 && rm $b; }
 sleep 40
 d=/data/local/tmp/dexopt.done; touch $d
 for p in com.android.systemui com.android.launcher3 com.android.settings \\

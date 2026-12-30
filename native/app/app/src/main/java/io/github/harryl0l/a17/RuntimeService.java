@@ -73,6 +73,8 @@ public final class RuntimeService extends Service {
         return START_STICKY;
     }
 
+    private static final String PANVK = "root/apex/com.google.cf.vulkan/lib64/hw/vulkan.panvk.so";
+
     /**
      * Programs of native mode that ship with the app, newer than the imported
      * root's: copied over the root's copy before each start.
@@ -96,6 +98,9 @@ public final class RuntimeService extends Service {
             // aborts on the first frame) and the libhardware that finds it
             {"gralloc.default.so", "root/apex/com.google.cf.vulkan/lib64/hw/gralloc.default.so"},
             {"libhardware.so", "root/apex/com.google.cf.vulkan/lib64/libhardware.so"},
+            // the GPU driver (PanVK, Mesa's Vulkan for Mali on kbase). The image
+            // only has SwiftShader, which draws on the CPU.
+            {"vulkan.panvk.so", PANVK},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
@@ -210,11 +215,9 @@ public final class RuntimeService extends Service {
     private static final String DEXOPT =
             "# The system's apps, compiled once (ART Service; /data/local/tmp/dexopt.log)\n"
             + "(until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 2; done\n"
-            // The GPU can't blur the whole screen in time (4-8 fps in the app
-            // drawer and the shade). Android's own switch, set once: Developer
-            // options > "Allow window-level blurs" turns it on again.
+            // v0.50 switched window blur off: on again, once
             + "b=/data/local/tmp/blur.done\n"
-            + "[ -e $b ] || { settings put global disable_window_blurs 1 && touch $b; }\n"
+            + "[ ! -e $b ] || { settings put global disable_window_blurs 0 && rm $b; }\n"
             + "sleep 40\n"
             + "d=/data/local/tmp/dexopt.done; touch $d\n"
             + "for p in com.android.systemui com.android.launcher3 com.android.settings \\\n"
@@ -362,6 +365,8 @@ public final class RuntimeService extends Service {
         // PanVK's debug build and libui log several errors a frame in every
         // process that draws: silent (liblog drops them before writing).
         props.add("log.tag.PANVKANB=S");
+        // nprops' default is SwiftShader (vulkan.pastel.so)
+        if (new java.io.File(dir, PANVK).exists()) props.add("ro.hardware.vulkan=panvk");
         props.add("log.tag.Fence=S");
         // compiling apps in the background: on the four small cores only
         props.add("dalvik.vm.background-dex2oat-cpu-set=0,1,2,3");
