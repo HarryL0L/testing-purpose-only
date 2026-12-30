@@ -1,0 +1,991 @@
+diff --git a/common/src/com/android/inputmethod/latin/common/Constants.java b/common/src/com/android/inputmethod/latin/common/Constants.java
+index b491c8c..c6d33f9 100644
+--- a/common/src/com/android/inputmethod/latin/common/Constants.java
++++ b/common/src/com/android/inputmethod/latin/common/Constants.java
+@@ -247,6 +247,8 @@ public final class Constants {
+     public static final int CODE_ALPHA_FROM_EMOJI = -14;
+     // Code value representing the code is not specified.
+     public static final int CODE_UNSPECIFIED = -15;
++    // Between the symbols and the number pad.
++    public static final int CODE_NUMPAD = -16;
+ 
+     public static boolean isLetterCode(final int code) {
+         return code >= CODE_SPACE;
+@@ -269,6 +271,7 @@ public final class Constants {
+         case CODE_SHIFT_ENTER: return "shiftEnter";
+         case CODE_ALPHA_FROM_EMOJI: return "alpha";
+         case CODE_UNSPECIFIED: return "unspec";
++        case CODE_NUMPAD: return "numpad";
+         case CODE_TAB: return "tab";
+         case CODE_ENTER: return "enter";
+         case CODE_SPACE: return "space";
+diff --git a/java/AndroidManifest.xml b/java/AndroidManifest.xml
+index 633c68b..8f34703 100644
+--- a/java/AndroidManifest.xml
++++ b/java/AndroidManifest.xml
+@@ -16,8 +16,8 @@
+ 
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+      coreApp="true"
+-     package="com.android.inputmethod.latin"
+-     android:versionCode="30">
++
++     android:versionCode="31">
+ 
+     <uses-sdk android:minSdkVersion="21"
+          android:targetSdkVersion="30"/>
+diff --git a/java/res/layout/suggestions_strip.xml b/java/res/layout/suggestions_strip.xml
+index 47e9a91..d5d12b8 100644
+--- a/java/res/layout/suggestions_strip.xml
++++ b/java/res/layout/suggestions_strip.xml
+@@ -52,6 +52,41 @@
+             android:textSize="16sp"
+             style="?attr/suggestionWordStyle" />
+     </LinearLayout>
++    <!-- Shown while there is nothing to suggest. -->
++    <LinearLayout
++        android:id="@+id/suggestions_strip_tools"
++        android:orientation="horizontal"
++        android:layout_width="match_parent"
++        android:layout_height="match_parent"
++        android:hapticFeedbackEnabled="false"
++        android:soundEffectsEnabled="false" >
++        <ImageButton
++            android:id="@+id/tool_emoji"
++            android:layout_width="0dp"
++            android:layout_height="match_parent"
++            android:layout_weight="1"
++            android:contentDescription="@string/spoken_description_emoji"
++            style="?attr/suggestionWordStyle" />
++        <ImageButton
++            android:id="@+id/tool_clipboard"
++            android:layout_width="0dp"
++            android:layout_height="match_parent"
++            android:layout_weight="1"
++            android:contentDescription="@android:string/paste"
++            style="?attr/suggestionWordStyle" />
++        <ImageButton
++            android:id="@+id/tool_settings"
++            android:layout_width="0dp"
++            android:layout_height="match_parent"
++            android:layout_weight="1"
++            android:contentDescription="@string/spoken_description_settings"
++            style="?attr/suggestionWordStyle" />
++        <!-- The voice key's place, if there is voice input -->
++        <View
++            android:id="@+id/tool_voice_space"
++            android:layout_width="@dimen/config_suggestions_strip_edge_key_width"
++            android:layout_height="match_parent" />
++    </LinearLayout>
+     <ImageButton
+         android:id="@+id/suggestions_strip_voice_key"
+         android:layout_width="@dimen/config_suggestions_strip_edge_key_width"
+diff --git a/java/res/values-night-v21/platform-theme.xml b/java/res/values-night-v21/platform-theme.xml
+new file mode 100644
+index 0000000..3e02b02
+--- /dev/null
++++ b/java/res/values-night-v21/platform-theme.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++/*
++**
++** Copyright 2014, The Android Open Source Project
++**
++** Licensed under the Apache License, Version 2.0 (the "License");
++** you may not use this file except in compliance with the License.
++** You may obtain a copy of the License at
++**
++**     http://www.apache.org/licenses/LICENSE-2.0
++**
++** Unless required by applicable law or agreed to in writing, software
++** distributed under the License is distributed on an "AS IS" BASIS,
++** WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++** See the License for the specific language governing permissions and
++** limitations under the License.
++*/
++-->
++
++<resources xmlns:android="http://schemas.android.com/apk/res/android">
++    <style name="platformActivityTheme" parent="@android:style/Theme.DeviceDefault.Light" />
++    <style name="platformSettingsTheme" parent="@android:style/Theme.DeviceDefault.Settings" />
++    <style name="platformDialogTheme" parent="@android:style/Theme.DeviceDefault.Dialog" />
++</resources>
+diff --git a/java/res/values/attrs.xml b/java/res/values/attrs.xml
+index 8ff5a87..3e2b29a 100644
+--- a/java/res/values/attrs.xml
++++ b/java/res/values/attrs.xml
+@@ -279,6 +279,9 @@
+         <attr name="iconImeKey" format="reference" />
+         <attr name="iconEmojiActionKey" format="reference" />
+         <attr name="iconEmojiNormalKey" format="reference" />
++        <attr name="iconNumpadKey" format="reference" />
++        <attr name="iconClipboardTool" format="reference" />
++        <attr name="toolBackground" format="reference" />
+     </declare-styleable>
+ 
+     <declare-styleable name="Keyboard_GridRows">
+@@ -287,6 +290,11 @@
+     </declare-styleable>
+ 
+     <declare-styleable name="Keyboard_Key">
++        <!-- Keys above each other in one column: how many, over how many rows (from the
++             row they are in), and which one this is. -->
++        <attr name="stackSize" format="integer" />
++        <attr name="stackRows" format="integer" />
++        <attr name="stackIndex" format="integer" />
+         <!-- The alternate unicode value that this key outputs while typing.
+              Code value represented in hexadecimal prefixed with "0x" or code value reference using
+              "!code/<code_name>" notation. -->
+diff --git a/java/res/values/keyboard-icons-lxx-dark.xml b/java/res/values/keyboard-icons-lxx-dark.xml
+index 2e2fd0a..c2e73ca 100644
+--- a/java/res/values/keyboard-icons-lxx-dark.xml
++++ b/java/res/values/keyboard-icons-lxx-dark.xml
+@@ -41,6 +41,9 @@
+         <item name="iconZwnjKey">@drawable/sym_keyboard_zwnj_lxx_dark</item>
+         <item name="iconZwjKey">@drawable/sym_keyboard_zwj_lxx_dark</item>
+         <item name="iconEmojiActionKey">@drawable/sym_keyboard_smiley_lxx_dark</item>
++        <item name="iconClipboardTool">@drawable/ic_clipboard_lxx_dark</item>
++        <item name="toolBackground">@drawable/btn_tool_lxx_dark</item>
++        <item name="iconNumpadKey">@drawable/sym_keyboard_numpad_lxx_dark</item>
+         <item name="iconEmojiNormalKey">@drawable/sym_keyboard_smiley_lxx_dark</item>
+     </style>
+ </resources>
+diff --git a/java/res/values/keyboard-icons-lxx-light.xml b/java/res/values/keyboard-icons-lxx-light.xml
+index 099a706..96c00bc 100644
+--- a/java/res/values/keyboard-icons-lxx-light.xml
++++ b/java/res/values/keyboard-icons-lxx-light.xml
+@@ -43,6 +43,9 @@
+         <!-- Use white emoji icon (for lxx_dark) because an action key has green/dark color background. -->
+         <item name="iconEmojiActionKey">@drawable/sym_keyboard_smiley_lxx_dark</item>
+         <!-- Use dark green emoji icon (for lxx_light) because a normal key has white color background. -->
++        <item name="iconClipboardTool">@drawable/ic_clipboard_lxx_light</item>
++        <item name="toolBackground">@drawable/btn_tool_lxx_light</item>
++        <item name="iconNumpadKey">@drawable/sym_keyboard_numpad_lxx_light</item>
+         <item name="iconEmojiNormalKey">@drawable/sym_keyboard_smiley_lxx_light</item>
+     </style>
+ </resources>
+diff --git a/java/res/xml/kbd_numpad.xml b/java/res/xml/kbd_numpad.xml
+new file mode 100644
+index 0000000..d2ff682
+--- /dev/null
++++ b/java/res/xml/kbd_numpad.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<Keyboard
++    xmlns:latin="http://schemas.android.com/apk/res/com.android.inputmethod.latin"
++    latin:touchPositionCorrectionData="@null">
++    <include latin:keyboardLayout="@xml/rows_numpad" />
++</Keyboard>
+diff --git a/java/res/xml/key_styles_common.xml b/java/res/xml/key_styles_common.xml
+index fbc44da..3891218 100644
+--- a/java/res/xml/key_styles_common.xml
++++ b/java/res/xml/key_styles_common.xml
+@@ -51,7 +51,7 @@
+             <key-style
+                 latin:styleName="shiftKeyStyle"
+                 latin:keySpec="!icon/shift_key_shifted|!code/key_shift"
+-                latin:backgroundType="stickyOff"
++                latin:backgroundType="functional"
+                 latin:parentStyle="baseForShiftKeyStyle" />
+         </case>
+         <case
+@@ -67,7 +67,7 @@
+             <key-style
+                 latin:styleName="shiftKeyStyle"
+                 latin:keySpec="!icon/shift_key|!code/key_shift"
+-                latin:backgroundType="stickyOff"
++                latin:backgroundType="functional"
+                 latin:parentStyle="baseForShiftKeyStyle" />
+         </default>
+     </switch>
+@@ -146,10 +146,12 @@
+     <key-style
+         latin:styleName="toSymbolKeyStyle"
+         latin:keySpec="!text/keylabel_to_symbol|!code/key_switch_alpha_symbol"
++        latin:backgroundType="stickyOff"
+         latin:parentStyle="baseForLayoutSwitchKeyStyle" />
+     <key-style
+         latin:styleName="toAlphaKeyStyle"
+         latin:keySpec="!text/keylabel_to_alpha|!code/key_switch_alpha_symbol"
++        latin:backgroundType="stickyOff"
+         latin:parentStyle="baseForLayoutSwitchKeyStyle" />
+     <key-style
+         latin:styleName="toMoreSymbolKeyStyle"
+diff --git a/java/res/xml/rowkeys_symbols2_wide.xml b/java/res/xml/rowkeys_symbols2_wide.xml
+new file mode 100644
+index 0000000..454f8ac
+--- /dev/null
++++ b/java/res/xml/rowkeys_symbols2_wide.xml
+@@ -0,0 +1,66 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++/*
++**
++** Copyright 2012, The Android Open Source Project
++**
++** Licensed under the Apache License, Version 2.0 (the "License");
++** you may not use this file except in compliance with the License.
++** You may obtain a copy of the License at
++**
++**     http://www.apache.org/licenses/LICENSE-2.0
++**
++** Unless required by applicable law or agreed to in writing, software
++** distributed under the License is distributed on an "AS IS" BASIS,
++** WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++** See the License for the specific language governing permissions and
++** limitations under the License.
++*/
++-->
++
++<merge
++    xmlns:latin="http://schemas.android.com/apk/res/com.android.inputmethod.latin"
++>
++    <switch>
++        <case
++            latin:languageCode="fa"
++        >
++            <!-- U+066C: "٬" ARABIC THOUSANDS SEPARATOR
++                 U+066B: "٫" ARABIC DECIMAL SEPARATOR -->
++            <Key
++                latin:keySpec="&#x066C;"
++                latin:keyHintLabel="\@"
++                latin:moreKeys="\@" />
++            <Key
++                latin:keySpec="&#x066B;"
++                latin:keyHintLabel="\#"
++                latin:moreKeys="\#" />
++        </case>
++        <default>
++            <Key
++                latin:keySpec="\@" />
++            <Key
++                latin:keySpec="\#" />
++        </default>
++    </switch>
++    <Key
++        latin:keyStyle="currencyKeyStyle"
++        latin:keyLabelFlags="followKeyLetterRatio" />
++    <Key
++        latin:keySpec="_" />
++    <Key
++        latin:keySpec="&amp;" />
++    <!-- U+2013: "–" EN DASH
++         U+2014: "—" EM DASH
++         U+00B7: "·" MIDDLE DOT -->
++    <Key
++        latin:keySpec="-"
++        latin:moreKeys="_,&#x2013;,&#x2014;,&#x00B7;" />
++    <Key
++        latin:keySpec="+"
++        latin:moreKeys="!text/morekeys_plus" />
++    <include
++        latin:keyboardLayout="@xml/keys_parentheses" />
++    <Key
++        latin:keySpec="/" />
++</merge>
+diff --git a/java/res/xml/rowkeys_symbols_shift3.xml b/java/res/xml/rowkeys_symbols_shift3.xml
+index 92ff97b..b44bdef 100644
+--- a/java/res/xml/rowkeys_symbols_shift3.xml
++++ b/java/res/xml/rowkeys_symbols_shift3.xml
+@@ -34,7 +34,8 @@
+         latin:keySpec="&#x2122;" />
+     <!-- U+2105: "℅" CARE OF -->
+     <Key
+-        latin:keySpec="&#x2105;" />
++        latin:keySpec="!text/keyspec_symbols_percent"
++        latin:moreKeys="!text/morekeys_symbols_percent,&#x2105;" />
+     <include
+         latin:keyboardLayout="@xml/keys_square_brackets" />
+ </merge>
+diff --git a/java/res/xml/rows_numpad.xml b/java/res/xml/rows_numpad.xml
+new file mode 100644
+index 0000000..c78ae2e
+--- /dev/null
++++ b/java/res/xml/rows_numpad.xml
+@@ -0,0 +1,37 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- The number pad: digits, with the operators in a column of their own. -->
++<merge xmlns:latin="http://schemas.android.com/apk/res/com.android.inputmethod.latin">
++    <include latin:keyboardLayout="@xml/key_styles_common" />
++    <include latin:keyboardLayout="@xml/key_styles_number" />
++    <Row>
++        <Key latin:keySpec="+" latin:keyStyle="numSymbolKeyStyle" latin:keyXPos="0%p" latin:keyWidth="15.3%p" latin:backgroundType="functional" latin:moreKeys="&#xB1;" latin:stackSize="4" latin:stackRows="3" latin:stackIndex="0" />
++        <Key latin:keySpec="-" latin:keyStyle="numSymbolKeyStyle" latin:keyXPos="0%p" latin:keyWidth="15.3%p" latin:backgroundType="functional" latin:moreKeys="_,&#x2013;" latin:stackSize="4" latin:stackRows="3" latin:stackIndex="1" />
++        <Key latin:keySpec="*" latin:keyStyle="numSymbolKeyStyle" latin:keyXPos="0%p" latin:keyWidth="15.3%p" latin:backgroundType="functional" latin:moreKeys="&#xD7;" latin:stackSize="4" latin:stackRows="3" latin:stackIndex="2" />
++        <Key latin:keySpec="/" latin:keyStyle="numSymbolKeyStyle" latin:keyXPos="0%p" latin:keyWidth="15.3%p" latin:backgroundType="functional" latin:moreKeys="&#xF7;,:" latin:stackSize="4" latin:stackRows="3" latin:stackIndex="3" />
++        <Key latin:keySpec="1" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" latin:keyXPos="15.3%p" />
++        <Key latin:keySpec="2" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" />
++        <Key latin:keySpec="3" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" />
++        <Key latin:keySpec="!text/keyspec_symbols_percent" latin:keyStyle="numSymbolKeyStyle" latin:keyWidth="fillRight" latin:backgroundType="functional" />
++    </Row>
++    <Row>
++        <Key latin:keySpec="4" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" latin:keyXPos="15.3%p" />
++        <Key latin:keySpec="5" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" />
++        <Key latin:keySpec="6" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" />
++        <Key latin:keyStyle="numSpaceKeyStyle" latin:keyWidth="fillRight" latin:backgroundType="functional" />
++    </Row>
++    <Row>
++        <Key latin:keySpec="7" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" latin:keyXPos="15.3%p" />
++        <Key latin:keySpec="8" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" />
++        <Key latin:keySpec="9" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" />
++        <Key latin:keyStyle="deleteKeyStyle" latin:keyWidth="fillRight" />
++    </Row>
++    <Row>
++        <Key latin:keyStyle="toAlphaKeyStyle" latin:keyWidth="15.3%p" />
++        <Key latin:keySpec="," latin:keyStyle="numSymbolKeyStyle" latin:keyWidth="9.9%p" latin:backgroundType="functional" />
++        <Key latin:keySpec="!?#|!code/key_numpad" latin:keyStyle="numSymbolKeyStyle" latin:keyWidth="13.2%p" latin:keyLabelFlags="followKeyLabelRatio|autoXScale" />
++        <Key latin:keySpec="0" latin:keyStyle="numKeyStyle" latin:keyWidth="23.1%p" />
++        <Key latin:keySpec="=" latin:keyStyle="numSymbolKeyStyle" latin:keyWidth="13.2%p" latin:moreKeys="&#x2260;,&#x2248;" />
++        <Key latin:keySpec="." latin:keyStyle="numSymbolKeyStyle" latin:keyWidth="9.9%p" latin:backgroundType="functional" />
++        <Key latin:keyStyle="enterKeyStyle" latin:keyWidth="fillRight" />
++    </Row>
++</merge>
+diff --git a/java/res/xml/rows_symbols.xml b/java/res/xml/rows_symbols.xml
+index 6fd876f..462a4c9 100644
+--- a/java/res/xml/rows_symbols.xml
++++ b/java/res/xml/rows_symbols.xml
+@@ -35,8 +35,7 @@
+         latin:keyWidth="10%p"
+     >
+         <include
+-            latin:keyboardLayout="@xml/rowkeys_symbols2"
+-            latin:keyXPos="5%p" />
++            latin:keyboardLayout="@xml/rowkeys_symbols2_wide" />
+     </Row>
+     <Row
+         latin:keyWidth="10%p"
+@@ -59,8 +58,18 @@
+         <Key
+             latin:keyStyle="toAlphaKeyStyle"
+             latin:keyWidth="15%p" />
+-        <include
+-            latin:keyboardLayout="@xml/row_symbols4" />
++        <Key
++            latin:keySpec="!text/keyspec_comma" />
++        <Key
++            latin:keySpec="!icon/numpad_key|!code/key_numpad"
++            latin:keyActionFlags="noKeyPreview"
++            latin:backgroundType="normal" />
++        <Key
++            latin:keyStyle="spaceKeyStyle"
++            latin:keyWidth="40%p" />
++        <Key
++            latin:keySpec="."
++            latin:moreKeys="&#x2026;" />
+         <Key
+             latin:keyStyle="enterKeyStyle"
+             latin:keyWidth="fillRight" />
+diff --git a/java/src/com/android/inputmethod/keyboard/Key.java b/java/src/com/android/inputmethod/keyboard/Key.java
+index 299d1b7..c3c5e96 100644
+--- a/java/src/com/android/inputmethod/keyboard/Key.java
++++ b/java/src/com/android/inputmethod/keyboard/Key.java
+@@ -260,18 +260,24 @@ public class Key implements Comparable<Key> {
+ 
+         final float horizontalGapFloat = mHorizontalGap;
+         final int rowHeight = row.getRowHeight();
+-        mHeight = rowHeight - mVerticalGap;
++        // Keys may share a column of several rows (the number pad's operators): each is
++        // one of stackSize keys, equally high, with a small gap in between.
++        final int stackSize = keyAttr.getInt(R.styleable.Keyboard_Key_stackSize, 1);
++        final int stackGap = mVerticalGap / 3;
++        mHeight = (keyAttr.getInt(R.styleable.Keyboard_Key_stackRows, 1) * rowHeight
++                - mVerticalGap - (stackSize - 1) * stackGap) / stackSize;
+ 
+         final float keyXPos = row.getKeyX(keyAttr);
+         final float keyWidth = row.getKeyWidth(keyAttr, keyXPos);
+-        final int keyYPos = row.getKeyY();
++        final int keyYPos = row.getKeyY()
++                + keyAttr.getInt(R.styleable.Keyboard_Key_stackIndex, 0) * (mHeight + stackGap);
+ 
+         // Horizontal gap is divided equally to both sides of the key.
+         mX = Math.round(keyXPos + horizontalGapFloat / 2);
+         mY = keyYPos;
+         mWidth = Math.round(keyWidth - horizontalGapFloat);
+         mHitBox.set(Math.round(keyXPos), keyYPos, Math.round(keyXPos + keyWidth) + 1,
+-                keyYPos + rowHeight);
++                keyYPos + mHeight + (stackSize > 1 ? stackGap : mVerticalGap));
+         // Update row to have current x coordinate.
+         row.setXPos(keyXPos + keyWidth);
+ 
+diff --git a/java/src/com/android/inputmethod/keyboard/KeyboardId.java b/java/src/com/android/inputmethod/keyboard/KeyboardId.java
+index 7352f91..c276c57 100644
+--- a/java/src/com/android/inputmethod/keyboard/KeyboardId.java
++++ b/java/src/com/android/inputmethod/keyboard/KeyboardId.java
+@@ -70,6 +70,7 @@ public final class KeyboardId {
+     public static final int ELEMENT_EMOJI_CATEGORY14 = 24;
+     public static final int ELEMENT_EMOJI_CATEGORY15 = 25;
+     public static final int ELEMENT_EMOJI_CATEGORY16 = 26;
++    public static final int ELEMENT_NUMPAD = 27;
+ 
+     public final RichInputMethodSubtype mSubtype;
+     public final int mWidth;
+@@ -245,6 +246,7 @@ public final class KeyboardId {
+         case ELEMENT_EMOJI_CATEGORY14: return "emojiCategory14";
+         case ELEMENT_EMOJI_CATEGORY15: return "emojiCategory15";
+         case ELEMENT_EMOJI_CATEGORY16: return "emojiCategory16";
++        case ELEMENT_NUMPAD: return "numpad";
+         default: return null;
+         }
+     }
+diff --git a/java/src/com/android/inputmethod/keyboard/KeyboardLayoutSet.java b/java/src/com/android/inputmethod/keyboard/KeyboardLayoutSet.java
+index 26ff051..2bde349 100644
+--- a/java/src/com/android/inputmethod/keyboard/KeyboardLayoutSet.java
++++ b/java/src/com/android/inputmethod/keyboard/KeyboardLayoutSet.java
+@@ -188,6 +188,11 @@ public final class KeyboardLayoutSet {
+ 
+         ElementParams elementParams = mParams.mKeyboardLayoutSetElementIdToParamsMap.get(
+                 keyboardLayoutSetElementId);
++        if (elementParams == null && keyboardLayoutSetElementId == KeyboardId.ELEMENT_NUMPAD) {
++            // The same for every language, so no layout set names it.
++            elementParams = new ElementParams();
++            elementParams.mKeyboardXmlId = R.xml.kbd_numpad;
++        }
+         if (elementParams == null) {
+             elementParams = mParams.mKeyboardLayoutSetElementIdToParamsMap.get(
+                     KeyboardId.ELEMENT_ALPHABET);
+diff --git a/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java b/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
+index d398ab8..3226a1f 100644
+--- a/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
++++ b/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
+@@ -18,6 +18,7 @@ package com.android.inputmethod.keyboard;
+ 
+ import android.content.Context;
+ import android.content.res.Resources;
++import android.graphics.Color;
+ import android.util.Log;
+ import android.view.ContextThemeWrapper;
+ import android.view.LayoutInflater;
+@@ -46,6 +47,8 @@ import com.android.inputmethod.latin.utils.RecapitalizeStatus;
+ import com.android.inputmethod.latin.utils.ResourceUtils;
+ import com.android.inputmethod.latin.utils.ScriptUtils;
+ 
++import java.util.Objects;
++
+ import javax.annotation.Nonnull;
+ 
+ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+@@ -67,6 +70,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+ 
+     private KeyboardTheme mKeyboardTheme;
+     private Context mThemeContext;
++    private int mThemeColors;
+ 
+     private static final KeyboardSwitcher sInstance = new KeyboardSwitcher();
+ 
+@@ -101,9 +105,17 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+ 
+     private boolean updateKeyboardThemeAndContextThemeWrapper(final Context context,
+             final KeyboardTheme keyboardTheme) {
++        // The same Resources object is updated in place for a dark theme or another
++        // wallpaper, while icons once loaded keep their colors.
++        final int colors = Objects.hash(context.getColor(R.color.key_background_lxx_light),
++                context.getColor(R.color.key_text_color_lxx_light),
++                context.getColor(R.color.highlight_color_lxx_light),
++                context.getColor(R.color.highlight_color_lxx_dark));
+         if (mThemeContext == null || !keyboardTheme.equals(mKeyboardTheme)
++                || mThemeColors != colors
+                 || !mThemeContext.getResources().equals(context.getResources())) {
+             mKeyboardTheme = keyboardTheme;
++            mThemeColors = colors;
+             mThemeContext = new ContextThemeWrapper(context, keyboardTheme.mStyleId);
+             KeyboardLayoutSet.onKeyboardThemeChanged();
+             return true;
+@@ -111,6 +123,21 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+         return false;
+     }
+ 
++    /** The color behind the keys, for the navigation bar below them. */
++    public int getBackgroundColor() {
++        if (mThemeContext == null) {
++            return Color.BLACK;
++        }
++        switch (mKeyboardTheme.mThemeId) {
++        case KeyboardTheme.THEME_ID_LXX_LIGHT:
++            return mThemeContext.getColor(R.color.key_background_lxx_light);
++        case KeyboardTheme.THEME_ID_LXX_DARK:
++            return mThemeContext.getColor(R.color.key_background_lxx_dark);
++        default:
++            return Color.BLACK;
++        }
++    }
++
+     public void loadKeyboard(final EditorInfo editorInfo, final SettingsValues settingsValues,
+             final int currentAutoCapsState, final int currentRecapitalizeState) {
+         final KeyboardLayoutSet.Builder builder = new KeyboardLayoutSet.Builder(
+@@ -271,6 +298,15 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+         setKeyboard(KeyboardId.ELEMENT_SYMBOLS_SHIFTED, KeyboardSwitchState.SYMBOLS_SHIFTED);
+     }
+ 
++    // Implements {@link KeyboardState.SwitchActions}.
++    @Override
++    public void setNumpadKeyboard() {
++        if (DEBUG_ACTION) {
++            Log.d(TAG, "setNumpadKeyboard");
++        }
++        setKeyboard(KeyboardId.ELEMENT_NUMPAD, KeyboardSwitchState.OTHER);
++    }
++
+     public boolean isImeSuppressedByHardwareKeyboard(
+             @Nonnull final SettingsValues settingsValues,
+             @Nonnull final KeyboardSwitchState toggleState) {
+diff --git a/java/src/com/android/inputmethod/keyboard/internal/KeyboardCodesSet.java b/java/src/com/android/inputmethod/keyboard/internal/KeyboardCodesSet.java
+index 05b4c74..76b3087 100644
+--- a/java/src/com/android/inputmethod/keyboard/internal/KeyboardCodesSet.java
++++ b/java/src/com/android/inputmethod/keyboard/internal/KeyboardCodesSet.java
+@@ -52,6 +52,7 @@ public final class KeyboardCodesSet {
+         "key_language_switch",
+         "key_emoji",
+         "key_alpha_from_emoji",
++        "key_numpad",
+         "key_unspecified",
+     };
+ 
+@@ -72,6 +73,7 @@ public final class KeyboardCodesSet {
+         Constants.CODE_LANGUAGE_SWITCH,
+         Constants.CODE_EMOJI,
+         Constants.CODE_ALPHA_FROM_EMOJI,
++        Constants.CODE_NUMPAD,
+         Constants.CODE_UNSPECIFIED,
+     };
+ 
+diff --git a/java/src/com/android/inputmethod/keyboard/internal/KeyboardIconsSet.java b/java/src/com/android/inputmethod/keyboard/internal/KeyboardIconsSet.java
+index 15a5bd4..46bea10 100644
+--- a/java/src/com/android/inputmethod/keyboard/internal/KeyboardIconsSet.java
++++ b/java/src/com/android/inputmethod/keyboard/internal/KeyboardIconsSet.java
+@@ -58,6 +58,7 @@ public final class KeyboardIconsSet {
+     public static final String NAME_ZWJ_KEY = "zwj_key";
+     public static final String NAME_EMOJI_ACTION_KEY = "emoji_action_key";
+     public static final String NAME_EMOJI_NORMAL_KEY = "emoji_normal_key";
++    public static final String NAME_NUMPAD_KEY = "numpad_key";
+ 
+     private static final SparseIntArray ATTR_ID_TO_ICON_ID = new SparseIntArray();
+ 
+@@ -87,6 +88,7 @@ public final class KeyboardIconsSet {
+         NAME_ZWJ_KEY,                     R.styleable.Keyboard_iconZwjKey,
+         NAME_EMOJI_ACTION_KEY,            R.styleable.Keyboard_iconEmojiActionKey,
+         NAME_EMOJI_NORMAL_KEY,            R.styleable.Keyboard_iconEmojiNormalKey,
++        NAME_NUMPAD_KEY,                  R.styleable.Keyboard_iconNumpadKey,
+     };
+ 
+     private static int NUM_ICONS = NAMES_AND_ATTR_IDS.length / 2;
+diff --git a/java/src/com/android/inputmethod/keyboard/internal/KeyboardState.java b/java/src/com/android/inputmethod/keyboard/internal/KeyboardState.java
+index 973e956..a4af093 100644
+--- a/java/src/com/android/inputmethod/keyboard/internal/KeyboardState.java
++++ b/java/src/com/android/inputmethod/keyboard/internal/KeyboardState.java
+@@ -52,6 +52,7 @@ public final class KeyboardState {
+         public void setEmojiKeyboard();
+         public void setSymbolsKeyboard();
+         public void setSymbolsShiftedKeyboard();
++        public void setNumpadKeyboard();
+ 
+         /**
+          * Request to call back {@link KeyboardState#onUpdateShiftState(int, int)}.
+@@ -79,12 +80,15 @@ public final class KeyboardState {
+     private static final int SWITCH_STATE_MOMENTARY_ALPHA_AND_SYMBOL = 3;
+     private static final int SWITCH_STATE_MOMENTARY_SYMBOL_AND_MORE = 4;
+     private static final int SWITCH_STATE_MOMENTARY_ALPHA_SHIFT = 5;
++    // The number pad stays until it is left with one of its keys.
++    private static final int SWITCH_STATE_NUMPAD = 6;
+     private int mSwitchState = SWITCH_STATE_ALPHA;
+ 
+     // TODO: Consolidate these two mode booleans into one integer to distinguish between alphabet,
+     // symbols, and emoji mode.
+     private boolean mIsAlphabetMode;
+     private boolean mIsEmojiMode;
++    private boolean mIsNumpadMode;
+     private AlphabetShiftState mAlphabetShiftState = new AlphabetShiftState();
+     private boolean mIsSymbolShifted;
+     private boolean mPrevMainKeyboardWasShiftLocked;
+@@ -102,6 +106,7 @@ public final class KeyboardState {
+         public boolean mIsAlphabetMode;
+         public boolean mIsAlphabetShiftLocked;
+         public boolean mIsEmojiMode;
++        public boolean mIsNumpadMode;
+         public int mShiftMode;
+ 
+         @Override
+@@ -116,6 +121,9 @@ public final class KeyboardState {
+             if (mIsEmojiMode) {
+                 return "EMOJI";
+             }
++            if (mIsNumpadMode) {
++                return "NUMPAD";
++            }
+             return "SYMBOLS_" + shiftModeToString(mShiftMode);
+         }
+     }
+@@ -154,6 +162,7 @@ public final class KeyboardState {
+         final SavedKeyboardState state = mSavedKeyboardState;
+         state.mIsAlphabetMode = mIsAlphabetMode;
+         state.mIsEmojiMode = mIsEmojiMode;
++        state.mIsNumpadMode = mIsNumpadMode;
+         if (mIsAlphabetMode) {
+             state.mIsAlphabetShiftLocked = mAlphabetShiftState.isShiftLocked();
+             state.mShiftMode = mAlphabetShiftState.isAutomaticShifted() ? AUTOMATIC_SHIFT
+@@ -187,6 +196,10 @@ public final class KeyboardState {
+             setEmojiKeyboard();
+             return;
+         }
++        if (state.mIsNumpadMode) {
++            setNumpadKeyboard();
++            return;
++        }
+         // Symbol mode
+         if (state.mShiftMode == MANUAL_SHIFT) {
+             setSymbolsShiftedKeyboard();
+@@ -305,6 +318,7 @@ public final class KeyboardState {
+         mSwitchActions.setAlphabetKeyboard();
+         mIsAlphabetMode = true;
+         mIsEmojiMode = false;
++        mIsNumpadMode = false;
+         mIsSymbolShifted = false;
+         mRecapitalizeMode = RecapitalizeStatus.NOT_A_RECAPITALIZE_MODE;
+         mSwitchState = SWITCH_STATE_ALPHA;
+@@ -317,6 +331,7 @@ public final class KeyboardState {
+         }
+         mSwitchActions.setSymbolsKeyboard();
+         mIsAlphabetMode = false;
++        mIsNumpadMode = false;
+         mIsSymbolShifted = false;
+         mRecapitalizeMode = RecapitalizeStatus.NOT_A_RECAPITALIZE_MODE;
+         // Reset alphabet shift state.
+@@ -330,6 +345,7 @@ public final class KeyboardState {
+         }
+         mSwitchActions.setSymbolsShiftedKeyboard();
+         mIsAlphabetMode = false;
++        mIsNumpadMode = false;
+         mIsSymbolShifted = true;
+         mRecapitalizeMode = RecapitalizeStatus.NOT_A_RECAPITALIZE_MODE;
+         // Reset alphabet shift state.
+@@ -337,12 +353,26 @@ public final class KeyboardState {
+         mSwitchState = SWITCH_STATE_SYMBOL_BEGIN;
+     }
+ 
++    private void setNumpadKeyboard() {
++        if (DEBUG_INTERNAL_ACTION) {
++            Log.d(TAG, "setNumpadKeyboard");
++        }
++        mSwitchActions.setNumpadKeyboard();
++        mIsAlphabetMode = false;
++        mIsNumpadMode = true;
++        mIsSymbolShifted = false;
++        mRecapitalizeMode = RecapitalizeStatus.NOT_A_RECAPITALIZE_MODE;
++        mAlphabetShiftState.setShiftLocked(false);
++        mSwitchState = SWITCH_STATE_NUMPAD;
++    }
++
+     private void setEmojiKeyboard() {
+         if (DEBUG_INTERNAL_ACTION) {
+             Log.d(TAG, "setEmojiKeyboard");
+         }
+         mIsAlphabetMode = false;
+         mIsEmojiMode = true;
++        mIsNumpadMode = false;
+         mRecapitalizeMode = RecapitalizeStatus.NOT_A_RECAPITALIZE_MODE;
+         // Remember caps lock mode and reset alphabet shift state.
+         mPrevMainKeyboardWasShiftLocked = mAlphabetShiftState.isShiftLocked();
+@@ -669,6 +699,12 @@ public final class KeyboardState {
+             updateAlphabetShiftState(autoCapsFlags, recapitalizeMode);
+         } else if (code == Constants.CODE_EMOJI) {
+             setEmojiKeyboard();
++        } else if (code == Constants.CODE_NUMPAD) {
++            if (mIsNumpadMode) {
++                setSymbolsKeyboard();
++            } else {
++                setNumpadKeyboard();
++            }
+         } else if (code == Constants.CODE_ALPHA_FROM_EMOJI) {
+             setAlphabetKeyboard(autoCapsFlags, recapitalizeMode);
+         }
+@@ -690,6 +726,7 @@ public final class KeyboardState {
+         case SWITCH_STATE_SYMBOL: return "SYMBOL";
+         case SWITCH_STATE_MOMENTARY_ALPHA_AND_SYMBOL: return "MOMENTARY-ALPHA-SYMBOL";
+         case SWITCH_STATE_MOMENTARY_SYMBOL_AND_MORE: return "MOMENTARY-SYMBOL-MORE";
++        case SWITCH_STATE_NUMPAD: return "NUMPAD";
+         case SWITCH_STATE_MOMENTARY_ALPHA_SHIFT: return "MOMENTARY-ALPHA_SHIFT";
+         default: return null;
+         }
+diff --git a/java/src/com/android/inputmethod/latin/LatinIME.java b/java/src/com/android/inputmethod/latin/LatinIME.java
+index e68b43b..451f060 100644
+--- a/java/src/com/android/inputmethod/latin/LatinIME.java
++++ b/java/src/com/android/inputmethod/latin/LatinIME.java
+@@ -50,6 +50,7 @@ import android.view.KeyEvent;
+ import android.view.View;
+ import android.view.ViewGroup.LayoutParams;
+ import android.view.Window;
++import android.view.WindowInsetsController;
+ import android.view.WindowManager;
+ import android.view.inputmethod.CompletionInfo;
+ import android.view.inputmethod.EditorInfo;
+@@ -1590,45 +1591,16 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
+             return;
+         }
+ 
+-        final boolean shouldShowImportantNotice =
+-                ImportantNoticeUtils.shouldShowImportantNotice(this, currentSettingsValues);
+-        final boolean shouldShowSuggestionCandidates =
+-                currentSettingsValues.mInputAttributes.mShouldShowSuggestions
+-                && currentSettingsValues.isSuggestionsEnabledPerUserSettings();
+-        final boolean shouldShowSuggestionsStripUnlessPassword = shouldShowImportantNotice
+-                || currentSettingsValues.mShowsVoiceInputKey
+-                || shouldShowSuggestionCandidates
+-                || currentSettingsValues.isApplicationSpecifiedCompletionsOn();
+-        final boolean shouldShowSuggestionsStrip = shouldShowSuggestionsStripUnlessPassword
+-                && !currentSettingsValues.mInputAttributes.mIsPasswordField;
+-        mSuggestionStripView.updateVisibility(shouldShowSuggestionsStrip, isFullscreenMode());
+-        if (!shouldShowSuggestionsStrip) {
+-            return;
+-        }
+-
+-        final boolean isEmptyApplicationSpecifiedCompletions =
+-                currentSettingsValues.isApplicationSpecifiedCompletionsOn()
+-                && suggestedWords.isEmpty();
+-        final boolean noSuggestionsFromDictionaries = suggestedWords.isEmpty()
+-                || suggestedWords.isPunctuationSuggestions()
+-                || isEmptyApplicationSpecifiedCompletions;
+-        final boolean isBeginningOfSentencePrediction = (suggestedWords.mInputStyle
+-                == SuggestedWords.INPUT_STYLE_BEGINNING_OF_SENTENCE_PREDICTION);
+-        final boolean noSuggestionsToOverrideImportantNotice = noSuggestionsFromDictionaries
+-                || isBeginningOfSentencePrediction;
+-        if (shouldShowImportantNotice && noSuggestionsToOverrideImportantNotice) {
+-            if (mSuggestionStripView.maybeShowImportantNoticeTitle()) {
+-                return;
+-            }
+-        }
+-
+-        if (currentSettingsValues.isSuggestionsEnabledPerUserSettings()
+-                || currentSettingsValues.isApplicationSpecifiedCompletionsOn()
+-                // We should clear the contextual strip if there is no suggestion from dictionaries.
+-                || noSuggestionsFromDictionaries) {
+-            mSuggestionStripView.setSuggestions(suggestedWords,
+-                    mRichImm.getCurrentSubtype().isRtlSubtype());
+-        }
++        final boolean shouldShowWords = !currentSettingsValues.mInputAttributes.mIsPasswordField
++                && ((currentSettingsValues.mInputAttributes.mShouldShowSuggestions
++                        && currentSettingsValues.isSuggestionsEnabledPerUserSettings())
++                    || currentSettingsValues.isApplicationSpecifiedCompletionsOn());
++        // Without words the strip has its tools. (AOSP's notice asking for the contacts is
++        // left out: the keyboard's settings have that.)
++        mSuggestionStripView.updateVisibility(true, isFullscreenMode());
++        mSuggestionStripView.setSuggestions(
++                shouldShowWords ? suggestedWords : SuggestedWords.getEmptyInstance(),
++                mRichImm.getCurrentSubtype().isRtlSubtype());
+     }
+ 
+     // TODO[IL]: Move this out of LatinIME.
+@@ -2026,8 +1998,15 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
+         if (BuildCompatUtils.EFFECTIVE_SDK_INT > Build.VERSION_CODES.M) {
+             // For N and later, IMEs can specify Color.TRANSPARENT to make the navigation bar
+             // transparent.  For other colors the system uses the default color.
+-            getWindow().getWindow().setNavigationBarColor(
+-                    visible ? Color.BLACK : Color.TRANSPARENT);
++            final int color = visible ? mKeyboardSwitcher.getBackgroundColor() : Color.TRANSPARENT;
++            final Window window = getWindow().getWindow();
++            window.setNavigationBarColor(color);
++            final WindowInsetsController controller = window.getInsetsController();
++            if (controller != null) {
++                final int light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
++                controller.setSystemBarsAppearance(
++                        visible && Color.luminance(color) > 0.5f ? light : 0, light);
++            }
+         }
+     }
+ }
+diff --git a/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java b/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java
+index a7804a1..a3fbdc2 100644
+--- a/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java
++++ b/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java
+@@ -684,6 +684,7 @@ public final class InputLogic {
+             case Constants.CODE_LANGUAGE_SWITCH:
+                 handleLanguageSwitchKey();
+                 break;
++            case Constants.CODE_NUMPAD:
+             case Constants.CODE_EMOJI:
+                 // Note: Switching emoji keyboard is being handled in
+                 // {@link KeyboardState#onEvent(Event,int)}.
+diff --git a/java/src/com/android/inputmethod/latin/suggestions/SuggestionStripView.java b/java/src/com/android/inputmethod/latin/suggestions/SuggestionStripView.java
+index 5dba492..825a5d3 100644
+--- a/java/src/com/android/inputmethod/latin/suggestions/SuggestionStripView.java
++++ b/java/src/com/android/inputmethod/latin/suggestions/SuggestionStripView.java
+@@ -16,6 +16,8 @@
+ 
+ package com.android.inputmethod.latin.suggestions;
+ 
++import android.content.ClipData;
++import android.content.ClipboardManager;
+ import android.content.Context;
+ import android.content.res.Resources;
+ import android.content.res.TypedArray;
+@@ -44,6 +46,7 @@ import com.android.inputmethod.keyboard.MainKeyboardView;
+ import com.android.inputmethod.keyboard.MoreKeysPanel;
+ import com.android.inputmethod.latin.AudioAndHapticFeedbackManager;
+ import com.android.inputmethod.latin.R;
++import com.android.inputmethod.latin.RichInputMethodManager;
+ import com.android.inputmethod.latin.SuggestedWords;
+ import com.android.inputmethod.latin.SuggestedWords.SuggestedWordInfo;
+ import com.android.inputmethod.latin.common.Constants;
+@@ -61,6 +64,7 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+         public void showImportantNoticeContents();
+         public void pickSuggestionManually(SuggestedWordInfo word);
+         public void onCodeInput(int primaryCode, int x, int y, boolean isKeyRepeat);
++        public void onTextInput(String rawText);
+     }
+ 
+     static final boolean DBG = DebugFlags.DEBUG_ENABLED;
+@@ -69,6 +73,10 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+     private final ViewGroup mSuggestionsStrip;
+     private final ImageButton mVoiceKey;
+     private final View mImportantNoticeStrip;
++    private final View mTools;
++    private final ImageButton mEmojiTool;
++    private final ImageButton mClipboardTool;
++    private final ImageButton mSettingsTool;
+     MainKeyboardView mMainKeyboardView;
+ 
+     private final View mMoreSuggestionsContainer;
+@@ -90,12 +98,15 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+         private final View mSuggestionStripView;
+         private final View mSuggestionsStrip;
+         private final View mImportantNoticeStrip;
++        private final View mTools;
+ 
+         public StripVisibilityGroup(final View suggestionStripView,
+-                final ViewGroup suggestionsStrip, final View importantNoticeStrip) {
++                final ViewGroup suggestionsStrip, final View importantNoticeStrip,
++                final View tools) {
+             mSuggestionStripView = suggestionStripView;
+             mSuggestionsStrip = suggestionsStrip;
+             mImportantNoticeStrip = importantNoticeStrip;
++            mTools = tools;
+             showSuggestionsStrip();
+         }
+ 
+@@ -110,11 +121,19 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+         public void showSuggestionsStrip() {
+             mSuggestionsStrip.setVisibility(VISIBLE);
+             mImportantNoticeStrip.setVisibility(INVISIBLE);
++            mTools.setVisibility(INVISIBLE);
++        }
++
++        public void showTools() {
++            mSuggestionsStrip.setVisibility(INVISIBLE);
++            mImportantNoticeStrip.setVisibility(INVISIBLE);
++            mTools.setVisibility(VISIBLE);
+         }
+ 
+         public void showImportantNoticeStrip() {
+             mSuggestionsStrip.setVisibility(INVISIBLE);
+             mImportantNoticeStrip.setVisibility(VISIBLE);
++            mTools.setVisibility(INVISIBLE);
+         }
+ 
+         public boolean isShowingImportantNoticeStrip() {
+@@ -141,8 +160,9 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+         mSuggestionsStrip = (ViewGroup)findViewById(R.id.suggestions_strip);
+         mVoiceKey = (ImageButton)findViewById(R.id.suggestions_strip_voice_key);
+         mImportantNoticeStrip = findViewById(R.id.important_notice_strip);
++        mTools = findViewById(R.id.suggestions_strip_tools);
+         mStripVisibilityGroup = new StripVisibilityGroup(this, mSuggestionsStrip,
+-                mImportantNoticeStrip);
++                mImportantNoticeStrip, mTools);
+ 
+         for (int pos = 0; pos < SuggestedWords.MAX_SUGGESTIONS; pos++) {
+             final TextView word = new TextView(context, null, R.attr.suggestionWordStyle);
+@@ -175,11 +195,39 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+         final TypedArray keyboardAttr = context.obtainStyledAttributes(attrs,
+                 R.styleable.Keyboard, defStyle, R.style.SuggestionStripView);
+         final Drawable iconVoice = keyboardAttr.getDrawable(R.styleable.Keyboard_iconShortcutKey);
++        mEmojiTool = setUpTool(R.id.tool_emoji,
++                keyboardAttr.getDrawable(R.styleable.Keyboard_iconEmojiNormalKey));
++        mSettingsTool = setUpTool(R.id.tool_settings,
++                keyboardAttr.getDrawable(R.styleable.Keyboard_iconSettingsKey));
++        mClipboardTool = setUpTool(R.id.tool_clipboard,
++                keyboardAttr.getDrawable(R.styleable.Keyboard_iconClipboardTool));
++        for (final View tool : new View[] { mEmojiTool, mClipboardTool, mSettingsTool, mVoiceKey }) {
++            tool.setBackground(keyboardAttr.getDrawable(R.styleable.Keyboard_toolBackground));
++        }
+         keyboardAttr.recycle();
+         mVoiceKey.setImageDrawable(iconVoice);
+         mVoiceKey.setOnClickListener(this);
+     }
+ 
++    private ImageButton setUpTool(final int id, final Drawable icon) {
++        final ImageButton tool = (ImageButton)findViewById(id);
++        tool.setImageDrawable(icon);
++        tool.setOnClickListener(this);
++        return tool;
++    }
++
++    private void paste() {
++        final ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
++        final ClipData clip = clipboard.getPrimaryClip();
++        if (clip == null || clip.getItemCount() == 0) {
++            return;
++        }
++        final CharSequence text = clip.getItemAt(0).coerceToText(getContext());
++        if (!TextUtils.isEmpty(text)) {
++            mListener.onTextInput(text.toString());
++        }
++    }
++
+     /**
+      * A connection back to the input method.
+      * @param listener
+@@ -193,7 +241,11 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+         final int visibility = shouldBeVisible ? VISIBLE : (isFullscreenMode ? GONE : INVISIBLE);
+         setVisibility(visibility);
+         final SettingsValues currentSettingsValues = Settings.getInstance().getCurrent();
+-        mVoiceKey.setVisibility(currentSettingsValues.mShowsVoiceInputKey ? VISIBLE : INVISIBLE);
++        final boolean showsVoiceKey = currentSettingsValues.mShowsVoiceInputKey
++                && RichInputMethodManager.getInstance().isShortcutImeReady();
++        mVoiceKey.setVisibility(showsVoiceKey ? VISIBLE : INVISIBLE);
++        findViewById(R.id.tool_voice_space).setVisibility(
++                showsVoiceKey ? INVISIBLE : GONE);
+     }
+ 
+     public void setSuggestions(final SuggestedWords suggestedWords, final boolean isRtlLanguage) {
+@@ -202,7 +254,11 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+         mSuggestedWords = suggestedWords;
+         mStartIndexOfMoreSuggestions = mLayoutHelper.layoutAndReturnStartIndexOfMoreSuggestions(
+                 getContext(), mSuggestedWords, mSuggestionsStrip, this);
+-        mStripVisibilityGroup.showSuggestionsStrip();
++        if (mSuggestedWords.isEmpty()) {
++            mStripVisibilityGroup.showTools();
++        } else {
++            mStripVisibilityGroup.showSuggestionsStrip();
++        }
+     }
+ 
+     public void setMoreSuggestionsHeight(final int remainingHeight) {
+@@ -453,6 +509,17 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+             mListener.showImportantNoticeContents();
+             return;
+         }
++        if (view == mEmojiTool || view == mSettingsTool) {
++            mListener.onCodeInput(
++                    view == mEmojiTool ? Constants.CODE_EMOJI : Constants.CODE_SETTINGS,
++                    Constants.SUGGESTION_STRIP_COORDINATE, Constants.SUGGESTION_STRIP_COORDINATE,
++                    false /* isKeyRepeat */);
++            return;
++        }
++        if (view == mClipboardTool) {
++            paste();
++            return;
++        }
+         if (view == mVoiceKey) {
+             mListener.onCodeInput(Constants.CODE_SHORTCUT,
+                     Constants.SUGGESTION_STRIP_COORDINATE, Constants.SUGGESTION_STRIP_COORDINATE,
+diff --git a/java/src/com/android/inputmethod/latin/utils/ResourceUtils.java b/java/src/com/android/inputmethod/latin/utils/ResourceUtils.java
+index f799be7..7e895a3 100644
+--- a/java/src/com/android/inputmethod/latin/utils/ResourceUtils.java
++++ b/java/src/com/android/inputmethod/latin/utils/ResourceUtils.java
+@@ -188,7 +188,7 @@ public final class ResourceUtils {
+     }
+ 
+     public static int getDefaultKeyboardWidth(final Context context) {
+-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
++        if (Build.VERSION.SDK_INT >= 35 /* VANILLA_ICE_CREAM */) {
+             // Since Android 15’s edge-to-edge enforcement, window insets should be considered.
+             final WindowManager wm = context.getSystemService(WindowManager.class);
+             final WindowMetrics windowMetrics = wm.getCurrentWindowMetrics();

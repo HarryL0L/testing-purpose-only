@@ -283,4 +283,11 @@ finger only; ninput's records now carry them all (NInput.java).
 v0.67: the keyboard has a Material 3 Expressive look: separate rounded keys,
 wallpaper colours, a dark version that follows the system, keys that change
 shape while pressed. It is an overlay on the image's own keyboard (AOSP
-LatinIME), made by tools/expressive-keyboard/gen.py.
+LatinIME).
+
+v0.68: the keyboard is now a fork of AOSP LatinIME (keyboard/, a patch plus the
+theme.py that draws its look), in place of v0.67's overlay. New: a symbols page
+with ten keys a row and a number pad with the calculator signs, a row of tools
+(emoji, paste, settings) where word suggestions go, no "Suggest contact names?"
+notice, the navigation bar in the keyboard's colour, and icons that follow a
+switch between light and dark at once.

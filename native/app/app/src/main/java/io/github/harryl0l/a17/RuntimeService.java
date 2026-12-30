@@ -90,6 +90,7 @@ public final class RuntimeService extends Service {
         return START_STICKY;
     }
 
+    private static final String KEYBOARD = "latinime.bin";
     private static final String PANVK = "root/apex/com.google.cf.vulkan/lib64/hw/vulkan.panvk.so";
 
     /**
@@ -135,8 +136,9 @@ public final class RuntimeService extends Service {
             // Quick Settings' clock beside a camera in the corner, not under it
             // (tools/shade-header-overlay)
             {"shadeheader.apk", "root/product/overlay/A17ShadeHeader/A17ShadeHeader.apk"},
-            // the keyboard's Material 3 Expressive look (tools/expressive-keyboard)
-            {"keyboard.apk", "root/product/overlay/A17Keyboard/A17Keyboard.apk"},
+            // the keyboard: a fork of the image's own (native/keyboard), an APK
+            // under another name so that the build compresses it
+            {KEYBOARD, "root/product/app/LatinIME/LatinIME.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
@@ -144,6 +146,10 @@ public final class RuntimeService extends Service {
             {"fusetest", "root/data/local/tmp/fusetest/fusetest"},
             {"libfuse.so", "root/data/local/tmp/fusetest/libfuse.so"},
         };
+        // v0.67 had the keyboard's look as an overlay
+        java.io.File overlay = new java.io.File(dir, "root/product/overlay/A17Keyboard");
+        new java.io.File(overlay, "A17Keyboard.apk").delete();
+        overlay.delete();
         for (String[] f : files) {
             java.io.File dst = new java.io.File(dir, f[1]);
             java.io.File tmp = new java.io.File(dir, f[1] + ".new");
@@ -152,7 +158,9 @@ public final class RuntimeService extends Service {
                 dst.getParentFile().setExecutable(true, false);
             }
             try (java.io.InputStream in = getAssets().open(f[0]);
-                 java.io.OutputStream out = new java.io.FileOutputStream(tmp)) {
+                 java.io.OutputStream out = f[0].equals(KEYBOARD) && isCurrent(dst, in.available())
+                         ? null : new java.io.FileOutputStream(tmp)) {
+                if (out == null) continue;
                 byte[] buf = new byte[1 << 16];
                 for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
             } catch (java.io.IOException e) {
@@ -162,6 +170,16 @@ public final class RuntimeService extends Service {
             }
             tmp.setExecutable(true, false);
             if (!tmp.renameTo(dst)) android.util.Log.e("a17", "can't replace " + dst);
+        }
+    }
+
+    /** Installed by this version of the app already (17 MB, and Android 17 scans a changed APK). */
+    private boolean isCurrent(java.io.File file, long length) {
+        try {
+            return file.length() == length && file.lastModified()
+                    > getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return false;
         }
     }
 
