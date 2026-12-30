@@ -90,7 +90,7 @@ public final class RuntimeService extends Service {
         return START_STICKY;
     }
 
-    private static final String KEYBOARD = "latinime.bin";
+    private static final String KEYBOARD = "latinime.bin", GALLERY = "gallery.bin";
     private static final String PANVK = "root/apex/com.google.cf.vulkan/lib64/hw/vulkan.panvk.so";
 
     /**
@@ -142,6 +142,8 @@ public final class RuntimeService extends Service {
             // the keyboard: a fork of the image's own (native/keyboard), an APK
             // under another name so that the build compresses it
             {KEYBOARD, "root/product/app/LatinIME/LatinIME.apk"},
+            // Gallery: the image's own with a new main screen and viewer (native/gallery)
+            {GALLERY, "root/product/app/Gallery2/Gallery2.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
@@ -163,7 +165,7 @@ public final class RuntimeService extends Service {
                 dst.getParentFile().setExecutable(true, false);
             }
             try (java.io.InputStream in = getAssets().open(f[0]);
-                 java.io.OutputStream out = f[0].equals(KEYBOARD) && isCurrent(dst, in.available())
+                 java.io.OutputStream out = f[0].endsWith(".bin") && isCurrent(dst, in.available())
                          ? null : new java.io.FileOutputStream(tmp)) {
                 if (out == null) continue;
                 byte[] buf = new byte[1 << 16];
@@ -173,12 +175,41 @@ public final class RuntimeService extends Service {
                 tmp.delete();
                 continue;
             }
+            if (f[0].endsWith(".bin")) {
+                if (same(tmp, dst)) {
+                    tmp.delete();
+                    continue;
+                }
+                try {
+                    SettingsPatch.recompile(dir, f[0].equals(GALLERY)
+                            ? "com.android.gallery3d" : "com.android.inputmethod.latin");
+                } catch (java.io.IOException e) {
+                    android.util.Log.w("a17", "recompile " + f[0], e);
+                }
+            }
             tmp.setExecutable(true, false);
             if (!tmp.renameTo(dst)) android.util.Log.e("a17", "can't replace " + dst);
         }
     }
 
-    /** Installed by this version of the app already (17 MB, and Android 17 scans a changed APK). */
+    private static boolean same(java.io.File a, java.io.File b) {
+        if (a.length() != b.length()) return false;
+        try (java.io.DataInputStream x = new java.io.DataInputStream(new java.io.FileInputStream(a));
+             java.io.DataInputStream y = new java.io.DataInputStream(new java.io.FileInputStream(b))) {
+            byte[] p = new byte[1 << 16], q = new byte[1 << 16];
+            for (long left = a.length(); left > 0; left -= p.length) {
+                int n = (int) Math.min(left, p.length);
+                x.readFully(p, 0, n);
+                y.readFully(q, 0, n);
+                if (!java.util.Arrays.equals(p, q)) return false;
+            }
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    /** Installed by this version of the app already (large, and Android 17 scans a changed APK). */
     private boolean isCurrent(java.io.File file, long length) {
         try {
             return file.length() == length && file.lastModified()

@@ -325,3 +325,11 @@ the Log screen, or a notification when Android 17 starts and there is a newer
 version. It reads prebuilt/update.properties on GitHub, downloads
 prebuilt/android17.apk, checks its SHA-256 and has the phone ask to install it.
 tools/release.sh writes both files: push them together.
+
+v0.75: a new Gallery (gallery/): the image's own Gallery2 with a new main screen,
+viewer and photo editor in Material You, in a dex in front of its own code. (The
+image's editor crashes when it opens, in the original too: its build's shrinker
+removed the filters' constructors, which are only called by reflection; and the
+cropper for other apps had no visible Done.) Video trimmer and widget are the old ones.
+gallery/build.sh takes the image's Gallery2.apk; the result is the asset
+gallery.bin, which RuntimeService installs like the keyboard.

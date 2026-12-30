@@ -101,7 +101,7 @@ final class SettingsPatch {
     }
 
     // Its compiled code is for the old dex: nzygote's list of apps already compiled
-    private static void recompile(String dir, String app) throws IOException {
+    static void recompile(String dir, String app) throws IOException {
         File done = new File(dir, "root/data/local/tmp/dexopt.done");
         if (!done.isFile()) return;
         String s = new String(Files.readAllBytes(done.toPath()));
