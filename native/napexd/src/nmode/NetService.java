@@ -69,18 +69,27 @@ public final class NetService {
     void handle(LocalSocket s) throws IOException;
   }
 
+  /**
+   * LocalSocket's finalizer closes its descriptor, which the server uses: kept
+   * for good, or the first garbage collection ends both servers.
+   */
+  private static final List<LocalSocket> sListening = new ArrayList<>();
+
   private static LocalServerSocket listen(String path) throws Exception {
     new File(path).delete();
     LocalSocket s = new LocalSocket(LocalSocket.SOCKET_STREAM);
     s.bind(new LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM));
     Os.chmod(path, 0666);
+    sListening.add(s);
     return new LocalServerSocket(s.getFileDescriptor());
   }
 
   private static void serve(LocalServerSocket server, Handler h) {
+    int failed = 0;
     while (true) {
       try {
         LocalSocket s = server.accept();
+        failed = 0;
         new Thread(() -> {
           try (LocalSocket c = s) {
             h.handle(c);
@@ -89,7 +98,11 @@ public final class NetService {
           }
         }).start();
       } catch (IOException e) {
-        System.err.println("netservice: accept: " + e);
+        android.util.Log.e("netservice", "accept: " + e);
+        // broken for good (a closed descriptor), or for now (no more of them):
+        // not a busy loop. nzygote starts this program again when it ends.
+        if (++failed > 100) System.exit(1);
+        android.os.SystemClock.sleep(50);
       }
     }
   }

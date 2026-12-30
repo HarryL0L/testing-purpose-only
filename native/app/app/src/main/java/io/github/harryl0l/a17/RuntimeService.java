@@ -234,10 +234,14 @@ public final class RuntimeService extends Service {
             + "    </dev/null >/dev/null 2>&1 &\n";
 
     private static final String STUBS = "CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.StubService";
+    private static final String NET_SERVICE_ONCE =
+            "\nCLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetService \\\n";
+    private static final String NET_SERVICE_RUN =
+            "while :; do CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetService; sleep 1; done \\\n";
     private static final String NET_SERVICE =
             "# fwmarkd and dnsproxyd: netd's sockets every app's connect() and\n"
             + "# getaddrinfo() use (nmode.NetService, napexd.jar)\n"
-            + "CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetService \\\n"
+            + NET_SERVICE_RUN
             + "    </dev/null >/dev/null 2>&1 &\n";
 
     // media.extractor and media.swcodec (their seccomp filters are skipped by
@@ -405,6 +409,7 @@ public final class RuntimeService extends Service {
             if (!t.contains("mediaextractor </dev/null"))
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
+            t = t.replace(NET_SERVICE_ONCE, "\n" + NET_SERVICE_RUN);  // until v0.64
             if (!t.contains("nmode.NetAgent")) t = t.replace(STUBS, NET_AGENT + STUBS);
             if (!t.contains("/dev/socket/.zygote") && t.contains(SURFACEFLINGER) && t.contains(ZYGOTE))
                 t = t.replace(SURFACEFLINGER, SURFACEFLINGER_RESTART).replace(ZYGOTE, ZYGOTE_RESTART);

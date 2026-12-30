@@ -88,7 +88,7 @@ CLASSPATH=/system/framework/services.jar:/system/framework/napexd.jar \\
 # app can't mount or configure the network; storage is plain directories.
 # fwmarkd and dnsproxyd: netd's sockets every app's connect() and
 # getaddrinfo() use (nmode.NetService)
-CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetService \\
+while :; do CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetService; sleep 1; done \\
     </dev/null >/dev/null 2>&1 &
 # Android 17's network, as the phone's (nmode.NetAgent); it ends with system_server
 while :; do CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetAgent; sleep 5; done \\

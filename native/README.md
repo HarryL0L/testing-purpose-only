@@ -270,3 +270,9 @@ v0.64: graphics buffers of 1, 2 and 3 bytes a pixel have rows of a multiple of
 pitch not properly aligned"), so the launcher's 8-bit images never reached the
 GPU. nalloc, libui.so and mapper.native.so must agree on it: the app now
 installs the mapper as well.
+
+v0.65: Android 17 lost the internet some time after a start ("Could not resolve
+host"; Termux: all mirrors "bad"). nmode.NetService dropped the LocalSockets its
+two servers' descriptors came from, so the first garbage collection closed them,
+and both accept loops spun (150% CPU). They are kept now, a broken server ends
+instead of spinning, and nzygote starts the service again when it ends.
