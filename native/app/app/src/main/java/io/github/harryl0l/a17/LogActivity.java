@@ -256,6 +256,21 @@ public final class LogActivity extends Activity {
         sb.append("== the phone's screen: now ").append(d.getRefreshRate()).append(" Hz; has");
         for (android.view.Display.Mode m : d.getSupportedModes()) sb.append(' ').append(m);
         sb.append('\n');
+        // What may hold it at 60: the phone's own setting, power saving, heat
+        sb.append("== the phone's limits:");
+        for (String k : new String[] {"peak_refresh_rate", "min_refresh_rate", "user_refresh_rate",
+                "coloros_screen_refresh_rate", "oplus_customize_screen_refresh_rate"}) {
+            try {
+                String v = android.provider.Settings.System.getString(getContentResolver(), k);
+                if (v == null) v = android.provider.Settings.Secure.getString(getContentResolver(), k);
+                if (v != null) sb.append(' ').append(k).append('=').append(v);
+            } catch (RuntimeException e) {
+                sb.append(' ').append(k).append("=(hidden)");
+            }
+        }
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        sb.append(" power saving=").append(pm.isPowerSaveMode()).append(" heat=")
+                .append(pm.getCurrentThermalStatus()).append('\n');
         sb.append("== frame rate\n");
         List<String> fr = new java.util.ArrayList<>();
         for (String l : LogTail.lines(LogTail.file(this), 16 << 20)) {

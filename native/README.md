@@ -310,3 +310,7 @@ cleaned); on a Mali-G77 its test has them right now. It also has two graphics
 queues instead of one, which HWUI needs to draw with Vulkan itself
 (debug.hwui.renderer=skiavk; with one queue it aborts, every app with it):
 "Vulkan UI" on the Log screen, off by default. SurfaceFlinger stays on ANGLE.
+
+v0.72: the phone's screen mostly stayed at 60 Hz with Android 17 at 120: the
+layer the picture is in asks for 120 Hz too, not only the window. The Log
+screen has the phone's vsync, its refresh rate settings, power saving and heat.

@@ -11,6 +11,8 @@ final class Native {
     static native void viewerStop();
     /** Frames to the phone's screen as they are (zerocopy.h), or drawn again by the viewer. */
     static native void zeroCopy(boolean on);
+    /** The frame rate the picture asks the phone's screen for. */
+    static native void frameRate(int fps);
     /** Android's display size once the viewer is connected: {width, height}, or null. */
     static native int[] displaySize();
 

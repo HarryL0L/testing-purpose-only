@@ -542,6 +542,7 @@ public final class RuntimeService extends Service {
             return;
         }
         Native.zeroCopy(LogActivity.zeroCopy(this));
+        Native.frameRate(rate);
         Native.start(dir, props.toArray(new String[0]));
         if (!watching) {
             watching = true;

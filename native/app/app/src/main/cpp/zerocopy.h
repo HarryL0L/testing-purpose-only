@@ -13,6 +13,7 @@
 #include <android/looper.h>
 #include <android/surface_control.h>
 #include <android/sync.h>
+#include <dlfcn.h>
 #include <linux/sync_file.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -34,6 +35,7 @@
 
 namespace zerocopy {
 
+inline std::atomic<int> g_rate{0};  // Android 17's frame rate, or 0
 inline std::atomic<bool> g_on{true};  // the Log screen's switch
 
 inline int64_t Now() {
@@ -288,6 +290,13 @@ class Screen : public std::enable_shared_from_this<Screen> {
       ASurfaceTransaction_setGeometry(t, sc_, src, dst, 0);
       ASurfaceTransaction_setBufferTransparency(t, sc_, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
       ASurfaceTransaction_setVisibility(t, sc_, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+      // The window asks for the phone's 120 Hz mode, but the phone mostly
+      // stayed at 60: the layer the picture is in asks as well (Android 11).
+      using SetFrameRate = void (*)(ASurfaceTransaction*, ASurfaceControl*, float, int8_t);
+      static auto set_rate =
+          (SetFrameRate)dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setFrameRate");
+      if (int rate = g_rate; rate > 0 && set_rate)
+        set_rate(t, sc_, (float)rate, 0 /* COMPATIBILITY_DEFAULT */);
       dst_ = dst;
       shown_ = true;
     }
@@ -338,12 +347,14 @@ class Screen : public std::enable_shared_from_this<Screen> {
       auto at = [](const std::vector<float>& v, float q) {
         return v.empty() ? 0.f : v[std::min(v.size() - 1, (size_t)(v.size() * q))];
       };
-      char l[256];
+      char l[320];
       snprintf(l, sizeof(l),
                "; zero copy: on the screen %.1f fps, gap median %.1f, slowest 5%% %.1f ms; "
-               "taken after %.1f, %.1f ms, shown after %.1f, %.1f ms",
+               "taken after %.1f, %.1f ms, shown after %.1f, %.1f ms; asked for %d Hz, "
+               "the phone's vsync %.1f ms",
                gaps_.size() * 1000 / sum, at(gaps_, .5f), at(gaps_, .95f), at(taken_, .5f),
-               at(taken_, .95f), at(late_, .5f), at(late_, .95f));
+               at(taken_, .95f), at(late_, .5f), at(late_, .95f), g_rate.load(),
+               g_period / 1e6);
       r = l;
     }
     gaps_.clear();

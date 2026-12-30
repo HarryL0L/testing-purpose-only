@@ -796,6 +796,7 @@ JNI(void, viewerStop)(JNIEnv*, jclass) {
 }
 
 JNI(void, zeroCopy)(JNIEnv*, jclass, jboolean on) { zerocopy::g_on = on; }
+JNI(void, frameRate)(JNIEnv*, jclass, jint fps) { zerocopy::g_rate = fps; }
 
 JNI(jintArray, displaySize)(JNIEnv* env, jclass) {
   std::lock_guard<std::mutex> g(g_size_mu);
