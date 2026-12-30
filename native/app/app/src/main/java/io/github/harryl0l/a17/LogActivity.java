@@ -47,6 +47,18 @@ public final class LogActivity extends Activity {
             zero.setText(on ? "Zero copy: on" : "Zero copy: off");
         });
         bar.addView(zero);
+        if (fastMode(this) != null) {
+            Button rate = new Button(this);
+            rate.setText(highRate(this) ? "120 Hz: on" : "120 Hz: off");
+            rate.setOnClickListener(v -> {
+                boolean on = !highRate(this);
+                getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean("high_rate", on).apply();
+                rate.setText(on ? "120 Hz: on" : "120 Hz: off");
+                android.widget.Toast.makeText(this, "Takes effect when Android 17 starts again",
+                        android.widget.Toast.LENGTH_LONG).show();
+            });
+            bar.addView(rate);
+        }
         root.addView(bar);
         text = new TextView(this);
         text.setTextColor(Color.rgb(220, 220, 220));
@@ -72,6 +84,24 @@ public final class LogActivity extends Activity {
     /** The switch: the picture straight to the phone's screen, if it can. */
     static boolean zeroCopy(android.content.Context c) {
         return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("zero_copy", true);
+    }
+
+    /** The switch: Android 17 at 120 Hz on a phone whose screen can. */
+    static boolean highRate(android.content.Context c) {
+        return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("high_rate", true);
+    }
+
+    /** The phone's 120 Hz mode at its present resolution, or null. */
+    static android.view.Display.Mode fastMode(android.content.Context c) {
+        android.view.Display d = c.getSystemService(android.hardware.display.DisplayManager.class)
+                .getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        android.view.Display.Mode now = d.getMode();
+        for (android.view.Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() == now.getPhysicalWidth()
+                    && m.getPhysicalHeight() == now.getPhysicalHeight()
+                    && Math.abs(m.getRefreshRate() - 120) < 1) return m;
+        }
+        return null;
     }
 
     private String collect(int bytes) {
@@ -183,7 +213,18 @@ public final class LogActivity extends Activity {
         for (String l : LogTail.lines(LogTail.file(this), 16 << 20)) {
             if (l.contains("nalloc") && l.contains("screen buffer")) sb.append(l).append('\n');
         }
+        // Why the phone ended this app before, if it did (memory, battery saving)
+        sb.append("== this app's last ends\n");
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            for (android.app.ApplicationExitInfo x : getSystemService(android.app.ActivityManager.class)
+                    .getHistoricalProcessExitReasons(null, 0, 6)) {
+                sb.append(new java.util.Date(x.getTimestamp())).append(" reason ").append(x.getReason())
+                        .append(" status ").append(x.getStatus()).append(" importance ")
+                        .append(x.getImportance()).append(' ').append(x.getDescription()).append('\n');
+            }
+        }
         android.view.Display d = getWindowManager().getDefaultDisplay();
+        sb.append("== 120 Hz: ").append(highRate(this) ? "on" : "off").append('\n');
         sb.append("== the phone's screen: now ").append(d.getRefreshRate()).append(" Hz; has");
         for (android.view.Display.Mode m : d.getSupportedModes()) sb.append(' ').append(m);
         sb.append('\n');

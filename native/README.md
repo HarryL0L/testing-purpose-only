@@ -213,3 +213,13 @@ which AOSP's Launcher3 lacks although it can do them; an overlay
 "Developer options" opens: two of its Wi-Fi switches crashed Settings, there
 being no Wi-Fi service (app/.../SettingsPatch.java). The viewer no longer waits
 for the phone's vsync when it closes: with the screen off that could hang it.
+
+v0.57: no more black screen after a while on battery. Android 17 went to sleep
+by its own screen timeout (on the charger it stays on), and an injected touch
+doesn't wake it. The input service (napexd, NInput) now holds a screen wake
+lock, and wakes Android when the viewer comes back or on a touch. If Android 17
+has stopped meanwhile, the app shows its log instead of nothing; the Log screen
+lists why the phone ended the app before.
+120 Hz on phones whose screen can (native.display.fps; the app asks the phone
+for that mode once Android 17 is up). The Log screen has a switch, for the next
+start.

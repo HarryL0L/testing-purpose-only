@@ -356,6 +356,8 @@ public final class RuntimeService extends Service {
     }
 
     static final String ACTION_POWER_OFF = "io.github.harryl0l.a17.POWER_OFF";
+    /** The refresh rate Android 17 was started with (MainActivity asks the phone for it), or 0. */
+    static volatile int rate;
     private volatile boolean watching;
 
     private void startAndroid(String dir) {
@@ -379,6 +381,9 @@ public final class RuntimeService extends Service {
         // nprops' default is SwiftShader (vulkan.pastel.so)
         if (new java.io.File(dir, PANVK).exists()) props.add("ro.hardware.vulkan=panvk");
         props.add("log.tag.Fence=S");
+        boolean fast = LogActivity.highRate(this) && LogActivity.fastMode(this) != null;
+        rate = fast ? 120 : 60;
+        props.add("native.display.fps=" + rate);
         // How long before its vsync a frame is started. AOSP's defaults leave
         // an app one frame (16.6 ms) for its part; here a frame takes 20-50 ms
         // now and then, and each such one was dropped. With 30 ms the app

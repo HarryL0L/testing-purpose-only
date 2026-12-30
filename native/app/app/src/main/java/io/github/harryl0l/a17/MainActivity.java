@@ -30,6 +30,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView status;
     private Button logButton;
     private Button installButton;
+    private boolean started;  // startRuntime has run: checkScreen looks for the screen
     private String importStatus;  // the Termux import's progress, once one has begun
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -154,14 +155,28 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void startRuntime() {
+        started = true;
         status.setText("Starting Android 17…");
         startForegroundService(new Intent(this, RuntimeService.class));
-        ui.postDelayed(this::checkConnected, 1000);
+        ui.postDelayed(checkScreen, 1000);
     }
+
+    // The phone's screen at Android 17's 120 Hz; else as the phone likes.
+    private void matchRate() {
+        android.view.Display.Mode m = RuntimeService.rate == 120 ? LogActivity.fastMode(this) : null;
+        android.view.WindowManager.LayoutParams p = getWindow().getAttributes();
+        int id = m != null ? m.getModeId() : 0;
+        if (p.preferredDisplayModeId == id) return;
+        p.preferredDisplayModeId = id;
+        getWindow().setAttributes(p);
+    }
+
+    private final Runnable checkScreen = this::checkConnected;
 
     // Until Android 17's screen arrives: the end of its log, live.
     private void checkConnected() {
         if (Native.displaySize() != null) {
+            matchRate();
             status.setText("");
             status.setVisibility(View.GONE);
             logButton.setVisibility(View.GONE);
@@ -177,7 +192,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             sb.append(l.length() > 120 ? l.substring(0, 120) : l).append('\n');
         }
         status.setText(sb);
-        ui.postDelayed(this::checkConnected, 1000);
+        ui.postDelayed(checkScreen, 1000);
     }
 
     // Android 17's "Power off": RuntimeService stopped it; close the screen too.
@@ -203,9 +218,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    @Override public void surfaceCreated(SurfaceHolder h) { Native.viewerStart(h.getSurface()); }
+    @Override public void surfaceCreated(SurfaceHolder h) {
+        Native.viewerStart(h.getSurface());
+        // Android 17 may have gone to sleep meanwhile (NInput.Awake wakes it)
+        Native.input(5, 0, 0);
+        // Back from the background: if Android 17 isn't there any more, say so
+        // (checkConnected) rather than show a black screen.
+        ui.removeCallbacks(checkScreen);
+        if (started) ui.postDelayed(checkScreen, 3000);
+    }
     @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
-    @Override public void surfaceDestroyed(SurfaceHolder h) { Native.viewerStop(); }
+    @Override public void surfaceDestroyed(SurfaceHolder h) {
+        ui.removeCallbacks(checkScreen);
+        Native.viewerStop();
+    }
 
     // The frame is drawn scaled to fit the view, centred: map a touch back.
     @Override

@@ -2,8 +2,11 @@ package nmode;
 
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.os.Binder;
+import android.os.IBinder;
 import android.os.ServiceManager;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.InputEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -21,7 +24,10 @@ import java.lang.reflect.Method;
  * little-endian records: int kind, int pointer, int x, int y.
  *   kind 0/1/2/3  touch down / up / move / cancel at (x, y) in display pixels
  *   kind 4        key: x = Android key code, y = 1 down / 0 up
+ *   kind 5        the viewer is on the phone's screen (again): wake up
  * One touch pointer for now (pointer is ignored).
+ *
+ * It also keeps Android awake (Awake below).
  *
  *   app_process -cp napexd.jar / nmode.NInput
  */
@@ -39,6 +45,9 @@ public final class NInput {
     Class<?> global = Class.forName("android.hardware.input.InputManagerGlobal");
     sManager = global.getMethod("getInstance").invoke(null);
     sInject = global.getMethod("injectInputEvent", InputEvent.class, int.class);
+    Thread awake = new Thread(Awake::keep, "ninput-awake");
+    awake.setDaemon(true);
+    awake.start();
     LocalServerSocket server = new LocalServerSocket("ninput");
     System.err.println("ninput: listening");
     while (true) {
@@ -54,6 +63,7 @@ public final class NInput {
 
   private static void serve(LocalSocket s) {
     long downTime = 0;
+    boolean waking = false;  // this touch only wakes the screen
     byte[] rec = new byte[16];
     try (LocalSocket sock = s) {
       DataInputStream in = new DataInputStream(sock.getInputStream());
@@ -61,7 +71,11 @@ public final class NInput {
         in.readFully(rec);
         int kind = le(rec, 0), x = le(rec, 8), y = le(rec, 12);
         long now = SystemClock.uptimeMillis();
-        if (kind <= 3) {
+        if (kind == 0) waking = Awake.wake("touch");
+        if (kind <= 3 && waking) continue;
+        if (kind == 5) {
+          Awake.wake("viewer");
+        } else if (kind <= 3) {
           int action = kind == 0 ? MotionEvent.ACTION_DOWN : kind == 1 ? MotionEvent.ACTION_UP
               : kind == 2 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_CANCEL;
           if (kind == 0) downTime = now;
@@ -90,6 +104,74 @@ public final class NInput {
       // the viewer went away
     } catch (Exception e) {
       System.err.println("ninput: " + e);
+    }
+  }
+
+  /**
+   * Android's own screen timeout must not run here: the phone has one, and
+   * Android asleep is a black picture that nothing woke (injected touches
+   * don't). On the charger it stayed on by itself; on battery it went black
+   * after a minute without a touch, such as in the phone's background.
+   * So: a screen wake lock for good, and a wake-up for the ways past it
+   * (its power menu, an app with the right to).
+   */
+  private static final class Awake {
+    private static final int SCREEN_BRIGHT_WAKE_LOCK = 0x0a;
+    private static final int WAKE_REASON_APPLICATION = 2;
+    private static final IBinder sLock = new Binder();
+    private static volatile Object sPower;
+
+    static void keep() {
+      IBinder held = null;
+      while (true) {
+        try {
+          // again when system_server has started again
+          IBinder b = held != null && held.isBinderAlive() ? held : ServiceManager.checkService("power");
+          if (b != null && b != held) {
+            Object pm = Class.forName("android.os.IPowerManager$Stub")
+                .getMethod("asInterface", IBinder.class).invoke(null, b);
+            // (lock, flags, tag, package, WorkSource, history tag, display, callback)
+            call(pm, "acquireWakeLock", sLock, SCREEN_BRIGHT_WAKE_LOCK, "ninput", "android",
+                null, null, -1, null);
+            sPower = pm;
+            held = b;
+            wake("start");
+            Log.i("ninput", "screen kept on");
+          }
+        } catch (Exception e) {
+          Log.e("ninput", "wake lock: " + why(e));
+        }
+        SystemClock.sleep(5000);
+      }
+    }
+
+    /** Whether the screen was off (it comes on now). */
+    static boolean wake(String why) {
+      Object pm = sPower;
+      if (pm == null) return false;
+      try {
+        if ((Boolean) call(pm, "isInteractive")) return false;
+        call(pm, "wakeUp", SystemClock.uptimeMillis(), WAKE_REASON_APPLICATION, "ninput:" + why, "android");
+        Log.i("ninput", "woken (" + why + ")");
+        return true;
+      } catch (Exception e) {
+        Log.e("ninput", "wake: " + why(e));
+        return false;
+      }
+    }
+
+    private static Object call(Object o, String name, Object... args) throws Exception {
+      for (Method m : o.getClass().getMethods()) {
+        if (m.getName().equals(name) && m.getParameterCount() == args.length) {
+          m.setAccessible(true);
+          return m.invoke(o, args);
+        }
+      }
+      throw new NoSuchMethodException(name + "/" + args.length);
+    }
+
+    private static Throwable why(Exception e) {
+      return e.getCause() != null ? e.getCause() : e;
     }
   }
 

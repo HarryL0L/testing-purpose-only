@@ -232,7 +232,9 @@ class Viewer {
   int64_t NextVsync(int64_t after, int64_t period) {
     int64_t v = vsync_, p = period_;
     if (v <= 0 || p <= 0 || Now() - v > 500000000LL || after < v) return 0;
-    int64_t step = (period + p / 2) / p * p;
+    // The phone's screen may run slower than ours (its own 60 Hz at our 120):
+    // then every second or so of our vsyncs is one of its.
+    int64_t step = p > period ? p / ((p + period / 2) / period) : (period + p / 2) / p * p;
     if (step <= 0 || llabs(step - period) > period / 50) return 0;
     return v + ((after - v) / step + 1) * step;
   }
