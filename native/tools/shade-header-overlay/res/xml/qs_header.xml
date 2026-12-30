@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SystemUI's own (Quick Settings fully open), but the clock and the date
-     start at begin_guide, which SystemUI keeps clear of a cutout in the corner,
-     as the notification shade's header does, instead of the screen's edge.
-     The clock is in the middle of the status bar's height, level with the camera,
-     and not a row below; carrier_group's height places the date under it.
+<!-- SystemUI's own (Quick Settings fully open) for a camera in the corner. The
+     icons stay in the status bar's row, level with the camera, exactly where
+     they are in the half open shade; the big clock starts below that row, so it
+     can't touch the camera, with the date right under it, both in line with the
+     tiles' edge.
      Link with the image's framework-res.apk, not the SDK's android.jar: the ids
      of private resources (status_bar_height) differ. -->
 <ConstraintSet xmlns:android="http://schemas.android.com/apk/res/android"
@@ -22,9 +22,9 @@
         android:id="@id/clock">
         <Layout
             android:layout_width="wrap_content"
-            android:layout_height="@*android:dimen/status_bar_height"
-            app:layout_constraintStart_toStartOf="@id/begin_guide"
-            app:layout_constraintTop_toTopOf="parent" />
+            android:layout_height="48dp"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/privacy_container" />
         <Transform
             android:scaleX="2.57"
             android:scaleY="2.57" />
@@ -34,18 +34,19 @@
         <Layout
             android:layout_width="wrap_content"
             android:layout_height="24sp"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toStartOf="@id/begin_guide"
-            app:layout_constraintTop_toBottomOf="@id/carrier_group" />
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/clock" />
     </Constraint>
     <Constraint
         android:id="@id/carrier_group">
         <Layout
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="24sp"
+            app:layout_constraintBottom_toBottomOf="@id/date"
             app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="@id/clock"
-            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintHorizontal_bias="1"
+            app:layout_constraintStart_toEndOf="@id/date"
+            app:layout_constraintTop_toTopOf="@id/date"
             app:layout_constraintWidth_default="wrap"
             app:layout_constraintWidth_min="48dp" />
         <PropertySet
@@ -54,12 +55,10 @@
     <Constraint
         android:id="@id/shade_header_system_icons">
         <Layout
-            android:layout_width="0dp"
-            android:layout_height="24sp"
-            app:layout_constraintBottom_toBottomOf="@id/date"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toEndOf="@id/date"
-            app:layout_constraintTop_toTopOf="@id/date"
-            app:layout_constraintWidth_default="wrap" />
+            android:layout_width="wrap_content"
+            android:layout_height="@*android:dimen/status_bar_height"
+            app:layout_constraintEnd_toEndOf="@id/end_guide"
+            app:layout_constraintHorizontal_bias="1"
+            app:layout_constraintTop_toTopOf="parent" />
     </Constraint>
 </ConstraintSet>

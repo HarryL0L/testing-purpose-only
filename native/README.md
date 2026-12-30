@@ -245,3 +245,8 @@ config/native-unavailable-features.xml no longer drops the Wi-Fi feature; the
 app installs it from assets/features.xml (a copy).
 The shade's clock is in the middle of the real status bar's height, level with
 the camera, half open and fully open (it was laid out for the stock 24dp).
+
+v0.61: fully open Quick Settings has its icons level with the camera, as half
+open, and the big clock and the date below the camera (tools/shade-header-overlay).
+Settings' "Connected devices" no longer crashes without Bluetooth
+(SettingsPatch).

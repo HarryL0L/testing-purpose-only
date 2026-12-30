@@ -17,13 +17,16 @@ import java.util.zip.CRC32;
  * "Wi-Fi scan throttling" and "Wi-Fi verbose logging" (WifiScanThrottling-,
  * WifiVerboseLoggingPreferenceController) call WifiManager without checking
  * that there is one. These calls are taken out of the image's Settings.apk:
- * the first shows as on, the second as off, and neither does anything. The dex
+ * the first shows as on, the second as off, and neither does anything.
+ * "Connected devices" crashes without Bluetooth: BluetoothUtils asks a null
+ * BluetoothAdapter whether it can share audio, and two parts of the page
+ * whether it is on. They are told no. The dex
  * files are stored uncompressed and the image has no compiled copy of them.
  */
 final class SettingsPatch {
     private static final String APK = "root/system_ext/priv-app/Settings/Settings.apk";
-    // {code as in the image, the same length without the call}
-    private static final String[][] CODE = {
+    // {code as in the image, the same length without the call}; one dex file each
+    private static final String[][] WIFI = {
         // scan throttling
         // updateState: v0 = mWifiManager.isScanThrottleEnabled() -> v0 = true
         {"6e10f50800000a00", "1210000000000000"},
@@ -36,6 +39,16 @@ final class SettingsPatch {
         {"12016e20ff0810005422e568", "12010000000000005422e568"},
         {"54008e446e20ff08100012100f00", "54008e4400000000000012100f00"},
     };
+    private static final String[][] BLUETOOTH = {
+        // isAudioSharingSupported: getDefaultAdapter()... -> return false
+        {"7100060300000c0012017100fc0d0000", "12000f000000000012017100fc0d0000"},
+    };
+    private static final String[][] BLUETOOTH_PAGE = {
+        // SavedBluetoothDeviceUpdater.forceUpdate: v0 = mBluetoothAdapter.isEnabled() -> v0 = false
+        {"544019376e10080300000a0038003200", "54401937120000000000000038003200"},
+        // DiscoverableFooterPreferenceController.onStart: getState() -> STATE_OFF
+        {"5440ce376e10040300000a007020e7680400", "5440ce3713000a00000000007020e7680400"},
+    };
 
     /** Before Android 17 starts; does nothing once done, or with another Settings. */
     static void apply(String dir) {
@@ -44,10 +57,10 @@ final class SettingsPatch {
             if (!apk.isFile()) return;
             if (stamp.isFile() && id(apk).equals(new String(Files.readAllBytes(stamp.toPath())))) return;
             Files.copy(apk.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            if (patch(tmp)) {
+            if (patch(tmp, WIFI) | patch(tmp, BLUETOOTH) | patch(tmp, BLUETOOTH_PAGE)) {
                 tmp.setReadable(true, false);
                 if (!tmp.renameTo(apk)) throw new IOException("can't replace " + apk);
-                android.util.Log.i("a17", "Settings: developer options patched");
+                android.util.Log.i("a17", "Settings: patched");
                 recompile(dir);
             }
             Files.write(stamp.toPath(), id(apk).getBytes());
@@ -67,11 +80,11 @@ final class SettingsPatch {
     }
 
     private static String id(File f) {
-        return "1 " + f.length() + " " + f.lastModified();
+        return "2 " + f.length() + " " + f.lastModified();
     }
 
-    /** The dex that has all of CODE, each once: patched, with its checksums. */
-    static boolean patch(File f) throws Exception {
+    /** The dex that has all of code, each once: patched, with its checksums. */
+    static boolean patch(File f, String[][] code) throws Exception {
         try (RandomAccessFile z = new RandomAccessFile(f, "rw")) {
             byte[] tail = new byte[(int) Math.min(z.length(), 65557)];
             z.seek(z.length() - tail.length);
@@ -99,7 +112,7 @@ final class SettingsPatch {
                     byte[] dex = new byte[d.getInt(off + 24)];
                     z.seek(data);
                     z.readFully(dex);
-                    if (patch(dex)) {
+                    if (patch(dex, code)) {
                         z.seek(data);
                         z.write(dex);
                         CRC32 crc = new CRC32();
@@ -121,15 +134,15 @@ final class SettingsPatch {
         return false;
     }
 
-    private static boolean patch(byte[] dex) throws Exception {
-        int[] at = new int[CODE.length];
-        for (int i = 0; i < CODE.length; i++) {
-            byte[] from = hex(CODE[i][0]);
+    private static boolean patch(byte[] dex, String[][] code) throws Exception {
+        int[] at = new int[code.length];
+        for (int i = 0; i < code.length; i++) {
+            byte[] from = hex(code[i][0]);
             at[i] = find(dex, from, 0);
             if (at[i] < 0 || find(dex, from, at[i] + 2) >= 0) return false;
         }
-        for (int i = 0; i < CODE.length; i++) {
-            byte[] to = hex(CODE[i][1]);
+        for (int i = 0; i < code.length; i++) {
+            byte[] to = hex(code[i][1]);
             System.arraycopy(to, 0, dex, at[i], to.length);
         }
         MessageDigest sha = MessageDigest.getInstance("SHA-1");
