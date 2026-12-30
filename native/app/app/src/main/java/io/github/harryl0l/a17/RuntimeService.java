@@ -108,6 +108,8 @@ public final class RuntimeService extends Service {
             {"nalloc", "root/vendor/bin/nalloc"},
             // themed (Material You) icons in Wallpaper & style (tools/themed-icons-overlay)
             {"themedicons.apk", "root/product/overlay/A17ThemedIcons/A17ThemedIcons.apk"},
+            // and that page's sample of them (tools/camera-icon-overlay)
+            {"cameraicon.apk", "root/product/overlay/A17CameraIcon/A17CameraIcon.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this

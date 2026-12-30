@@ -223,3 +223,7 @@ lists why the phone ended the app before.
 120 Hz on phones whose screen can (native.display.fps; the app asks the phone
 for that mode once Android 17 is up). The Log screen has a switch, for the next
 start.
+
+v0.58: the "Minimal" sample in Wallpaper & style's Icons page was a black
+square: it draws the monochrome layer of Camera's icon, which this Camera
+lacks. An overlay (tools/camera-icon-overlay) adds one.
