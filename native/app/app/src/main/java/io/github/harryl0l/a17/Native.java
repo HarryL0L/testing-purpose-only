@@ -9,6 +9,8 @@ final class Native {
     // Display: draws ncomposer's frames (socket @ndisplay) into the surface.
     static native void viewerStart(Surface surface);
     static native void viewerStop();
+    /** Frames to the phone's screen as they are (zerocopy.h), or drawn again by the viewer. */
+    static native void zeroCopy(boolean on);
     /** Android's display size once the viewer is connected: {width, height}, or null. */
     static native int[] displaySize();
 

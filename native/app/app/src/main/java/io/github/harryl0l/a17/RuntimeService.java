@@ -104,9 +104,8 @@ public final class RuntimeService extends Service {
             // the driver asks libui for a buffer's layout, else it refuses
             // SurfaceFlinger's buffers (native/gfx/libui.cpp)
             {"libui.so", "root/apex/com.google.cf.vulkan/lib64/libui.so"},
-            // a one-off check: can that driver draw into the phone's own
-            // screen buffers (app/.../cpp/zcprobe.h runs it)
-            {"nzcprobe", "root/data/local/tmp/nzcprobe"},
+            // the graphics allocator (screen buffers from the phone's own)
+            {"nalloc", "root/vendor/bin/nalloc"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
@@ -379,6 +378,9 @@ public final class RuntimeService extends Service {
         // now and then, and each such one was dropped. With 30 ms the app
         // starts earlier and a slow frame still makes it, for one frame more
         // between touch and picture. SurfaceFlinger's own part stays.
+        // Four screen buffers instead of three: with zero copy the phone holds
+        // two (the one on its screen and the next), and one is on its way.
+        props.add("ro.surface_flinger.max_frame_buffer_acquired_buffers=4");
         props.add("debug.sf.use_phase_offsets_as_durations=1");
         for (String when : new String[] {"late", "early", "earlyGl"}) {
             props.add("debug.sf." + when + ".app.duration=30000000");
@@ -405,6 +407,7 @@ public final class RuntimeService extends Service {
                     android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show());
             return;
         }
+        Native.zeroCopy(LogActivity.zeroCopy(this));
         Native.start(dir, props.toArray(new String[0]));
         if (!watching) {
             watching = true;

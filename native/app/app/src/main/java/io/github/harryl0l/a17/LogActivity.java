@@ -38,6 +38,15 @@ public final class LogActivity extends Activity {
         bar.addView(filter);
         bar.addView(refresh);
         bar.addView(share);
+        Button zero = new Button(this);
+        zero.setText(zeroCopy(this) ? "Zero copy: on" : "Zero copy: off");
+        zero.setOnClickListener(v -> {
+            boolean on = !zeroCopy(this);
+            getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean("zero_copy", on).apply();
+            Native.zeroCopy(on);
+            zero.setText(on ? "Zero copy: on" : "Zero copy: off");
+        });
+        bar.addView(zero);
         root.addView(bar);
         text = new TextView(this);
         text.setTextColor(Color.rgb(220, 220, 220));
@@ -58,6 +67,11 @@ public final class LogActivity extends Activity {
         refresh.setOnClickListener(v -> load());
         share.setOnClickListener(v -> share());
         load();
+    }
+
+    /** The switch: the picture straight to the phone's screen, if it can. */
+    static boolean zeroCopy(android.content.Context c) {
+        return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("zero_copy", true);
     }
 
     private String collect(int bytes) {
@@ -165,10 +179,14 @@ public final class LogActivity extends Activity {
         for (String l : LogTail.lines(new File(root, "data/local/tmp/viewer.log"), 3072)) {
             sb.append(l).append('\n');
         }
-        sb.append("== zero-copy probe\n");
-        for (String l : LogTail.lines(new File(root, "data/local/tmp/zcprobe.log"), 8192)) {
-            sb.append(l).append('\n');
+        sb.append("== zero copy: ").append(zeroCopy(this) ? "on" : "off").append('\n');
+        for (String l : LogTail.lines(LogTail.file(this), 16 << 20)) {
+            if (l.contains("nalloc") && l.contains("screen buffer")) sb.append(l).append('\n');
         }
+        android.view.Display d = getWindowManager().getDefaultDisplay();
+        sb.append("== the phone's screen: now ").append(d.getRefreshRate()).append(" Hz; has");
+        for (android.view.Display.Mode m : d.getSupportedModes()) sb.append(' ').append(m);
+        sb.append('\n');
         sb.append("== frame rate\n");
         List<String> fr = new java.util.ArrayList<>();
         for (String l : LogTail.lines(LogTail.file(this), 16 << 20)) {

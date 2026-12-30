@@ -197,3 +197,11 @@ screen buffers, without the viewer's redraw). Once, while Android 17 starts:
 which of the phone's buffers have plain rows, whether PanVK can draw into one
 (gfx/nzcprobe.c), and whether the phone shows them as they are, at what rate,
 and at 120 Hz if asked (app/.../cpp/zcprobe.h). Log screen: "zero-copy probe".
+On the realme X7 Max all of it works, except that the screen stays at 60 Hz.
+
+v0.55: zero copy. SurfaceFlinger's four screen buffers come from the phone's own
+allocator (nalloc asks the app for them, socket @nscreen), and each finished
+frame is handed to the phone's SurfaceFlinger as it is, without the viewer's
+redraw (app/.../cpp/zerocopy.h; the probe is gone). Whatever can't go that way
+is drawn as before. ncomposer's vsync follows the phone's. The Log screen has a
+switch ("Zero copy"), which also works while Android 17 runs.

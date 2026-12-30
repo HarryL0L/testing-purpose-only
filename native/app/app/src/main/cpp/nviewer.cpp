@@ -51,7 +51,7 @@
 
 #include "clockfloor.h"
 #include "nviewer.h"
-#include "zcprobe.h"
+#include "zerocopy.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "nviewer", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "nviewer", __VA_ARGS__)
@@ -125,6 +125,7 @@ int64_t NowNs() {
 
 struct Smoothness {
   std::vector<float> gaps, gpu, draw;  // ms
+  zerocopy::Screen* screen = nullptr;  // its part of each line, if any
   int64_t last = 0, since = 0;
 
   // A frame arrived at t0, Android 17's GPU was done with it at t1, and it
@@ -151,18 +152,20 @@ struct Smoothness {
   }
 
   void Write() {
+    std::string shown = screen ? screen->Stats() : "";
     if (gaps.size() < 10) return;  // nothing moved
     double sum = 0;
     for (float g : gaps) sum += g;
     time_t now = time(nullptr);
     struct tm tm;
     localtime_r(&now, &tm);
-    char l[256];
+    char l[640];
     snprintf(l, sizeof(l),
              "%02d:%02d:%02d moving %.1f fps; frame gap median %.0f ms, slowest 5%% %.0f ms; "
-             "wait for Android's GPU median %.1f, slowest 5%% %.1f ms; own drawing %.1f, %.1f ms\n",
+             "wait for Android's GPU median %.1f, slowest 5%% %.1f ms; own drawing %.1f, %.1f ms%s\n",
              tm.tm_hour, tm.tm_min, tm.tm_sec, gaps.size() * 1000 / sum, At(gaps, .5f),
-             At(gaps, .95f), At(gpu, .5f), At(gpu, .95f), At(draw, .5f), At(draw, .95f));
+             At(gaps, .95f), At(gpu, .5f), At(gpu, .95f), At(draw, .5f), At(draw, .95f),
+             shown.c_str());
     std::lock_guard<std::mutex> g(g_log_mu);
     if (g_view_log.empty()) return;
     struct stat st;
@@ -174,28 +177,8 @@ struct Smoothness {
   }
 };
 
-std::string g_dir;  // Android 17's, once it is started (g_log_mu)
-
-// While Android 17 starts and has nothing to show yet: whether its frames
-// could go to the screen without this file's redrawing (zcprobe.h).
-void MaybeProbe(ANativeWindow* win) {
-  std::string dir;
-  for (int i = 0; i < 50 && g_view_run && dir.empty(); i++) {
-    int s = ConnectAbstract(NVIEWER_SOCKET, SOCK_SEQPACKET);
-    if (s >= 0) {  // it runs already
-      close(s);
-      return;
-    }
-    usleep(100000);
-    std::lock_guard<std::mutex> g(g_log_mu);
-    dir = g_dir;
-  }
-  if (!dir.empty() && g_view_run) zcprobe::Run(win, dir, g_view_run);
-}
-
 void ViewerLoop(ANativeWindow* win) {
   clockfloor::Apply();
-  MaybeProbe(win);
   EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   eglInitialize(dpy, nullptr, nullptr);
   const EGLint cfg_attrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE,
@@ -231,6 +214,11 @@ void ViewerLoop(ANativeWindow* win) {
 
   std::map<uint64_t, Buffer> bufs;
   Smoothness smooth;
+  std::shared_ptr<zerocopy::Screen> screen = zerocopy::Screen::Make(win);
+  if (!screen) LOGE("no surface for zero copy");
+  smooth.screen = screen.get();
+  bool backdrop = false;
+  std::thread vsync([] { zerocopy::FollowVsync(g_view_run); });
   int sock = -1;
   while (g_view_run) {
     if (sock < 0) {
@@ -249,9 +237,17 @@ void ViewerLoop(ANativeWindow* win) {
       g_disp_w = h.width;
       g_disp_h = h.height;
       LOG("connected: display %ux%u", h.width, h.height);
+      if (screen) screen->SetSocket(sock);
     }
     struct pollfd p = {sock, POLLIN, 0};
-    if (poll(&p, 1, 200) <= 0) continue;
+    int ready = poll(&p, 1, 200);
+    if (screen && screen->Stuck()) {  // draw instead, until the next surface
+      LOGE("zero copy: the phone doesn't answer");
+      smooth.screen = nullptr;
+      screen->Remove();
+      screen.reset();
+    }
+    if (ready <= 0) continue;
     nviewer_frame f;
     struct iovec iov = {&f, sizeof(f)};
     alignas(struct cmsghdr) char control[CMSG_SPACE(2 * sizeof(int))];
@@ -262,6 +258,7 @@ void ViewerLoop(ANativeWindow* win) {
     msg.msg_controllen = sizeof(control);
     ssize_t n = recvmsg(sock, &msg, MSG_CMSG_CLOEXEC);
     if (n <= 0) {  // the composer went away (Android stopped): start over
+      if (screen) screen->SetSocket(-1);
       close(sock);
       sock = -1;
       for (auto& [id, b] : bufs) {
@@ -293,14 +290,36 @@ void ViewerLoop(ANativeWindow* win) {
       b.fd = fds[k++];
     }
     if ((f.has_fd & NVIEWER_FD_FENCE) && k < nfds) fence = fds[k++];
-    if (fence >= 0) {  // Android's GPU is done drawing the frame
+    AHardwareBuffer* ahb = screen && zerocopy::g_on ? zerocopy::Find(f.buffer_id) : nullptr;
+    bool pass = ahb && fence >= 0 && zerocopy::IsFence(fence);
+    if (fence >= 0 && !pass) {  // Android's GPU is done drawing the frame
       struct pollfd fp = {fence, POLLIN, 0};
       while (poll(&fp, 1, 1000) < 0 && errno == EINTR) {
       }
       close(fence);
+      fence = -1;
+    }
+    int64_t t1 = NowNs();
+    // Scaled to fit, centred (the touch mapping in MainActivity matches).
+    EGLint sw = 0, sh = 0;
+    eglQuerySurface(dpy, surf, EGL_WIDTH, &sw);
+    eglQuerySurface(dpy, surf, EGL_HEIGHT, &sh);
+    float scale = std::min((float)sw / f.width, (float)sh / f.height);
+    if (ahb) {
+      if (!backdrop) {  // the app's own surface, below: black around the picture
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        eglSwapBuffers(dpy, surf);
+        backdrop = true;
+      }
+      int dw = (int)lroundf(f.width * scale), dh = (int)lroundf(f.height * scale);
+      ARect dst = {(sw - dw) / 2, (sh - dh) / 2, (sw - dw) / 2 + dw, (sh - dh) / 2 + dh};
+      screen->Show(ahb, f.frame, f.width, f.height, dst, fence);
+      AHardwareBuffer_release(ahb);
+      smooth.Frame(t0, t1, NowNs());
+      continue;
     }
     if (b.fd < 0) continue;
-    int64_t t1 = NowNs();
     if (!b.tex) {
       glGenTextures(1, &b.tex);
       glBindTexture(GL_TEXTURE_2D, b.tex);
@@ -332,11 +351,6 @@ void ViewerLoop(ANativeWindow* win) {
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, f.stride, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                    b.map);
     }
-    // Scaled to fit, centred (the touch mapping in MainActivity matches).
-    EGLint sw = 0, sh = 0;
-    eglQuerySurface(dpy, surf, EGL_WIDTH, &sw);
-    eglQuerySurface(dpy, surf, EGL_HEIGHT, &sh);
-    float scale = std::min((float)sw / f.width, (float)sh / f.height);
     float hw = f.width * scale / sw, hh = f.height * scale / sh;  // half extents in NDC
     float umax = b.map ? (float)f.width / f.stride : 1.0f;
     const GLfloat verts[] = {-hw, -hh, 0, 1, hw, -hh, umax, 1, -hw, hh, 0, 0, hw, hh, umax, 0};
@@ -349,11 +363,13 @@ void ViewerLoop(ANativeWindow* win) {
     glEnableVertexAttribArray(1);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glFinish();  // done reading the buffer: SurfaceFlinger may draw into it again
-    nviewer_ack a = {NVIEWER_ACK, f.frame};
-    send(sock, &a, sizeof(a), MSG_NOSIGNAL);
+    zerocopy::SendAck(sock, f.frame);
     eglSwapBuffers(dpy, surf);
+    if (screen) screen->Hide();
     smooth.Frame(t0, t1, NowNs());
   }
+  if (screen) screen->Remove();
+  vsync.join();
   if (sock >= 0) close(sock);
   for (auto& [id, b] : bufs) {
     if (b.image != EGL_NO_IMAGE_KHR) destroy_image(dpy, b.image);
@@ -487,6 +503,8 @@ void Supervise(std::string dir, std::vector<std::string> props) {
     fprintf(f, "app: BPF filesystem cleared%s\n", failed ? " (with errors)" : "");
     fclose(f);
   }
+  static std::once_flag screen_buffers;
+  std::call_once(screen_buffers, [] { std::thread(zerocopy::Serve).detach(); });
   if (!g_naudio.exchange(true)) {
     std::string root = dir + "/root";
     std::thread([root] {
@@ -778,6 +796,8 @@ JNI(void, viewerStop)(JNIEnv*, jclass) {
   if (g_view_thread.joinable()) g_view_thread.join();
 }
 
+JNI(void, zeroCopy)(JNIEnv*, jclass, jboolean on) { zerocopy::g_on = on; }
+
 JNI(jintArray, displaySize)(JNIEnv* env, jclass) {
   std::lock_guard<std::mutex> g(g_size_mu);
   if (g_disp_w <= 0) return nullptr;
@@ -806,10 +826,6 @@ JNI(jboolean, start)(JNIEnv* env, jclass, jstring jdir, jobjectArray jprops) {
     g_view_log = dir + "/root/data/local/tmp/viewer.log";
   }
   StopAll(dir);  // leftovers of an earlier run
-  {
-    std::lock_guard<std::mutex> g(g_log_mu);
-    g_dir = dir;
-  }
   std::thread(Supervise, dir, props).detach();
   return JNI_TRUE;
 }

@@ -2,7 +2,8 @@
  * nalloc: android.hardware.graphics.allocator.IAllocator/default (V2) of
  * native mode. Every buffer is one fd (see nmem.h): a dma-buf from the
  * phone's ION system heap, which the GPU (Mali kbase, PanVK) can import, or
- * a memfd where there's no ION (a computer). The mapper half is
+ * a memfd where there's no ION (a computer). SurfaceFlinger's screen buffers
+ * come from the app if it gives them (nviewer.h). The mapper half is
  * mapper.native.so.
  */
 #include <aidl/android/hardware/graphics/allocator/AllocationError.h>
@@ -15,7 +16,9 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/system_properties.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -23,6 +26,7 @@
 
 #include "nmem.h"
 #include "nmem_format.h"
+#include "nviewer.h"
 
 using aidl::android::hardware::common::NativeHandle;
 using aidl::android::hardware::graphics::allocator::AllocationError;
@@ -156,13 +160,49 @@ int IonAlloc(uint64_t size) {
   return share.fd;
 }
 
+// A screen buffer of the phone's own allocator, from the app; or -1.
+int ScreenAlloc(const nscreen_request& r) {
+  int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+  if (s < 0) return -1;
+  struct sockaddr_un addr = {};
+  addr.sun_family = AF_UNIX;
+  memcpy(addr.sun_path + 1, NSCREEN_SOCKET, strlen(NSCREEN_SOCKET));  // abstract
+  socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + strlen(NSCREEN_SOCKET);
+  struct timeval tv = {2, 0};
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  int fd = -1;
+  uint32_t reply = 0;
+  struct iovec iov = {&reply, sizeof(reply)};
+  alignas(struct cmsghdr) char control[CMSG_SPACE(sizeof(int))];
+  struct msghdr m = {};
+  m.msg_iov = &iov;
+  m.msg_iovlen = 1;
+  m.msg_control = control;
+  m.msg_controllen = sizeof(control);
+  if (connect(s, reinterpret_cast<struct sockaddr*>(&addr), len) == 0 &&
+      send(s, &r, sizeof(r), MSG_NOSIGNAL) == static_cast<ssize_t>(sizeof(r)) &&
+      recvmsg(s, &m, MSG_CMSG_CLOEXEC) == static_cast<ssize_t>(sizeof(reply))) {
+    struct cmsghdr* c = CMSG_FIRSTHDR(&m);
+    if (reply == NSCREEN_MAGIC && c && c->cmsg_type == SCM_RIGHTS) memcpy(&fd, CMSG_DATA(c), sizeof(fd));
+  }
+  close(s);
+  __android_log_print(ANDROID_LOG_INFO, "nalloc", "screen buffer %ux%llu: %s", r.width,
+                      (unsigned long long)(r.bytes / (r.stride * 4)), fd >= 0 ? "the phone's" : "our own");
+  return fd;
+}
+
 bool Allocate(const BufferDescriptorInfo& d, const nmem::Layout& l, NativeHandle* out) {
   uint64_t usage = static_cast<uint64_t>(d.usage);
   uint64_t reserved = d.reservedSize > 0 ? static_cast<uint64_t>(d.reservedSize) : 0;
   char name[129] = {};
   memcpy(name, d.name.data(), 128);
   uint64_t total = l.size + NMEM_META_SIZE + reserved;
-  int fd = IonAlloc(total);
+  uint64_t id = (static_cast<uint64_t>(getpid()) << 40) | g_next_id++;
+  int fd = -1;
+  if ((usage & (1u << 12)) /* COMPOSER_CLIENT_TARGET */ && l.format == nmem::RGBA_8888 &&
+      d.layerCount <= 1)
+    fd = ScreenAlloc({NSCREEN_MAGIC, static_cast<uint32_t>(d.width), 1, l.stride, total, id});
+  if (fd < 0) fd = IonAlloc(total);
   if (fd < 0) {
     fd = memfd_create(name[0] ? name : "nmem", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0) {
@@ -196,7 +236,6 @@ bool Allocate(const BufferDescriptorInfo& d, const nmem::Layout& l, NativeHandle
   }
   memcpy(static_cast<uint8_t*>(p) + (l.size - map_off), &meta, sizeof(meta));
   munmap(p, map_len);
-  uint64_t id = (static_cast<uint64_t>(getpid()) << 40) | g_next_id++;
   nmem_ints h{};
   h.magic = NMEM_MAGIC;
   h.width = d.width;

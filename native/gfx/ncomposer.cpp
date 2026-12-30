@@ -193,13 +193,23 @@ class Viewer {
       DropLocked();
       return false;
     }
-    // Wait for the viewer to be done with the previous frame, not this one:
-    // SurfaceFlinger draws into the previous buffer next, while the viewer
-    // draws this one. Waiting for this frame cost a whole vsync of the
-    // phone's display per frame (30 fps).
-    uint32_t want = frame - 1;
+    // Wait for the viewer to be done with the buffer SurfaceFlinger draws into
+    // next, not with this one (that cost a whole vsync of the phone's display
+    // per frame: 30 fps). Its queue hands out the longest unused one.
+    shown_[id] = frame;
+    uint32_t want = 0;
+    for (auto it = shown_.begin(); it != shown_.end();) {
+      if (frame - it->second > 32) {  // gone (SurfaceFlinger restarted)
+        it = shown_.erase(it);
+        continue;
+      }
+      if (it->first != id && (want == 0 || (int32_t)(it->second - want) < 0)) want = it->second;
+      ++it;
+    }
+    if (want == 0) return true;
     struct pollfd p = {fd_, POLLIN, 0};
-    while ((int32_t)(acked_ - want) < 0 && poll(&p, 1, 100) > 0) {
+    // Also takes what is there already: the newest vsync comes with it
+    while (poll(&p, 1, (int32_t)(acked_ - want) < 0 ? 100 : 0) > 0) {
       nviewer_ack a;
       ssize_t n = recv(fd_, &a, sizeof(a), MSG_DONTWAIT);
       if (n <= 0) {
@@ -207,9 +217,24 @@ class Viewer {
         DropLocked();
         return false;
       }
-      if (n == sizeof(a) && a.magic == NVIEWER_ACK && (int32_t)(a.frame - acked_) > 0) acked_ = a.frame;
+      if (n != sizeof(a) || a.magic != NVIEWER_ACK) continue;
+      if ((int32_t)(a.frame - acked_) > 0) acked_ = a.frame;
+      if (a.vsync > 0) {
+        vsync_ = a.vsync;
+        period_ = a.period;
+      }
     }
     return true;
+  }
+
+  // The first vsync of the phone after `after`, for a display of `period`; 0
+  // if it isn't known, is too old, or the phone's rate doesn't fit (90 Hz).
+  int64_t NextVsync(int64_t after, int64_t period) {
+    int64_t v = vsync_, p = period_;
+    if (v <= 0 || p <= 0 || Now() - v > 500000000LL || after < v) return 0;
+    int64_t step = (period + p / 2) / p * p;
+    if (step <= 0 || llabs(step - period) > period / 50) return 0;
+    return v + ((after - v) / step + 1) * step;
   }
 
  private:
@@ -236,6 +261,7 @@ class Viewer {
         DropLocked();
         fd_ = c;
         acked_ = 0;
+        shown_.clear();
         LOG("viewer connected");
       }
       // The app comes back from the background with a new surface: until
@@ -256,6 +282,8 @@ class Viewer {
   std::mutex mu_;
   int fd_ = -1;
   uint32_t acked_ = 0;     // the newest frame the viewer is done with
+  std::map<uint64_t, uint32_t> shown_;  // each buffer's last frame
+  std::atomic<int64_t> vsync_{0}, period_{0};  // the phone's
   std::set<uint64_t> sent_;  // buffers whose fd this viewer has
   nviewer_hello hello_ = {};
   std::function<void()> on_connect_;
@@ -273,6 +301,7 @@ class Display {
   }
 
   int32_t width, height, dpi, fps, period;
+  int64_t NextVsync(int64_t after) { return viewer_.NextVsync(after, period); }
 
   // Hands the client target to the viewer, or copies it into the frame file.
   // fence: the client target's acquire fence (owned by the caller, or -1)
@@ -701,6 +730,8 @@ class Client : public BnComposerClient {
       next += display_.period;
       int64_t now = Now();
       if (next < now) next = now + display_.period - (now - next) % display_.period;
+      // In step with the phone's (the one nearest to ours)
+      if (int64_t v = display_.NextVsync(next - display_.period / 2)) next = v;
       auto cb = callback_;
       int32_t period = display_.period;
       g.unlock();
