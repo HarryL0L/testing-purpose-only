@@ -291,3 +291,7 @@ with ten keys a row and a number pad with the calculator signs, a row of tools
 (emoji, paste, settings) where word suggestions go, no "Suggest contact names?"
 notice, the navigation bar in the keyboard's colour, and icons that follow a
 switch between light and dark at once.
+
+v0.69: the keyboard has a clipboard history: its clipboard button opens a page
+with the texts copied lately, to paste, pin or delete. Texts that aren't pinned
+go away after an hour, and texts marked as sensitive are never kept.

@@ -9,7 +9,7 @@ android {
         applicationId 'com.android.inputmethod.latin'
         minSdk 31
         targetSdk 30  // as in the image
-        versionCode 31
+        versionCode 32
         versionName '17'
     }
     signingConfigs {

@@ -20,7 +20,7 @@ index b491c8c..c6d33f9 100644
          case CODE_ENTER: return "enter";
          case CODE_SPACE: return "space";
 diff --git a/java/AndroidManifest.xml b/java/AndroidManifest.xml
-index 633c68b..8f34703 100644
+index 633c68b..b47467f 100644
 --- a/java/AndroidManifest.xml
 +++ b/java/AndroidManifest.xml
 @@ -16,8 +16,8 @@
@@ -30,12 +30,165 @@ index 633c68b..8f34703 100644
 -     package="com.android.inputmethod.latin"
 -     android:versionCode="30">
 +
-+     android:versionCode="31">
++     android:versionCode="32">
  
      <uses-sdk android:minSdkVersion="21"
           android:targetSdkVersion="30"/>
+diff --git a/java/res/layout/clipboard_card.xml b/java/res/layout/clipboard_card.xml
+new file mode 100644
+index 0000000..5611482
+--- /dev/null
++++ b/java/res/layout/clipboard_card.xml
+@@ -0,0 +1,52 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- One text of the clipboard history. -->
++<FrameLayout
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:layout_margin="4dp"
++    android:minHeight="48dp"
++    android:soundEffectsEnabled="false"
++    android:hapticFeedbackEnabled="false" >
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_gravity="center_vertical"
++        android:orientation="horizontal"
++        android:padding="12dp" >
++        <TextView
++            android:id="@+id/clip_text"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:ellipsize="end"
++            android:maxLines="4"
++            android:textSize="14sp" />
++        <ImageView
++            android:id="@+id/clip_pinned"
++            android:layout_width="16dp"
++            android:layout_height="16dp"
++            android:layout_marginStart="4dp"
++            android:contentDescription="@string/clipboard_pinned" />
++    </LinearLayout>
++    <LinearLayout
++        android:id="@+id/clip_buttons"
++        android:layout_width="match_parent"
++        android:layout_height="48dp"
++        android:layout_gravity="center"
++        android:orientation="horizontal" >
++        <ImageButton
++            android:id="@+id/clip_pin"
++            android:layout_width="0dp"
++            android:layout_height="match_parent"
++            android:layout_weight="1"
++            android:soundEffectsEnabled="false" />
++        <ImageButton
++            android:id="@+id/clip_delete"
++            android:layout_width="0dp"
++            android:layout_height="match_parent"
++            android:layout_weight="1"
++            android:contentDescription="@string/clipboard_delete"
++            android:soundEffectsEnabled="false" />
++    </LinearLayout>
++</FrameLayout>
+diff --git a/java/res/layout/clipboard_history_view.xml b/java/res/layout/clipboard_history_view.xml
+new file mode 100644
+index 0000000..90841d3
+--- /dev/null
++++ b/java/res/layout/clipboard_history_view.xml
+@@ -0,0 +1,77 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- The clipboard history. Its height is the keys', set when it is shown. -->
++<com.android.inputmethod.latin.clipboard.ClipboardHistoryView
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="0dp"
++    android:layout_gravity="bottom"
++    android:orientation="vertical"
++    android:clickable="true"
++    android:soundEffectsEnabled="false"
++    android:visibility="gone"
++    style="?attr/suggestionStripViewStyle" >
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="40dp"
++        android:gravity="center_vertical"
++        android:orientation="horizontal" >
++        <ImageButton
++            android:id="@+id/clipboard_back"
++            android:layout_width="56dp"
++            android:layout_height="match_parent"
++            android:contentDescription="@string/clipboard_back"
++            android:soundEffectsEnabled="false" />
++        <TextView
++            android:id="@+id/clipboard_title"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/clipboard_title"
++            android:textSize="16sp" />
++        <ImageButton
++            android:id="@+id/clipboard_clear"
++            android:layout_width="56dp"
++            android:layout_height="match_parent"
++            android:contentDescription="@string/clipboard_clear"
++            android:soundEffectsEnabled="false" />
++    </LinearLayout>
++    <ScrollView
++        android:id="@+id/clipboard_scroll"
++        android:layout_width="match_parent"
++        android:layout_height="0dp"
++        android:layout_weight="1" >
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical" >
++            <LinearLayout
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:baselineAligned="false"
++                android:orientation="horizontal"
++                android:paddingLeft="4dp"
++                android:paddingRight="4dp" >
++                <LinearLayout
++                    android:id="@+id/clipboard_left"
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:orientation="vertical" />
++                <LinearLayout
++                    android:id="@+id/clipboard_right"
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:orientation="vertical" />
++            </LinearLayout>
++            <TextView
++                android:id="@+id/clipboard_hint"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:alpha="0.7"
++                android:gravity="center"
++                android:padding="16dp"
++                android:textSize="13sp" />
++        </LinearLayout>
++    </ScrollView>
++</com.android.inputmethod.latin.clipboard.ClipboardHistoryView>
+diff --git a/java/res/layout/input_view.xml b/java/res/layout/input_view.xml
+index ae3c19d..2263a1b 100644
+--- a/java/res/layout/input_view.xml
++++ b/java/res/layout/input_view.xml
+@@ -29,4 +29,7 @@
+     <include
+         android:id="@+id/emoji_palettes_view"
+         layout="@layout/emoji_palettes_view" />
++    <include
++        android:id="@+id/clipboard_history_view"
++        layout="@layout/clipboard_history_view" />
+ </com.android.inputmethod.latin.InputView>
 diff --git a/java/res/layout/suggestions_strip.xml b/java/res/layout/suggestions_strip.xml
-index 47e9a91..d5d12b8 100644
+index 47e9a91..e689fb6 100644
 --- a/java/res/layout/suggestions_strip.xml
 +++ b/java/res/layout/suggestions_strip.xml
 @@ -52,6 +52,41 @@
@@ -62,7 +215,7 @@ index 47e9a91..d5d12b8 100644
 +            android:layout_width="0dp"
 +            android:layout_height="match_parent"
 +            android:layout_weight="1"
-+            android:contentDescription="@android:string/paste"
++            android:contentDescription="@string/clipboard_title"
 +            style="?attr/suggestionWordStyle" />
 +        <ImageButton
 +            android:id="@+id/tool_settings"
@@ -112,20 +265,25 @@ index 0000000..3e02b02
 +    <style name="platformDialogTheme" parent="@android:style/Theme.DeviceDefault.Dialog" />
 +</resources>
 diff --git a/java/res/values/attrs.xml b/java/res/values/attrs.xml
-index 8ff5a87..3e2b29a 100644
+index 8ff5a87..818f345 100644
 --- a/java/res/values/attrs.xml
 +++ b/java/res/values/attrs.xml
-@@ -279,6 +279,9 @@
+@@ -279,6 +279,14 @@
          <attr name="iconImeKey" format="reference" />
          <attr name="iconEmojiActionKey" format="reference" />
          <attr name="iconEmojiNormalKey" format="reference" />
 +        <attr name="iconNumpadKey" format="reference" />
 +        <attr name="iconClipboardTool" format="reference" />
 +        <attr name="toolBackground" format="reference" />
++        <attr name="iconBackTool" format="reference" />
++        <attr name="iconPinTool" format="reference" />
++        <attr name="iconDeleteTool" format="reference" />
++        <attr name="clipBackground" format="reference" />
++        <attr name="clipTextColor" format="color" />
      </declare-styleable>
  
      <declare-styleable name="Keyboard_GridRows">
-@@ -287,6 +290,11 @@
+@@ -287,6 +295,11 @@
      </declare-styleable>
  
      <declare-styleable name="Keyboard_Key">
@@ -137,30 +295,58 @@ index 8ff5a87..3e2b29a 100644
          <!-- The alternate unicode value that this key outputs while typing.
               Code value represented in hexadecimal prefixed with "0x" or code value reference using
               "!code/<code_name>" notation. -->
+diff --git a/java/res/values/clipboard_strings.xml b/java/res/values/clipboard_strings.xml
+new file mode 100644
+index 0000000..e5c38de
+--- /dev/null
++++ b/java/res/values/clipboard_strings.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="clipboard_title">Clipboard</string>
++    <string name="clipboard_back">Back to the keys</string>
++    <string name="clipboard_clear">Delete everything not pinned</string>
++    <string name="clipboard_empty">Text you copy appears here.</string>
++    <string name="clipboard_hint">Tap a text to paste it. Hold it to pin or delete it. Texts that aren\'t pinned go away after an hour.</string>
++    <string name="clipboard_pin">Pin</string>
++    <string name="clipboard_unpin">Unpin</string>
++    <string name="clipboard_pinned">Pinned</string>
++    <string name="clipboard_delete">Delete</string>
++</resources>
 diff --git a/java/res/values/keyboard-icons-lxx-dark.xml b/java/res/values/keyboard-icons-lxx-dark.xml
-index 2e2fd0a..c2e73ca 100644
+index 2e2fd0a..e410a73 100644
 --- a/java/res/values/keyboard-icons-lxx-dark.xml
 +++ b/java/res/values/keyboard-icons-lxx-dark.xml
-@@ -41,6 +41,9 @@
+@@ -41,6 +41,14 @@
          <item name="iconZwnjKey">@drawable/sym_keyboard_zwnj_lxx_dark</item>
          <item name="iconZwjKey">@drawable/sym_keyboard_zwj_lxx_dark</item>
          <item name="iconEmojiActionKey">@drawable/sym_keyboard_smiley_lxx_dark</item>
 +        <item name="iconClipboardTool">@drawable/ic_clipboard_lxx_dark</item>
 +        <item name="toolBackground">@drawable/btn_tool_lxx_dark</item>
++        <item name="iconBackTool">@drawable/ic_back_lxx_dark</item>
++        <item name="iconPinTool">@drawable/ic_pin_lxx_dark</item>
++        <item name="iconDeleteTool">@drawable/ic_trash_lxx_dark</item>
++        <item name="clipBackground">@drawable/btn_clip_lxx_dark</item>
++        <item name="clipTextColor">@color/key_text_color_lxx_dark</item>
 +        <item name="iconNumpadKey">@drawable/sym_keyboard_numpad_lxx_dark</item>
          <item name="iconEmojiNormalKey">@drawable/sym_keyboard_smiley_lxx_dark</item>
      </style>
  </resources>
 diff --git a/java/res/values/keyboard-icons-lxx-light.xml b/java/res/values/keyboard-icons-lxx-light.xml
-index 099a706..96c00bc 100644
+index 099a706..3d90b0b 100644
 --- a/java/res/values/keyboard-icons-lxx-light.xml
 +++ b/java/res/values/keyboard-icons-lxx-light.xml
-@@ -43,6 +43,9 @@
+@@ -43,6 +43,14 @@
          <!-- Use white emoji icon (for lxx_dark) because an action key has green/dark color background. -->
          <item name="iconEmojiActionKey">@drawable/sym_keyboard_smiley_lxx_dark</item>
          <!-- Use dark green emoji icon (for lxx_light) because a normal key has white color background. -->
 +        <item name="iconClipboardTool">@drawable/ic_clipboard_lxx_light</item>
 +        <item name="toolBackground">@drawable/btn_tool_lxx_light</item>
++        <item name="iconBackTool">@drawable/ic_back_lxx_light</item>
++        <item name="iconPinTool">@drawable/ic_pin_lxx_light</item>
++        <item name="iconDeleteTool">@drawable/ic_trash_lxx_light</item>
++        <item name="clipBackground">@drawable/btn_clip_lxx_light</item>
++        <item name="clipTextColor">@color/key_text_color_lxx_light</item>
 +        <item name="iconNumpadKey">@drawable/sym_keyboard_numpad_lxx_light</item>
          <item name="iconEmojiNormalKey">@drawable/sym_keyboard_smiley_lxx_light</item>
      </style>
@@ -445,18 +631,29 @@ index 26ff051..2bde349 100644
              elementParams = mParams.mKeyboardLayoutSetElementIdToParamsMap.get(
                      KeyboardId.ELEMENT_ALPHABET);
 diff --git a/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java b/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
-index d398ab8..3226a1f 100644
+index d398ab8..2cc61bc 100644
 --- a/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
 +++ b/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
-@@ -18,6 +18,7 @@ package com.android.inputmethod.keyboard;
+@@ -16,8 +16,10 @@
  
+ package com.android.inputmethod.keyboard;
+ 
++import android.app.KeyguardManager;
  import android.content.Context;
  import android.content.res.Resources;
 +import android.graphics.Color;
  import android.util.Log;
  import android.view.ContextThemeWrapper;
  import android.view.LayoutInflater;
-@@ -46,6 +47,8 @@ import com.android.inputmethod.latin.utils.RecapitalizeStatus;
+@@ -36,6 +38,7 @@ import com.android.inputmethod.latin.InputView;
+ import com.android.inputmethod.latin.LatinIME;
+ import com.android.inputmethod.latin.R;
+ import com.android.inputmethod.latin.RichInputMethodManager;
++import com.android.inputmethod.latin.clipboard.ClipboardHistoryView;
+ import com.android.inputmethod.latin.WordComposer;
+ import com.android.inputmethod.latin.define.ProductionFlags;
+ import com.android.inputmethod.latin.settings.Settings;
+@@ -46,6 +49,8 @@ import com.android.inputmethod.latin.utils.RecapitalizeStatus;
  import com.android.inputmethod.latin.utils.ResourceUtils;
  import com.android.inputmethod.latin.utils.ScriptUtils;
  
@@ -465,7 +662,15 @@ index d398ab8..3226a1f 100644
  import javax.annotation.Nonnull;
  
  public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
-@@ -67,6 +70,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+@@ -55,6 +60,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+     private View mMainKeyboardFrame;
+     private MainKeyboardView mKeyboardView;
+     private EmojiPalettesView mEmojiPalettesView;
++    private ClipboardHistoryView mClipboardView;
+     private LatinIME mLatinIME;
+     private RichInputMethodManager mRichImm;
+     private boolean mIsHardwareAcceleratedDrawingEnabled;
+@@ -67,6 +73,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
  
      private KeyboardTheme mKeyboardTheme;
      private Context mThemeContext;
@@ -473,7 +678,7 @@ index d398ab8..3226a1f 100644
  
      private static final KeyboardSwitcher sInstance = new KeyboardSwitcher();
  
-@@ -101,9 +105,17 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+@@ -101,9 +108,17 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
  
      private boolean updateKeyboardThemeAndContextThemeWrapper(final Context context,
              final KeyboardTheme keyboardTheme) {
@@ -491,7 +696,7 @@ index d398ab8..3226a1f 100644
              mThemeContext = new ContextThemeWrapper(context, keyboardTheme.mStyleId);
              KeyboardLayoutSet.onKeyboardThemeChanged();
              return true;
-@@ -111,6 +123,21 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+@@ -111,6 +126,21 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
          return false;
      }
  
@@ -513,7 +718,15 @@ index d398ab8..3226a1f 100644
      public void loadKeyboard(final EditorInfo editorInfo, final SettingsValues settingsValues,
              final int currentAutoCapsState, final int currentRecapitalizeState) {
          final KeyboardLayoutSet.Builder builder = new KeyboardLayoutSet.Builder(
-@@ -271,6 +298,15 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+@@ -140,6 +170,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+     }
+ 
+     public void onHideWindow() {
++        hideClipboard();
+         if (mKeyboardView != null) {
+             mKeyboardView.onHideWindow();
+         }
+@@ -271,6 +302,15 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
          setKeyboard(KeyboardId.ELEMENT_SYMBOLS_SHIFTED, KeyboardSwitchState.SYMBOLS_SHIFTED);
      }
  
@@ -529,6 +742,71 @@ index d398ab8..3226a1f 100644
      public boolean isImeSuppressedByHardwareKeyboard(
              @Nonnull final SettingsValues settingsValues,
              @Nonnull final KeyboardSwitchState toggleState) {
+@@ -289,6 +329,39 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+         mMainKeyboardFrame.setVisibility(visibility);
+         mEmojiPalettesView.setVisibility(View.GONE);
+         mEmojiPalettesView.stopEmojiPalettes();
++        hideClipboard();
++    }
++
++    public boolean isDeviceLocked() {
++        return mLatinIME.getSystemService(KeyguardManager.class).isDeviceLocked();
++    }
++
++    public boolean isShowingClipboard() {
++        return mClipboardView != null && mClipboardView.isShown();
++    }
++
++    /** The clipboard history covers the keys; the keyboard's state stays as it is. */
++    public void toggleClipboard() {
++        if (isShowingClipboard()) {
++            hideClipboard();
++        } else if (mKeyboardView != null && mKeyboardView.isShown() && !isDeviceLocked()) {
++            mKeyboardView.cancelAllOngoingEvents();
++            mKeyboardView.setImportantForAccessibility(
++                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
++            mClipboardView.show(mKeyboardView.getHeight());
++        }
++    }
++
++    public void hideClipboard() {
++        if (mClipboardView != null) {
++            mClipboardView.hide();
++            mKeyboardView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
++        }
++    }
++
++    public void pasteClip(final String text) {
++        hideClipboard();
++        mLatinIME.pasteText(text);
+     }
+ 
+     // Implements {@link KeyboardState.SwitchActions}.
+@@ -298,6 +371,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+             Log.d(TAG, "setEmojiKeyboard");
+         }
+         final Keyboard keyboard = mKeyboardLayoutSet.getKeyboard(KeyboardId.ELEMENT_ALPHABET);
++        hideClipboard();
+         mMainKeyboardFrame.setVisibility(View.GONE);
+         // The visibility of {@link #mKeyboardView} must be aligned with {@link #MainKeyboardFrame}.
+         // @see #getVisibleKeyboardView() and
+@@ -462,6 +536,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+             final boolean isHardwareAcceleratedDrawingEnabled) {
+         if (mKeyboardView != null) {
+             mKeyboardView.closing();
++            hideClipboard();
+         }
+ 
+         updateKeyboardThemeAndContextThemeWrapper(
+@@ -471,6 +546,8 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+         mMainKeyboardFrame = mCurrentInputView.findViewById(R.id.main_keyboard_frame);
+         mEmojiPalettesView = (EmojiPalettesView)mCurrentInputView.findViewById(
+                 R.id.emoji_palettes_view);
++        mClipboardView = (ClipboardHistoryView)mCurrentInputView.findViewById(
++                R.id.clipboard_history_view);
+ 
+         mKeyboardView = (MainKeyboardView) mCurrentInputView.findViewById(R.id.keyboard_view);
+         mKeyboardView.setHardwareAcceleratedDrawingEnabled(isHardwareAcceleratedDrawingEnabled);
 diff --git a/java/src/com/android/inputmethod/keyboard/internal/KeyboardCodesSet.java b/java/src/com/android/inputmethod/keyboard/internal/KeyboardCodesSet.java
 index 05b4c74..76b3087 100644
 --- a/java/src/com/android/inputmethod/keyboard/internal/KeyboardCodesSet.java
@@ -706,8 +984,31 @@ index 973e956..a4af093 100644
          case SWITCH_STATE_MOMENTARY_ALPHA_SHIFT: return "MOMENTARY-ALPHA_SHIFT";
          default: return null;
          }
+diff --git a/java/src/com/android/inputmethod/latin/InputView.java b/java/src/com/android/inputmethod/latin/InputView.java
+index f3a8ca1..ea4deb9 100644
+--- a/java/src/com/android/inputmethod/latin/InputView.java
++++ b/java/src/com/android/inputmethod/latin/InputView.java
+@@ -24,6 +24,7 @@ import android.view.View;
+ import android.widget.FrameLayout;
+ 
+ import com.android.inputmethod.accessibility.AccessibilityUtils;
++import com.android.inputmethod.keyboard.KeyboardSwitcher;
+ import com.android.inputmethod.keyboard.MainKeyboardView;
+ import com.android.inputmethod.latin.suggestions.MoreSuggestionsView;
+ import com.android.inputmethod.latin.suggestions.SuggestionStripView;
+@@ -67,6 +68,10 @@ public final class InputView extends FrameLayout {
+ 
+     @Override
+     public boolean onInterceptTouchEvent(final MotionEvent me) {
++        if (KeyboardSwitcher.getInstance().isShowingClipboard()) {
++            // The keys and their padding are covered.
++            return super.onInterceptTouchEvent(me);
++        }
+         final Rect rect = mInputViewRect;
+         getGlobalVisibleRect(rect);
+         final int index = me.getActionIndex();
 diff --git a/java/src/com/android/inputmethod/latin/LatinIME.java b/java/src/com/android/inputmethod/latin/LatinIME.java
-index e68b43b..451f060 100644
+index e68b43b..e38c449 100644
 --- a/java/src/com/android/inputmethod/latin/LatinIME.java
 +++ b/java/src/com/android/inputmethod/latin/LatinIME.java
 @@ -50,6 +50,7 @@ import android.view.KeyEvent;
@@ -718,7 +1019,37 @@ index e68b43b..451f060 100644
  import android.view.WindowManager;
  import android.view.inputmethod.CompletionInfo;
  import android.view.inputmethod.EditorInfo;
-@@ -1590,45 +1591,16 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
+@@ -76,6 +77,7 @@ import com.android.inputmethod.keyboard.KeyboardSwitcher;
+ import com.android.inputmethod.keyboard.MainKeyboardView;
+ import com.android.inputmethod.latin.Suggest.OnGetSuggestedWordsCallback;
+ import com.android.inputmethod.latin.SuggestedWords.SuggestedWordInfo;
++import com.android.inputmethod.latin.clipboard.ClipboardHistory;
+ import com.android.inputmethod.latin.common.Constants;
+ import com.android.inputmethod.latin.common.CoordinateUtils;
+ import com.android.inputmethod.latin.common.InputPointers;
+@@ -605,6 +607,7 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
+         final WindowManager wm = getSystemService(WindowManager.class);
+         mDisplayContext = getDisplayContext();
+         KeyboardSwitcher.init(this);
++        ClipboardHistory.init(this);
+         super.onCreate();
+ 
+         mHandler.onCreate();
+@@ -1513,6 +1516,13 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
+         mKeyboardSwitcher.onEvent(event, getCurrentAutoCapsState(), getCurrentRecapitalizeState());
+     }
+ 
++    /** Types a text of the clipboard history. */
++    public void pasteText(final String text) {
++        final Event event = Event.createSoftwareTextEvent(text, Constants.CODE_OUTPUT_TEXT);
++        updateStateAfterInputTransaction(mInputLogic.onPasteText(mSettings.getCurrent(), event,
++                mKeyboardSwitcher.getKeyboardShiftMode(), mHandler));
++    }
++
+     @Override
+     public void onStartBatchInput() {
+         mInputLogic.onStartBatchInput(mSettings.getCurrent(), mKeyboardSwitcher, mHandler);
+@@ -1590,45 +1600,16 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
              return;
          }
  
@@ -774,7 +1105,7 @@ index e68b43b..451f060 100644
      }
  
      // TODO[IL]: Move this out of LatinIME.
-@@ -2026,8 +1998,15 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
+@@ -2026,8 +2007,15 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
          if (BuildCompatUtils.EFFECTIVE_SDK_INT > Build.VERSION_CODES.M) {
              // For N and later, IMEs can specify Color.TRANSPARENT to make the navigation bar
              // transparent.  For other colors the system uses the default color.
@@ -792,11 +1123,469 @@ index e68b43b..451f060 100644
          }
      }
  }
+diff --git a/java/src/com/android/inputmethod/latin/clipboard/ClipboardHistory.java b/java/src/com/android/inputmethod/latin/clipboard/ClipboardHistory.java
+new file mode 100644
+index 0000000..5a35037
+--- /dev/null
++++ b/java/src/com/android/inputmethod/latin/clipboard/ClipboardHistory.java
+@@ -0,0 +1,221 @@
++/*
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.inputmethod.latin.clipboard;
++
++import android.content.ClipData;
++import android.content.ClipDescription;
++import android.content.ClipboardManager;
++import android.content.Context;
++import android.net.Uri;
++import android.text.TextUtils;
++import android.util.AtomicFile;
++import android.util.Log;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.io.File;
++import java.io.FileNotFoundException;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++
++/**
++ * The texts copied lately, newest first. A text goes away an hour after it was copied, unless it
++ * is pinned. Texts an app marks as sensitive (passwords) are never taken. Main thread only.
++ */
++public final class ClipboardHistory implements ClipboardManager.OnPrimaryClipChangedListener {
++    private static final String TAG = ClipboardHistory.class.getSimpleName();
++    private static final long KEPT_MILLIS = 60 * 60 * 1000L;
++    private static final int MAX_UNPINNED = 20;
++    // ClipDescription.EXTRA_IS_SENSITIVE of API 33; apps for older versions use the name itself.
++    private static final String EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE";
++
++    public static final class Clip {
++        public final String mText;
++        public final long mTime;
++        public boolean mPinned;
++
++        Clip(final String text, final long time, final boolean pinned) {
++            mText = text;
++            mTime = time;
++            mPinned = pinned;
++        }
++    }
++
++    private static ClipboardHistory sInstance;
++
++    private final ClipboardManager mClipboard;
++    // Not in backups.
++    private final AtomicFile mFile;
++    private final ExecutorService mWriter = Executors.newSingleThreadExecutor();
++    private final ArrayList<Clip> mClips = new ArrayList<>();
++    // When the last clip looked at was copied: one deleted here doesn't come back.
++    private long mLastTime;
++    private Runnable mOnChanged;
++
++    public static void init(final Context context) {
++        if (sInstance == null) {
++            sInstance = new ClipboardHistory(context.getApplicationContext());
++        }
++    }
++
++    public static ClipboardHistory getInstance() {
++        return sInstance;
++    }
++
++    private ClipboardHistory(final Context context) {
++        mClipboard = context.getSystemService(ClipboardManager.class);
++        mFile = new AtomicFile(new File(context.getNoBackupFilesDir(), "clipboard.json"));
++        load();
++        mClipboard.addPrimaryClipChangedListener(this);
++    }
++
++    public void setOnChanged(final Runnable onChanged) {
++        mOnChanged = onChanged;
++    }
++
++    @Override
++    public void onPrimaryClipChanged() {
++        final ClipDescription description = mClipboard.getPrimaryClipDescription();
++        if (description == null || description.getTimestamp() <= mLastTime) {
++            return;
++        }
++        final ClipData clip = mClipboard.getPrimaryClip();
++        if (clip == null || clip.getItemCount() == 0) {
++            return;
++        }
++        mLastTime = description.getTimestamp();
++        final String text = getText(clip.getItemAt(0));
++        final boolean sensitive = description.getExtras() != null
++                && description.getExtras().getBoolean(EXTRA_IS_SENSITIVE);
++        if (!sensitive && !TextUtils.isEmpty(text.trim())) {
++            boolean pinned = false;
++            for (int i = mClips.size() - 1; i >= 0; i--) {
++                if (mClips.get(i).mText.equals(text)) {
++                    pinned = mClips.remove(i).mPinned;
++                }
++            }
++            mClips.add(0, new Clip(text, mLastTime, pinned));
++        }
++        onChanged();
++    }
++
++    private static String getText(final ClipData.Item item) {
++        if (item.getText() != null) {
++            return item.getText().toString();
++        }
++        final Uri uri = item.getUri();
++        // Others (content:) are pictures and files, which can't be typed.
++        return uri != null && uri.getScheme() != null && uri.getScheme().startsWith("http")
++                ? uri.toString() : "";
++    }
++
++    /** The pinned texts, then the others. */
++    public List<Clip> getClips() {
++        onPrimaryClipChanged();
++        removeOld();
++        final ArrayList<Clip> clips = new ArrayList<>();
++        for (final Clip clip : mClips) {
++            if (clip.mPinned) clips.add(clip);
++        }
++        for (final Clip clip : mClips) {
++            if (!clip.mPinned) clips.add(clip);
++        }
++        return clips;
++    }
++
++    public void togglePinned(final Clip clip) {
++        clip.mPinned = !clip.mPinned;
++        onChanged();
++    }
++
++    public void remove(final Clip clip) {
++        mClips.remove(clip);
++        onChanged();
++    }
++
++    public void removeUnpinned() {
++        mClips.removeIf(clip -> !clip.mPinned);
++        onChanged();
++    }
++
++    private boolean removeOld() {
++        final long now = System.currentTimeMillis();
++        final int[] unpinned = { 0 };
++        return mClips.removeIf(clip -> !clip.mPinned
++                && (now - clip.mTime > KEPT_MILLIS || ++unpinned[0] > MAX_UNPINNED));
++    }
++
++    private void onChanged() {
++        removeOld();
++        save();
++        if (mOnChanged != null) {
++            mOnChanged.run();
++        }
++    }
++
++    private void load() {
++        try {
++            final JSONObject saved = new JSONObject(
++                    new String(mFile.readFully(), StandardCharsets.UTF_8));
++            mLastTime = saved.getLong("last");
++            final JSONArray clips = saved.getJSONArray("clips");
++            for (int i = 0; i < clips.length(); i++) {
++                final JSONObject clip = clips.getJSONObject(i);
++                mClips.add(new Clip(clip.getString("text"), clip.getLong("time"),
++                        clip.getBoolean("pinned")));
++            }
++        } catch (final FileNotFoundException e) {
++            // Nothing copied yet.
++        } catch (final IOException | JSONException e) {
++            Log.w(TAG, "Can't read the clipboard history", e);
++        }
++        if (removeOld()) {
++            save();
++        }
++    }
++
++    private void save() {
++        final JSONObject saved = new JSONObject();
++        try {
++            final JSONArray clips = new JSONArray();
++            for (final Clip clip : mClips) {
++                clips.put(new JSONObject().put("text", clip.mText).put("time", clip.mTime)
++                        .put("pinned", clip.mPinned));
++            }
++            saved.put("last", mLastTime).put("clips", clips);
++        } catch (final JSONException e) {
++            Log.w(TAG, "Can't save the clipboard history", e);
++            return;
++        }
++        mWriter.execute(() -> {
++            FileOutputStream out = null;
++            try {
++                out = mFile.startWrite();
++                out.write(saved.toString().getBytes(StandardCharsets.UTF_8));
++                mFile.finishWrite(out);
++            } catch (final IOException e) {
++                Log.w(TAG, "Can't save the clipboard history", e);
++                mFile.failWrite(out);
++            }
++        });
++    }
++}
+diff --git a/java/src/com/android/inputmethod/latin/clipboard/ClipboardHistoryView.java b/java/src/com/android/inputmethod/latin/clipboard/ClipboardHistoryView.java
+new file mode 100644
+index 0000000..b858bc5
+--- /dev/null
++++ b/java/src/com/android/inputmethod/latin/clipboard/ClipboardHistoryView.java
+@@ -0,0 +1,193 @@
++/*
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.inputmethod.latin.clipboard;
++
++import android.content.Context;
++import android.content.res.TypedArray;
++import android.graphics.Color;
++import android.graphics.drawable.Drawable;
++import android.text.TextUtils;
++import android.util.AttributeSet;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.ImageButton;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import com.android.inputmethod.keyboard.KeyboardSwitcher;
++import com.android.inputmethod.latin.AudioAndHapticFeedbackManager;
++import com.android.inputmethod.latin.R;
++import com.android.inputmethod.latin.common.Constants;
++
++import java.util.List;
++
++/**
++ * The page with the clipboard history, in the place of the keys. A tap types a text, and holding
++ * one shows the buttons to pin and to delete it.
++ */
++public final class ClipboardHistoryView extends LinearLayout {
++    // Enough for the lines a card shows.
++    private static final int MAX_SHOWN_CHARS = 300;
++    private static final int CHARS_PER_LINE = 20;
++
++    private final ClipboardHistory mHistory = ClipboardHistory.getInstance();
++    private final Drawable.ConstantState mPinIcon;
++    private final Drawable.ConstantState mDeleteIcon;
++    private final Drawable.ConstantState mCardBackground;
++    private final Drawable.ConstantState mButtonBackground;
++    private final Drawable mBackIcon;
++    private final int mTextColor;
++    // The one whose buttons are shown.
++    private ClipboardHistory.Clip mHeldClip;
++
++    public ClipboardHistoryView(final Context context, final AttributeSet attrs) {
++        super(context, attrs);
++        final TypedArray a = context.obtainStyledAttributes(attrs, R.styleable.Keyboard,
++                R.attr.suggestionStripViewStyle, R.style.SuggestionStripView);
++        mBackIcon = a.getDrawable(R.styleable.Keyboard_iconBackTool);
++        mPinIcon = stateOf(a.getDrawable(R.styleable.Keyboard_iconPinTool));
++        mDeleteIcon = stateOf(a.getDrawable(R.styleable.Keyboard_iconDeleteTool));
++        mCardBackground = stateOf(a.getDrawable(R.styleable.Keyboard_clipBackground));
++        mButtonBackground = stateOf(a.getDrawable(R.styleable.Keyboard_toolBackground));
++        mTextColor = a.getColor(R.styleable.Keyboard_clipTextColor, Color.WHITE);
++        a.recycle();
++    }
++
++    private static Drawable.ConstantState stateOf(final Drawable drawable) {
++        return drawable == null ? null : drawable.getConstantState();
++    }
++
++    private Drawable newDrawable(final Drawable.ConstantState state) {
++        return state == null ? null : state.newDrawable(getResources());
++    }
++
++    @Override
++    protected void onFinishInflate() {
++        super.onFinishInflate();
++        setUpButton(findViewById(R.id.clipboard_back), mBackIcon,
++                view -> KeyboardSwitcher.getInstance().hideClipboard());
++        setUpButton(findViewById(R.id.clipboard_clear), newDrawable(mDeleteIcon),
++                view -> mHistory.removeUnpinned());
++        this.<TextView>findViewById(R.id.clipboard_title).setTextColor(mTextColor);
++        this.<TextView>findViewById(R.id.clipboard_hint).setTextColor(mTextColor);
++    }
++
++    private void setUpButton(final ImageButton button, final Drawable icon,
++            final OnClickListener listener) {
++        button.setImageDrawable(icon);
++        button.setBackground(newDrawable(mButtonBackground));
++        button.setOnClickListener(view -> {
++            performFeedback();
++            listener.onClick(view);
++        });
++    }
++
++    private void performFeedback() {
++        AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(
++                Constants.CODE_UNSPECIFIED, this);
++    }
++
++    public void show(final int height) {
++        getLayoutParams().height = height;
++        mHeldClip = null;
++        setVisibility(VISIBLE);
++        findViewById(R.id.clipboard_scroll).scrollTo(0, 0);
++        update();
++        mHistory.setOnChanged(this::update);
++    }
++
++    public void hide() {
++        if (getVisibility() == GONE) {
++            return;
++        }
++        mHistory.setOnChanged(null);
++        setVisibility(GONE);
++        for (final int id : new int[] { R.id.clipboard_left, R.id.clipboard_right }) {
++            this.<ViewGroup>findViewById(id).removeAllViews();
++        }
++    }
++
++    private void update() {
++        // First, as it may find a new text and call this.
++        final List<ClipboardHistory.Clip> clips = mHistory.getClips();
++        final ViewGroup left = findViewById(R.id.clipboard_left);
++        final ViewGroup right = findViewById(R.id.clipboard_right);
++        left.removeAllViews();
++        right.removeAllViews();
++        int leftLines = 0;
++        int rightLines = 0;
++        boolean hasUnpinned = false;
++        for (final ClipboardHistory.Clip clip : clips) {
++            hasUnpinned |= !clip.mPinned;
++            final int lines = 1 + Math.min(4, 1 + clip.mText.length() / CHARS_PER_LINE);
++            if (leftLines <= rightLines) {
++                addCard(left, clip);
++                leftLines += lines;
++            } else {
++                addCard(right, clip);
++                rightLines += lines;
++            }
++        }
++        findViewById(R.id.clipboard_clear).setVisibility(hasUnpinned ? VISIBLE : INVISIBLE);
++        this.<TextView>findViewById(R.id.clipboard_hint).setText(
++                clips.isEmpty() ? R.string.clipboard_empty : R.string.clipboard_hint);
++    }
++
++    private void addCard(final ViewGroup column, final ClipboardHistory.Clip clip) {
++        final View card = LayoutInflater.from(getContext()).inflate(
++                R.layout.clipboard_card, column, false);
++        final TextView text = card.findViewById(R.id.clip_text);
++        final ImageView pinned = card.findViewById(R.id.clip_pinned);
++        final View buttons = card.findViewById(R.id.clip_buttons);
++        final boolean held = clip == mHeldClip;
++        text.setText(TextUtils.substring(clip.mText, 0,
++                Math.min(clip.mText.length(), MAX_SHOWN_CHARS)));
++        text.setTextColor(mTextColor);
++        pinned.setImageDrawable(newDrawable(mPinIcon));
++        pinned.setVisibility(clip.mPinned && !held ? VISIBLE : GONE);
++        text.setVisibility(held ? INVISIBLE : VISIBLE);
++        buttons.setVisibility(held ? VISIBLE : GONE);
++        card.setBackground(newDrawable(mCardBackground));
++        card.setOnClickListener(view -> {
++            performFeedback();
++            if (mHeldClip != null) {
++                mHeldClip = null;
++                update();
++            } else {
++                KeyboardSwitcher.getInstance().pasteClip(clip.mText);
++            }
++        });
++        card.setOnLongClickListener(view -> {
++            performFeedback();
++            mHeldClip = clip;
++            update();
++            return true;
++        });
++        final ImageButton pin = card.findViewById(R.id.clip_pin);
++        setUpButton(pin, newDrawable(mPinIcon), view -> {
++            mHeldClip = null;
++            mHistory.togglePinned(clip);
++        });
++        pin.setContentDescription(getResources().getString(
++                clip.mPinned ? R.string.clipboard_unpin : R.string.clipboard_pin));
++        setUpButton(card.findViewById(R.id.clip_delete), newDrawable(mDeleteIcon), view -> {
++            mHeldClip = null;
++            mHistory.remove(clip);
++        });
++        column.addView(card);
++    }
++}
 diff --git a/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java b/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java
-index a7804a1..a3fbdc2 100644
+index a7804a1..c4e366a 100644
 --- a/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java
 +++ b/java/src/com/android/inputmethod/latin/inputlogic/InputLogic.java
-@@ -684,6 +684,7 @@ public final class InputLogic {
+@@ -260,6 +260,31 @@ public final class InputLogic {
+         return inputTransaction;
+     }
+ 
++    /**
++     * A text of the clipboard history: like {@link #onTextInput}, but exactly as it was copied
++     * (no space or dot added or left out), and backspace deletes its last letter, not all of it.
++     */
++    public InputTransaction onPasteText(final SettingsValues settingsValues, final Event event,
++            final int keyboardShiftMode, final LatinIME.UIHandler handler) {
++        final InputTransaction inputTransaction = new InputTransaction(settingsValues, event,
++                SystemClock.uptimeMillis(), mSpaceState,
++                getActualCapsMode(settingsValues, keyboardShiftMode));
++        mConnection.beginBatchEdit();
++        if (mWordComposer.isComposingWord()) {
++            commitTyped(settingsValues, LastComposedWord.NOT_A_SEPARATOR);
++        }
++        resetComposingState(true /* alsoResetLastComposedWord */);
++        handler.postUpdateSuggestionStrip(SuggestedWords.INPUT_STYLE_TYPING);
++        mConnection.commitText(event.getTextToCommit(), 1);
++        mConnection.endBatchEdit();
++        mSpaceState = SpaceState.NONE;
++        mEnteredText = null;
++        mWordBeingCorrectedByCursor = null;
++        inputTransaction.setDidAffectContents();
++        inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
++        return inputTransaction;
++    }
++
+     /**
+      * A suggestion was picked from the suggestion strip.
+      * @param settingsValues the current values of the settings.
+@@ -684,6 +709,7 @@ public final class InputLogic {
              case Constants.CODE_LANGUAGE_SWITCH:
                  handleLanguageSwitchKey();
                  break;
@@ -805,19 +1594,15 @@ index a7804a1..a3fbdc2 100644
                  // Note: Switching emoji keyboard is being handled in
                  // {@link KeyboardState#onEvent(Event,int)}.
 diff --git a/java/src/com/android/inputmethod/latin/suggestions/SuggestionStripView.java b/java/src/com/android/inputmethod/latin/suggestions/SuggestionStripView.java
-index 5dba492..825a5d3 100644
+index 5dba492..72dee83 100644
 --- a/java/src/com/android/inputmethod/latin/suggestions/SuggestionStripView.java
 +++ b/java/src/com/android/inputmethod/latin/suggestions/SuggestionStripView.java
-@@ -16,6 +16,8 @@
+@@ -40,10 +40,12 @@ import android.widget.TextView;
  
- package com.android.inputmethod.latin.suggestions;
- 
-+import android.content.ClipData;
-+import android.content.ClipboardManager;
- import android.content.Context;
- import android.content.res.Resources;
- import android.content.res.TypedArray;
-@@ -44,6 +46,7 @@ import com.android.inputmethod.keyboard.MainKeyboardView;
+ import com.android.inputmethod.accessibility.AccessibilityUtils;
+ import com.android.inputmethod.keyboard.Keyboard;
++import com.android.inputmethod.keyboard.KeyboardSwitcher;
+ import com.android.inputmethod.keyboard.MainKeyboardView;
  import com.android.inputmethod.keyboard.MoreKeysPanel;
  import com.android.inputmethod.latin.AudioAndHapticFeedbackManager;
  import com.android.inputmethod.latin.R;
@@ -825,7 +1610,7 @@ index 5dba492..825a5d3 100644
  import com.android.inputmethod.latin.SuggestedWords;
  import com.android.inputmethod.latin.SuggestedWords.SuggestedWordInfo;
  import com.android.inputmethod.latin.common.Constants;
-@@ -61,6 +64,7 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -61,6 +63,7 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
          public void showImportantNoticeContents();
          public void pickSuggestionManually(SuggestedWordInfo word);
          public void onCodeInput(int primaryCode, int x, int y, boolean isKeyRepeat);
@@ -833,7 +1618,7 @@ index 5dba492..825a5d3 100644
      }
  
      static final boolean DBG = DebugFlags.DEBUG_ENABLED;
-@@ -69,6 +73,10 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -69,6 +72,10 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
      private final ViewGroup mSuggestionsStrip;
      private final ImageButton mVoiceKey;
      private final View mImportantNoticeStrip;
@@ -844,7 +1629,7 @@ index 5dba492..825a5d3 100644
      MainKeyboardView mMainKeyboardView;
  
      private final View mMoreSuggestionsContainer;
-@@ -90,12 +98,15 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -90,12 +97,15 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
          private final View mSuggestionStripView;
          private final View mSuggestionsStrip;
          private final View mImportantNoticeStrip;
@@ -861,7 +1646,7 @@ index 5dba492..825a5d3 100644
              showSuggestionsStrip();
          }
  
-@@ -110,11 +121,19 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -110,11 +120,19 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
          public void showSuggestionsStrip() {
              mSuggestionsStrip.setVisibility(VISIBLE);
              mImportantNoticeStrip.setVisibility(INVISIBLE);
@@ -881,7 +1666,7 @@ index 5dba492..825a5d3 100644
          }
  
          public boolean isShowingImportantNoticeStrip() {
-@@ -141,8 +160,9 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -141,8 +159,9 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
          mSuggestionsStrip = (ViewGroup)findViewById(R.id.suggestions_strip);
          mVoiceKey = (ImageButton)findViewById(R.id.suggestions_strip_voice_key);
          mImportantNoticeStrip = findViewById(R.id.important_notice_strip);
@@ -892,7 +1677,7 @@ index 5dba492..825a5d3 100644
  
          for (int pos = 0; pos < SuggestedWords.MAX_SUGGESTIONS; pos++) {
              final TextView word = new TextView(context, null, R.attr.suggestionWordStyle);
-@@ -175,11 +195,39 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -175,11 +194,27 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
          final TypedArray keyboardAttr = context.obtainStyledAttributes(attrs,
                  R.styleable.Keyboard, defStyle, R.style.SuggestionStripView);
          final Drawable iconVoice = keyboardAttr.getDrawable(R.styleable.Keyboard_iconShortcutKey);
@@ -917,26 +1702,17 @@ index 5dba492..825a5d3 100644
 +        return tool;
 +    }
 +
-+    private void paste() {
-+        final ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
-+        final ClipData clip = clipboard.getPrimaryClip();
-+        if (clip == null || clip.getItemCount() == 0) {
-+            return;
-+        }
-+        final CharSequence text = clip.getItemAt(0).coerceToText(getContext());
-+        if (!TextUtils.isEmpty(text)) {
-+            mListener.onTextInput(text.toString());
-+        }
-+    }
-+
      /**
       * A connection back to the input method.
       * @param listener
-@@ -193,7 +241,11 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -193,7 +228,14 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
          final int visibility = shouldBeVisible ? VISIBLE : (isFullscreenMode ? GONE : INVISIBLE);
          setVisibility(visibility);
          final SettingsValues currentSettingsValues = Settings.getInstance().getCurrent();
 -        mVoiceKey.setVisibility(currentSettingsValues.mShowsVoiceInputKey ? VISIBLE : INVISIBLE);
++        // Not for whoever holds a locked phone.
++        mClipboardTool.setVisibility(currentSettingsValues.mInputAttributes.mIsPasswordField
++                && KeyboardSwitcher.getInstance().isDeviceLocked() ? GONE : VISIBLE);
 +        final boolean showsVoiceKey = currentSettingsValues.mShowsVoiceInputKey
 +                && RichInputMethodManager.getInstance().isShortcutImeReady();
 +        mVoiceKey.setVisibility(showsVoiceKey ? VISIBLE : INVISIBLE);
@@ -945,7 +1721,7 @@ index 5dba492..825a5d3 100644
      }
  
      public void setSuggestions(final SuggestedWords suggestedWords, final boolean isRtlLanguage) {
-@@ -202,7 +254,11 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -202,7 +244,11 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
          mSuggestedWords = suggestedWords;
          mStartIndexOfMoreSuggestions = mLayoutHelper.layoutAndReturnStartIndexOfMoreSuggestions(
                  getContext(), mSuggestedWords, mSuggestionsStrip, this);
@@ -958,7 +1734,7 @@ index 5dba492..825a5d3 100644
      }
  
      public void setMoreSuggestionsHeight(final int remainingHeight) {
-@@ -453,6 +509,17 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
+@@ -453,6 +499,17 @@ public final class SuggestionStripView extends RelativeLayout implements OnClick
              mListener.showImportantNoticeContents();
              return;
          }
@@ -970,7 +1746,7 @@ index 5dba492..825a5d3 100644
 +            return;
 +        }
 +        if (view == mClipboardTool) {
-+            paste();
++            KeyboardSwitcher.getInstance().toggleClipboard();
 +            return;
 +        }
          if (view == mVoiceKey) {
