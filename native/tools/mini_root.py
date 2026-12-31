@@ -124,8 +124,6 @@ for hal in \\
     /apex/com.android.hardware.authsecret/bin/hw/android.hardware.authsecret-service.example \\
     /apex/com.android.hardware.power/bin/hw/android.hardware.power-service.example \\
     /apex/com.android.hardware.power/bin/hw/android.hardware.power.stats-service.example \\
-    /apex/com.android.hardware.vibrator/bin/hw/android.hardware.vibrator-service.example \\
-    /apex/com.google.cf.light/bin/hw/android.hardware.light-service.cuttlefish \\
     /apex/com.android.hardware.thermal/bin/hw/android.hardware.thermal-service.example \\
     /apex/com.android.hardware.memtrack/bin/hw/android.hardware.memtrack-service.example \\
     /apex/com.android.hardware.audio/bin/hw/android.hardware.audio.service-aidl.example \\

@@ -407,6 +407,17 @@ std::atomic<bool> g_running{false};
 // naudio (../../../../naudio/naudio.c): the audio HAL's streams to AAudio, in
 // this process. Once: it outlives Android 17's restarts.
 extern "C" int naudio_run(const char* root);
+extern "C" void (*naudio_mic_wanted)(void);
+JavaVM* g_vm;
+jclass g_native;  // Native.java
+
+void MicWanted() {
+  JNIEnv* env;
+  if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+  jmethodID m = env->GetStaticMethodID(g_native, "micWanted", "()V");
+  if (m) env->CallStaticVoidMethod(g_native, m);
+  g_vm->DetachCurrentThread();
+}
 std::atomic<bool> g_naudio{false};
 
 // floor: with the clock floor (clockfloor.h), which all it starts inherits.
@@ -783,6 +794,17 @@ std::string Untar(int fd, const std::string& dest) {
 // ---------------------------------------------------------------------- JNI
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_harryl0l_a17_Native_##name
+
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
+  JNIEnv* env;
+  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+  jclass c = env->FindClass("io/github/harryl0l/a17/Native");
+  if (!c) return JNI_ERR;
+  g_vm = vm;
+  g_native = static_cast<jclass>(env->NewGlobalRef(c));
+  naudio_mic_wanted = MicWanted;
+  return JNI_VERSION_1_6;
+}
 
 JNI(void, viewerStart)(JNIEnv* env, jclass, jobject surface) {
   if (g_view_run.exchange(true)) return;

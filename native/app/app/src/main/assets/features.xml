@@ -33,7 +33,6 @@
     <unavailable-feature name="android.hardware.sensor.relative_humidity" />
     <unavailable-feature name="android.hardware.location" />
     <unavailable-feature name="android.hardware.location.network" />
-    <unavailable-feature name="android.hardware.microphone" />
     <unavailable-feature name="android.hardware.audio.output" />
     <unavailable-feature name="android.hardware.consumerir" />
 </permissions>

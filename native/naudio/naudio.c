@@ -1,7 +1,9 @@
 /*
- * naudio: native mode's speaker. The audio HAL's streams (tinyalsa.cpp, in
+ * naudio: native mode's speaker and microphone. The audio HAL's streams (tinyalsa.cpp, in
  * the root) connect to ROOT/dev/socket/naudio and send their PCM; naudio plays
- * each on an AAudio stream of the phone's own audio system. It runs on the
+ * each on an AAudio stream of the phone's own audio system. Capture streams
+ * get the phone's microphone the same way, once the app may use it
+ * (naudio_mic_wanted: ask the user); until then they hear silence. It runs on the
  * host side (the phone's libc and libaaudio, loaded at run time): the app
  * runs naudio_run() on a thread of its own (built with NAUDIO_LIBRARY), and
  * nstart.py runs this as a program next to nboot.
@@ -28,6 +30,10 @@ enum { PCM_S16_LE = 0, PCM_S32_LE = 1, PCM_S24_LE = 3, PCM_S24_3LE = 4, PCM_FLOA
 enum { AAUDIO_I16 = 1, AAUDIO_FLOAT = 2, AAUDIO_I24_PACKED = 3, AAUDIO_I32 = 4 };
 #define AAUDIO_PERFORMANCE_MODE_NONE 10
 #define AAUDIO_USAGE_MEDIA 1
+#define AAUDIO_DIRECTION_INPUT 1
+
+// The first capture stream that the phone refuses calls this.
+void (*naudio_mic_wanted)(void);
 
 typedef void* Builder;
 typedef void* Stream;
@@ -38,10 +44,12 @@ static struct {
   void (*setFormat)(Builder, int32_t);
   void (*setPerformanceMode)(Builder, int32_t);
   void (*setUsage)(Builder, int32_t);
+  void (*setDirection)(Builder, int32_t);
   int32_t (*openStream)(Builder, Stream*);
   int32_t (*deleteBuilder)(Builder);
   int32_t (*requestStart)(Stream);
   int64_t (*write)(Stream, const void*, int32_t, int64_t);
+  int32_t (*read)(Stream, void*, int32_t, int64_t);
   int32_t (*close)(Stream);
 } aa;
 
@@ -59,10 +67,12 @@ static int load_aaudio(void) {
   SYM(setFormat, "AAudioStreamBuilder_setFormat");
   SYM(setPerformanceMode, "AAudioStreamBuilder_setPerformanceMode");
   SYM(setUsage, "AAudioStreamBuilder_setUsage");
+  SYM(setDirection, "AAudioStreamBuilder_setDirection");
   SYM(openStream, "AAudioStreamBuilder_openStream");
   SYM(deleteBuilder, "AAudioStreamBuilder_delete");
   SYM(requestStart, "AAudioStream_requestStart");
   SYM(write, "AAudioStream_write");
+  SYM(read, "AAudioStream_read");
   SYM(close, "AAudioStream_close");
 #undef SYM
   return 0;
@@ -78,14 +88,84 @@ static int read_full(int fd, void* buf, size_t n) {
   return 0;
 }
 
+static Stream open_stream(const struct naudio_hello* h, int32_t format, int input, int32_t* err) {
+  Builder b = NULL;
+  Stream s = NULL;
+  if ((*err = aa.createStreamBuilder(&b))) return NULL;
+  aa.setSampleRate(b, h->rate);
+  aa.setChannelCount(b, h->channels);
+  aa.setFormat(b, format);
+  aa.setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_NONE);
+  if (input)
+    aa.setDirection(b, AAUDIO_DIRECTION_INPUT);
+  else
+    aa.setUsage(b, AAUDIO_USAGE_MEDIA);
+  *err = aa.openStream(b, &s);
+  aa.deleteBuilder(b);
+  if (*err) return NULL;
+  if ((*err = aa.requestStart(s))) {
+    aa.close(s);
+    return NULL;
+  }
+  return s;
+}
+
+static int closed(int fd) {
+  char c;
+  ssize_t n = recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+  return n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR);
+}
+
+// The microphone until the HAL closes the stream (it sends nothing).
+static void capture(int fd, const struct naudio_hello* h, int32_t format, unsigned frame) {
+  char buf[16384];
+  int asked = 0;
+  while (!closed(fd)) {
+    int32_t err;
+    Stream s = open_stream(h, format, 1, &err);
+    if (!s) {
+      if (!asked++) {
+        fprintf(stderr, "naudio: no microphone (%d)\n", err);
+        if (naudio_mic_wanted) naudio_mic_wanted();
+      }
+      usleep(500000);  // the user may allow it meanwhile
+      continue;
+    }
+    for (;;) {
+      int32_t n = aa.read(s, buf, h->rate / 100 < sizeof(buf) / frame ? h->rate / 100
+                                                                       : sizeof(buf) / frame,
+                          200000000LL);
+      if (n < 0) break;  // e.g. another microphone: open it again
+      if (n == 0) {
+        if (closed(fd)) break;
+        continue;
+      }
+      if (h->format == PCM_S24_LE) {  // I32 to 24 bits in the low bytes of 32
+        int32_t* v = (int32_t*)buf;
+        for (size_t i = 0; i < (size_t)n * h->channels; i++) v[i] >>= 8;
+      }
+      size_t len = (size_t)n * frame;
+      for (size_t off = 0; off < len;) {
+        ssize_t w = send(fd, buf + off, len - off, MSG_NOSIGNAL);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) {
+          aa.close(s);
+          return;
+        }
+        off += w;
+      }
+    }
+    aa.close(s);
+  }
+}
+
 // One HAL stream: hello, then PCM until the HAL closes it.
 static void* serve(void* arg) {
   int fd = (int)(intptr_t)arg;
   struct naudio_hello h;
-  Builder b = NULL;
   Stream s = NULL;
-  if (read_full(fd, &h, sizeof(h)) || h.magic != NAUDIO_MAGIC || !h.rate || !h.channels ||
-      h.channels > 8)
+  if (read_full(fd, &h, sizeof(h)) || (h.magic != NAUDIO_MAGIC && h.magic != NAUDIO_MAGIC_IN) ||
+      !h.rate || !h.channels || h.channels > 8)
     goto out;
   int32_t format;
   unsigned in_sample;
@@ -99,19 +179,16 @@ static void* serve(void* arg) {
       fprintf(stderr, "naudio: unsupported format %d\n", h.format);
       goto out;
   }
-  if (aa.createStreamBuilder(&b)) goto out;
-  aa.setSampleRate(b, h.rate);
-  aa.setChannelCount(b, h.channels);
-  aa.setFormat(b, format);
-  aa.setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_NONE);
-  aa.setUsage(b, AAUDIO_USAGE_MEDIA);
-  int32_t r = aa.openStream(b, &s);
-  aa.deleteBuilder(b);
-  if (r || aa.requestStart(s)) {
+  unsigned frame = h.channels * in_sample;
+  if (h.magic == NAUDIO_MAGIC_IN) {
+    capture(fd, &h, format, frame);
+    goto out;
+  }
+  int32_t r;
+  if (!(s = open_stream(&h, format, 0, &r))) {
     fprintf(stderr, "naudio: can't open a %u Hz %u ch stream (%d)\n", h.rate, h.channels, r);
     goto out;
   }
-  unsigned frame = h.channels * in_sample;
   char buf[16384];
   size_t have = 0;
   for (;;) {

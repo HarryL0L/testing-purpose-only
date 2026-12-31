@@ -340,3 +340,13 @@ come alone from prebuilt/system, only those that changed, and are used from
 Android 17's next start. Three starts that don't get through: back to the app's
 own. tools/release-system.sh publishes them; a change in the app's own code
 still needs release.sh and the phone's installer.
+
+v0.77: the phone and Android 17 share (PhoneLink.java, a line of text per message
+over the socket @nphone; Android 17's side: nmode.PhoneLink, PhoneHals, Clip)
+- the media volume: one volume, not Android 17's on top of the phone's
+- the clipboard (text), when the user enters or leaves Android 17's screen
+- the vibrator: a HAL of our own instead of the image's example
+- the brightness: Android 17's slider sets the screen's while it shows
+and Android 17 records from the phone's microphone (naudio), once an app there
+wants to and the user allows it. The image's audio HAL lost 13% of every
+recording; naudio/patch_nbaio.py corrects it.

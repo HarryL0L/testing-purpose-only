@@ -127,6 +127,47 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
+    // The activity on the phone's screen, for what comes from elsewhere.
+    private static MainActivity shown;
+
+    /** The backlight Android 17's slider asked for, or the phone's own. */
+    static void showLight() {
+        PhoneLink link = PhoneLink.current();
+        if (shown == null) return;
+        android.view.WindowManager.LayoutParams p = shown.getWindow().getAttributes();
+        p.screenBrightness = link != null ? link.light() : -1;
+        shown.getWindow().setAttributes(p);
+    }
+
+    /** An app in Android 17 records, and this one may not yet: ask, once a run. */
+    static void askMicrophone() {
+        if (micAsked || shown == null || shown.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        micAsked = true;
+        shown.requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, 2);
+    }
+    private static boolean micAsked;
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        shown = this;
+        showLight();
+    }
+
+    @Override
+    protected void onStop() {
+        if (shown == this) shown = null;
+        if (PhoneLink.current() != null) PhoneLink.current().left();
+        super.onStop();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus && PhoneLink.current() != null) PhoneLink.current().entered();
+    }
+
     // Until Android 17 is installed: the setup's progress, or how to get it.
     private void checkSetup() {
         boolean setup = SetupService.running;

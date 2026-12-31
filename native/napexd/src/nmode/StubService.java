@@ -69,6 +69,8 @@ public class StubService extends Binder {
         // The battery HAL with the phone's battery (Health): the image's reports
         // a fixed one. nzygote no longer starts that one (the app patches it out).
         ServiceManager.addService(Health.NAME, new Health());
+        // The vibrator and the backlight, the phone's likewise
+        PhoneHals.start();
         // The Wi-Fi service, showing the phone's connection
         try {
             new Wifi().serve();

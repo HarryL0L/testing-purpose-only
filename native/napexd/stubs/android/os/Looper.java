@@ -1,1 +1,1 @@
-package android.os; public final class Looper { public static void prepareMainLooper() {} public static void loop() {} public static Looper getMainLooper() { throw new RuntimeException(); } }
+package android.os; public final class Looper { public static void prepareMainLooper() {} public static void prepare() {} public static void loop() {} public static Looper getMainLooper() { throw new RuntimeException(); } }

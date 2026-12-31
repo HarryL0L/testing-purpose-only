@@ -83,6 +83,7 @@ public final class RuntimeService extends Service {
             writeNetwork(a17);  // offline, until the phone says otherwise
             cm.registerDefaultNetworkCallback(network);
         }
+        if (link == null) link = new PhoneLink(this);
         if (!Native.running()) {
             String dir = a17;
             new Thread(() -> startAndroid(dir), "a17-start").start();
@@ -146,6 +147,8 @@ public final class RuntimeService extends Service {
             {GALLERY, "root/product/app/Gallery2/Gallery2.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
+            // and its microphone pipe, which lost 13% of the sound (native/naudio/patch_nbaio.py)
+            {"libnbaio_mono.so", "root/apex/com.android.hardware.audio/lib64/libnbaio_mono.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
             // kernel (tools/fusetest); libfuse.so is MediaProvider's own.
             {"fusetest", "root/data/local/tmp/fusetest/fusetest"},
@@ -287,6 +290,7 @@ public final class RuntimeService extends Service {
     }
 
     private BroadcastReceiver battery;
+    private PhoneLink link;
 
     private android.net.ConnectivityManager.NetworkCallback network;
     private android.net.LinkProperties links;
@@ -476,6 +480,11 @@ public final class RuntimeService extends Service {
         try {
             String s = new String(java.nio.file.Files.readAllBytes(f.toPath()));
             String t = s.replace(line, "");
+            // the vibrator and the backlight: napexd's nmode.PhoneHals
+            for (String hal : new String[] {
+                    "com.android.hardware.vibrator/bin/hw/android.hardware.vibrator-service.example",
+                    "com.google.cf.light/bin/hw/android.hardware.light-service.cuttlefish"})
+                t = t.replace("    /apex/" + hal + " \\\n", "");
             if (!t.contains("mediaserver </dev/null")) t = t.replace(audio, media);
             if (!t.contains("mediaextractor </dev/null"))
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
@@ -701,6 +710,7 @@ public final class RuntimeService extends Service {
     public void onDestroy() {
         watching = false;
         if (battery != null) unregisterReceiver(battery);
+        if (link != null) link.stop();
         if (network != null) {
             getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(network);
             network = null;

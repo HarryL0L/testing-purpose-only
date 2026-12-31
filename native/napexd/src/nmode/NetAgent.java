@@ -63,6 +63,7 @@ public final class NetAgent {
     Looper.prepareMainLooper();
     Class<?> at = Class.forName("android.app.ActivityThread");
     Context context = (Context) at.getMethod("getSystemContext").invoke(at.getMethod("systemMain").invoke(null));
+    PhoneLink.start(context);
     IBinder s = service;
     new Thread(() -> follow(context, s), TAG).start();
     Looper.loop();

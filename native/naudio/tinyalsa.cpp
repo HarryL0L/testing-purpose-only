@@ -4,7 +4,8 @@
  * /dev/snd, which an app can't open (the example HAL's primary output then
  * sits in state ERROR and drops every burst). A playback stream is a
  * connection to naudio (naudio.c, on the host side: AAudio), a header and
- * the PCM. Capture streams record silence. There are no mixers or hw_params:
+ * the PCM; a capture stream gets the phone's microphone the same way, and
+ * silence as long as there is none. There are no mixers or hw_params:
  * the HAL already copes with those failing.
  *
  * Timing: the HAL paces itself on pcm_write blocking and on
@@ -13,9 +14,11 @@
  * in flight.
  */
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -29,13 +32,14 @@
 #define EXPORT extern "C" __attribute__((visibility("default")))
 
 struct pcm {  // calloc'ed
-  int fd;  // naudio connection (playback), -1 if none
+  int fd;  // naudio connection, -1 if none
   bool input;
   pcm_config config;
   unsigned frame_bytes;
   uint64_t written;  // frames
   int64_t start_ns;  // when frame 0 of the current run plays
   bool running;
+  bool primed;  // capture: some of the microphone's sound is in hand
   char error[128];
 };
 
@@ -88,13 +92,14 @@ static void pace(pcm* p, unsigned n) {
   }
 }
 
-static int connect_naudio(const pcm_config* c) {
+static int connect_naudio(const pcm_config* c, bool input) {
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return -1;
   sockaddr_un a = {};
   a.sun_family = AF_UNIX;
   strncpy(a.sun_path, NAUDIO_SOCKET, sizeof(a.sun_path) - 1);
-  naudio_hello h = {NAUDIO_MAGIC, c->rate, c->channels, (int32_t)c->format};
+  const uint32_t magic = input ? NAUDIO_MAGIC_IN : NAUDIO_MAGIC;
+  naudio_hello h = {magic, c->rate, c->channels, (int32_t)c->format};
   if (connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 ||
       write(fd, &h, sizeof(h)) != (ssize_t)sizeof(h)) {
     close(fd);
@@ -122,7 +127,7 @@ EXPORT struct pcm* pcm_open(unsigned int card, unsigned int device, unsigned int
   if (!p->config.period_size) p->config.period_size = p->config.rate / 100;
   if (!p->config.period_count) p->config.period_count = 4;
   p->frame_bytes = p->config.channels * bytes_per_sample(p->config.format);
-  if (!p->input && (p->fd = connect_naudio(&p->config)) < 0)
+  if ((p->fd = connect_naudio(&p->config, p->input)) < 0 && !p->input)
     snprintf(p->error, sizeof(p->error), "cannot connect to naudio for card %u device %u: %s",
              card, device, strerror(errno));
   return p;
@@ -167,17 +172,59 @@ EXPORT int pcm_write(struct pcm* p, const void* data, unsigned int count) {
   return 0;
 }
 
+static bool closed(int fd) {
+  char c;
+  return recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT) == 0;
+}
+
 EXPORT int pcm_read(struct pcm* p, void* data, unsigned int count) {
   if (!p || !p->input) return -EBADF;
-  memset(data, 0, count);
   // capture as the clock delivers it: the frames read can't be ahead of now
   unsigned n = count / p->frame_bytes;
   if (!p->running) {
-    p->start_ns = now_ns();
+    // Half a read late: the HAL takes a buffer out of its pipe every buffer's
+    // length from its start, and would do so just as this fills it
+    p->start_ns = now_ns() + (int64_t)(n * 500000000ULL / p->config.rate);
     p->running = true;
   }
   p->written += n;
   int64_t at = p->start_ns + (int64_t)(p->written * 1000000000ULL / p->config.rate);
+  // What the microphone has by then; silence for what is late or missing
+  unsigned got = 0;
+  if (p->fd >= 0) {
+    // The phone's clock runs a little differently: over 200 ms behind, skip
+    int behind = 0;
+    int most = p->config.rate / 5 * p->frame_bytes;
+    if (ioctl(p->fd, FIONREAD, &behind) == 0 && behind > most) {
+      char skip[4096];
+      for (int left = (behind - most / 2) / (int)p->frame_bytes * p->frame_bytes; left > 0;) {
+        ssize_t r = recv(p->fd, skip, left < (int)sizeof(skip) ? left : sizeof(skip), MSG_DONTWAIT);
+        if (r <= 0) break;
+        left -= r;
+      }
+    }
+    // It comes in bursts: begin with 40 ms in hand
+    if (!p->primed) p->primed = behind >= most / 5;
+    while (got < count && (p->primed || closed(p->fd))) {
+      ssize_t r = recv(p->fd, static_cast<char*>(data) + got, count - got, MSG_DONTWAIT);
+      if (r > 0) {
+        got += r;
+        continue;
+      }
+      if (r < 0 && errno == EINTR) continue;
+      if (r == 0 || errno != EAGAIN) {
+        close(p->fd);
+        p->fd = -1;
+        break;
+      }
+      int64_t left = at - now_ns();
+      // (a frame begun is read to its end, or the samples would shift)
+      if (left <= 0 && got % p->frame_bytes == 0) break;
+      pollfd pf = {p->fd, POLLIN, 0};
+      poll(&pf, 1, left > 1000000 ? (int)(left / 1000000) : 1);
+    }
+  }
+  memset(static_cast<char*>(data) + got, 0, count - got);
   int64_t wait = at - now_ns();
   if (wait > 0) {
     timespec ts = {(time_t)(wait / 1000000000LL), (long)(wait % 1000000000LL)};
