@@ -102,6 +102,8 @@ installd </dev/null >/dev/null 2>&1 &
 # (ncomposer, frames to /data/vendor/nfb) and SurfaceFlinger.
 /vendor/bin/nalloc </dev/null >/dev/null 2>&1 &
 ncomposer </dev/null >/dev/null 2>&1 &
+# The phone's sensors (SensorService waits for them)
+while :; do nsensors; sleep 1; done </dev/null >/dev/null 2>&1 &
 # SurfaceFlinger restarts when it ends, and zygote with it, as init does
 # (surfaceflinger.rc: onrestart restart zygote): system_server and the apps
 # hold the old one's layers, and system_server waits for it forever (its

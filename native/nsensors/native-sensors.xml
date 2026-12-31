@@ -1,0 +1,8 @@
+<!-- The phone's sensors in native mode (native/nsensors). -->
+<manifest version="8.0" type="device">
+    <hal format="aidl">
+        <name>android.hardware.sensors</name>
+        <version>3</version>
+        <fqname>ISensors/default</fqname>
+    </hal>
+</manifest>

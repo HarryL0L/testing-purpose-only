@@ -34,7 +34,7 @@ final class Native {
     /** From naudio's thread: a recording found no microphone it may use. */
     @SuppressWarnings("unused")
     private static void micWanted() {
-        new android.os.Handler(android.os.Looper.getMainLooper()).post(MainActivity::askMicrophone);
+        MainActivity.ask(android.Manifest.permission.RECORD_AUDIO);
     }
 
     // Import: a tar stream (Termux: tar --xattrs ... a17) read from fd into dir.

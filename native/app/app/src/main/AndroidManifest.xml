@@ -7,6 +7,8 @@
     <!-- Android 17's vibrator, and its microphone (asked for when an app there records) -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The step counter, once an app in Android 17 wants it -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- its own updates (Updater); the phone asks each time -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

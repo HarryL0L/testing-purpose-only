@@ -84,6 +84,7 @@ public final class RuntimeService extends Service {
             cm.registerDefaultNetworkCallback(network);
         }
         if (link == null) link = new PhoneLink(this);
+        if (sensors == null) sensors = new PhoneSensors(this);
         if (!Native.running()) {
             String dir = a17;
             new Thread(() -> startAndroid(dir), "a17-start").start();
@@ -92,6 +93,7 @@ public final class RuntimeService extends Service {
     }
 
     private static final String KEYBOARD = "latinime.bin", GALLERY = "gallery.bin";
+    static final String FEATURES = "root/vendor/etc/permissions/native-unavailable-features.xml";
     private static final String PANVK = "root/apex/com.google.cf.vulkan/lib64/hw/vulkan.panvk.so";
 
     /**
@@ -117,7 +119,10 @@ public final class RuntimeService extends Service {
             {"patches.txt", SettingsPatch.LIST},
             // hardware the image declares and native mode lacks (config/); Wi-Fi
             // isn't in it any more: napexd shows the phone's
-            {"features.xml", "root/vendor/etc/permissions/native-unavailable-features.xml"},
+            {"features.xml", FEATURES},
+            // the sensors HAL, the phone's behind it (PhoneSensors); and that there is one
+            {"nsensors", "root/system/bin/nsensors"},
+            {"native-sensors.xml", "root/vendor/etc/vintf/manifest/native-sensors.xml"},
             // video: PanVK's gralloc0 module (YUV buffers, else SurfaceFlinger
             // aborts on the first frame) and the libhardware that finds it
             {"gralloc.default.so", "root/apex/com.google.cf.vulkan/lib64/hw/gralloc.default.so"},
@@ -293,6 +298,7 @@ public final class RuntimeService extends Service {
 
     private BroadcastReceiver battery;
     private PhoneLink link;
+    private PhoneSensors sensors;
 
     private android.net.ConnectivityManager.NetworkCallback network;
     private android.net.LinkProperties links;
@@ -304,6 +310,9 @@ public final class RuntimeService extends Service {
             + "while :; do CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetAgent; sleep 5; done \\\n"
             + "    </dev/null >/dev/null 2>&1 &\n";
 
+    private static final String COMPOSER = "ncomposer </dev/null >/dev/null 2>&1 &\n";
+    private static final String SENSORS = "# The phone's sensors (SensorService waits for them)\n"
+            + "while :; do nsensors; sleep 1; done </dev/null >/dev/null 2>&1 &\n";
     private static final String STUBS = "CLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.StubService";
     private static final String NET_SERVICE_ONCE =
             "\nCLASSPATH=/system/framework/napexd.jar app_process64 /system/bin nmode.NetService \\\n";
@@ -471,8 +480,9 @@ public final class RuntimeService extends Service {
     /**
      * Older roots' nzygote starts the image's battery HAL (cuttlefish's, a fixed
      * 85%, always charging); napexd serves the phone's battery in its place.
+     * Returns whether it starts nsensors.
      */
-    private static void patchNzygote(String dir) {
+    private static boolean patchNzygote(String dir) {
         java.io.File f = new java.io.File(dir, "root/system/bin/nzygote");
         String line = "    /apex/com.google.cf.health/bin/hw/android.hardware.health-service.cuttlefish \\\n";
         // mediaserver (media.player: MediaProvider's scanner waits for it
@@ -492,6 +502,7 @@ public final class RuntimeService extends Service {
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
             t = t.replace(NET_SERVICE_ONCE, "\n" + NET_SERVICE_RUN);  // until v0.64
+            if (!t.contains("do nsensors;")) t = t.replace(COMPOSER, COMPOSER + SENSORS);
             if (!t.contains("nmode.NetAgent")) t = t.replace(STUBS, NET_AGENT + STUBS);
             if (!t.contains("/dev/socket/.zygote") && t.contains(SURFACEFLINGER) && t.contains(ZYGOTE))
                 t = t.replace(SURFACEFLINGER, SURFACEFLINGER_RESTART).replace(ZYGOTE, ZYGOTE_RESTART);
@@ -500,10 +511,11 @@ public final class RuntimeService extends Service {
             int to = from < 0 ? -1 : t.indexOf(DEXOPT_END, from);
             if (to >= 0) t = t.substring(0, from) + t.substring(to + DEXOPT_END.length());
             t = t.replace(AUDIOSERVER, AUDIOSERVER + DEXOPT);
-            if (t.equals(s)) return;
-            java.nio.file.Files.write(f.toPath(), t.getBytes());
+            if (!t.equals(s)) java.nio.file.Files.write(f.toPath(), t.getBytes());
+            return t.contains("do nsensors;") && new java.io.File(dir, "root/system/bin/nsensors").canExecute();
         } catch (java.io.IOException e) {
             android.util.Log.e("a17", "can't update nzygote", e);
+            return false;
         }
     }
 
@@ -532,7 +544,7 @@ public final class RuntimeService extends Service {
         new java.io.File(dir, "root/product/media/bootanimation.zip").delete();
         LogSaver.trim(LogTail.file(this));
         removeTestApps(dir);
-        patchNzygote(dir);
+        PhoneSensors.install(this, dir, patchNzygote(dir));
         SettingsPatch.apply(dir);
         linkSharedStorage(dir);
         repairAppDataOwners(dir);
@@ -713,6 +725,7 @@ public final class RuntimeService extends Service {
         watching = false;
         if (battery != null) unregisterReceiver(battery);
         if (link != null) link.stop();
+        if (sensors != null) sensors.stop();
         if (network != null) {
             getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(network);
             network = null;

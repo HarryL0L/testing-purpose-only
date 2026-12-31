@@ -28,7 +28,8 @@ import java.util.TreeMap;
  *   kind 5        the viewer is on the phone's screen (again): wake up
  *   kind 6        another finger's place, for the touch record that follows
  *   kind 7/8      one more finger down / one of several up
- * pointer is the finger's id, for the touches.
+ * pointer is the finger's id, for the touches. The phone's screen stays upright:
+ * with Android turned, (x, y) is turned to its way up (Turn).
  *
  * It also keeps Android awake (Awake below).
  *
@@ -68,6 +69,7 @@ public final class NInput {
     long downTime = 0;
     boolean waking = false;  // this touch only wakes the screen
     TreeMap<Integer, int[]> fingers = new TreeMap<>();  // by pointer id: where
+    Turn turn = Turn.now();
     byte[] rec = new byte[16];
     try (LocalSocket sock = s) {
       DataInputStream in = new DataInputStream(sock.getInputStream());
@@ -83,11 +85,12 @@ public final class NInput {
           // the fingers on the screen; an event's others come first (kind 6)
           if (kind == 0) {
             fingers.clear();
+            turn = Turn.now();
             downTime = now;
           }
           // (one that came down before the viewer connected: not begun here)
           if (kind == 7 ? fingers.isEmpty() : kind != 0 && !fingers.containsKey(id)) continue;
-          fingers.put(id, new int[] {x, y});
+          fingers.put(id, turn.map(x, y));
           if (kind == 6) continue;
           int at = fingers.headMap(id).size() << MotionEvent.ACTION_POINTER_INDEX_SHIFT;
           touch(kind == 0 ? MotionEvent.ACTION_DOWN : kind == 1 ? MotionEvent.ACTION_UP
@@ -109,6 +112,36 @@ public final class NInput {
     }
     // the viewer went in the middle of a touch
     if (!fingers.isEmpty()) touch(MotionEvent.ACTION_CANCEL, downTime, SystemClock.uptimeMillis(), fingers, -1);
+  }
+
+  /** How Android's picture is turned on the screen, and the screen's size (upright). */
+  private static final class Turn {
+    private int mRotation, mWidth, mHeight;
+
+    static Turn now() {
+      Turn t = new Turn();
+      try {
+        Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
+        Object i = g.getMethod("getDisplayInfo", int.class).invoke(g.getMethod("getInstance").invoke(null), 0);
+        Class<?> c = i.getClass();
+        int w = c.getField("logicalWidth").getInt(i), h = c.getField("logicalHeight").getInt(i);
+        t.mRotation = c.getField("rotation").getInt(i);
+        t.mWidth = t.mRotation % 2 == 0 ? w : h;
+        t.mHeight = t.mRotation % 2 == 0 ? h : w;
+      } catch (Exception e) {
+        System.err.println("ninput: rotation: " + e);
+      }
+      return t;
+    }
+
+    int[] map(int x, int y) {
+      switch (mRotation) {
+        case 1: return new int[] {y, mWidth - 1 - x};
+        case 2: return new int[] {mWidth - 1 - x, mHeight - 1 - y};
+        case 3: return new int[] {mHeight - 1 - y, x};
+        default: return new int[] {x, y};
+      }
+    }
   }
 
   /** One event with all fingers on the screen; `up`: the id of the one that leaves. */

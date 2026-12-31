@@ -139,25 +139,36 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         shown.getWindow().setAttributes(p);
     }
 
-    /** An app in Android 17 records, and this one may not yet: ask, once a run. */
-    static void askMicrophone() {
-        if (micAsked || shown == null || shown.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-                == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
-        micAsked = true;
-        shown.requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, 2);
+    /** An app in Android 17 records, or counts steps, and this one may not yet: ask, once a run. */
+    static void ask(String permission) {
+        ASK.post(() -> {
+            if (shown == null || shown.checkSelfPermission(permission)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED || !asked.add(permission)) return;
+            shown.requestPermissions(new String[] {permission}, 2);
+        });
     }
-    private static boolean micAsked;
+    private static final Handler ASK = new Handler(Looper.getMainLooper());
+    private static final java.util.Set<String> asked = new java.util.HashSet<>();
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        PhoneSensors.shown(shown != null);  // steps, now that it may
+    }
 
     @Override
     protected void onStart() {
         super.onStart();
         shown = this;
         showLight();
+        PhoneSensors.shown(true);
     }
 
     @Override
     protected void onStop() {
-        if (shown == this) shown = null;
+        if (shown == this) {
+            shown = null;
+            PhoneSensors.shown(false);
+        }
         if (PhoneLink.current() != null) PhoneLink.current().left();
         super.onStop();
     }

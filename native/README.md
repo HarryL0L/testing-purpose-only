@@ -354,3 +354,8 @@ recording; naudio/patch_nbaio.py corrects it.
 v0.78: Settings' "Sound & vibration" and "Accessibility" no longer crash without
 Bluetooth. What SettingsPatch changes in the image's apps is now a list,
 assets/patches.txt, one of the parts a system update can bring.
+
+v0.79: the phone's sensors, and Android 17 turns with the phone. nsensors
+(nsensors/) is Android 17's sensors HAL; the app's PhoneSensors gives it the
+phone's sensors and their readings (socket @nsensors), motion only while Android
+17's screen shows. The app itself stays upright: NInput turns the touches.
