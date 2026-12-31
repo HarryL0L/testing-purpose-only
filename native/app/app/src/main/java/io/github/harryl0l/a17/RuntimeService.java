@@ -182,6 +182,8 @@ public final class RuntimeService extends Service {
                 dst.getParentFile().setReadable(true, false);
                 dst.getParentFile().setExecutable(true, false);
             }
+            // ART compiles no app whose APK others can't read
+            if (f[0].endsWith(".bin")) dst.setReadable(true, false);
             java.io.File part = updated ? SystemUpdate.part(updates, f[0]) : null;
             try (java.io.InputStream in = part != null ? new java.io.FileInputStream(part) : getAssets().open(f[0]);
                  java.io.OutputStream out = f[0].endsWith(".bin") && !back && isCurrent(dst, in.available(), updates)
@@ -199,14 +201,9 @@ public final class RuntimeService extends Service {
                     tmp.delete();
                     continue;
                 }
-                try {
-                    SettingsPatch.recompile(dir, f[0].equals(GALLERY)
-                            ? "com.android.gallery3d" : "com.android.inputmethod.latin");
-                } catch (java.io.IOException e) {
-                    android.util.Log.w("a17", "recompile " + f[0], e);
-                }
             }
             tmp.setExecutable(true, false);
+            if (f[0].endsWith(".bin")) tmp.setReadable(true, false);
             if (!tmp.renameTo(dst)) android.util.Log.e("a17", "can't replace " + dst);
         }
     }
@@ -339,10 +336,11 @@ public final class RuntimeService extends Service {
 
     // The image's apps come without compiled code, and setup only verifies
     // them: SystemUI, the launcher and the rest ran in ART's interpreter after
-    // every start, until its JIT caught up. ART Service compiles them, once a
-    // root, in the background; a program uses it from its next start.
+    // every start, until its JIT caught up; an app one installs is only verified
+    // too. ART Service compiles them once, in the background; a program uses it
+    // from its next start.
     private static final String DEXOPT =
-            "# The system's apps, compiled once (ART Service; /data/local/tmp/dexopt.log)\n"
+            "# The system's apps, compiled once, and the user's (ART Service; /data/local/tmp/dexopt.log)\n"
             + "(until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 2; done\n"
             + "touch /data/local/tmp/nstarted\n"  // STARTED
             // v0.50 switched window blur off: on again, once
@@ -354,16 +352,37 @@ public final class RuntimeService extends Service {
             + "export ANGLE_FEATURE_OVERRIDES_DISABLED=none\n"
             + "export ANGLE_FEATURE_OVERRIDES_ENABLED=supportsHostImageCopy\n"
             + "$t 'CPU writes') >/data/local/tmp/ngltest.log 2>&1\n"
-            + "d=/data/local/tmp/dexopt.done; touch $d\n"
+            // A line per app and its APK as it was: one that changed is compiled again
+            + "rm -f /data/local/tmp/dexopt.done; d=/data/local/tmp/dexopt.list; touch $d\n"
+            + "compile() {\n"
+            + "  a=$(pm path $1 | head -n 1); a=${a#package:}; [ -n \"$a\" ] || return\n"
+            + "  k=\"$1 $(stat -c '%n %s %Y' $a)\"; grep -qxF \"$k\" $d && return\n"
+            + "  r=$(cmd package compile -m speed -p PRIORITY_BACKGROUND -f $1 2>&1)\n"
+            + "  echo \"$(date) $1: $r\"\n"
+            + "  case \"$r\" in *Success*) grep -v \"^$1 \" $d >$d.new; echo \"$k\" >>$d.new; mv $d.new $d;; esac\n"
+            + "}\n"
             + "for p in com.android.systemui com.android.launcher3 com.android.settings \\\n"
-            + "    com.android.inputmethod.latin com.android.documentsui com.android.gallery3d \\\n"
-            + "    com.android.wallpaper com.android.permissioncontroller \\\n"
-            + "    com.android.providers.media.module com.android.phone; do\n"
-            + "  grep -qx $p $d && continue\n"
-            + "  echo \"$(date) $p\"\n"
-            + "  r=$(cmd package compile -m speed -p PRIORITY_BACKGROUND -f $p 2>&1); echo \"$r\"\n"
-            + "  case \"$r\" in *Success*) echo $p >> $d;; esac\n"
-            + "done; echo \"$(date) done\") </dev/null >>/data/local/tmp/dexopt.log 2>&1 &\n";
+            + "    com.android.inputmethod.latin com.android.gallery3d com.android.documentsui \\\n"
+            + "    com.android.providers.media.module com.android.permissioncontroller \\\n"
+            + "    com.android.packageinstaller com.android.intentresolver com.android.wallpaper; do\n"
+            + "  compile $p\n"
+            + "done\n"
+            // the user's own apps, and later those installed or updated meanwhile
+            + "was=none\n"
+            + "while :; do\n"
+            + "  now=$(pm list packages -3 -f)\n"
+            + "  if [ \"$now\" != \"$was\" ]; then\n"
+            + "    for p in $(pm list packages -3); do compile ${p#package:}; done\n"
+            + "    [ \"$was\" != none ] || for p in com.android.contacts com.android.dialer com.android.messaging \\\n"
+            + "        com.android.deskclock com.android.calendar com.android.camera2 com.android.photopicker \\\n"
+            + "        com.android.webview com.android.phone com.android.quicksearchbox \\\n"
+            + "        com.android.settings.intelligence com.android.providers.contacts; do\n"
+            + "      compile $p\n"
+            + "    done\n"
+            + "    was=$now; echo \"$(date) done\"\n"
+            + "  fi\n"
+            + "  sleep 300\n"
+            + "done) </dev/null >>/data/local/tmp/dexopt.log 2>&1 &\n";
 
     // SurfaceFlinger and zygote restart when they end, as init restarts them
     // (native/tools/mini_root.py has the same lines): with SurfaceFlinger gone,

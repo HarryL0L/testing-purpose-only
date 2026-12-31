@@ -362,3 +362,10 @@ phone's sensors and their readings (socket @nsensors), motion only while Android
 
 v0.80: the Log screen tidied: display switches on top, the log below, colours
 from the phone's Material You. MaterialSwitch draws Material 3's switch.
+
+v0.81: more apps have compiled code. Gallery's never compiled (ART wants an APK
+others can read), the keyboard's was for the APK before v0.68, and the apps one
+installs were only verified. nzygote now keeps a line per app and its APK
+(/data/local/tmp/dexopt.list) and compiles what is new or changed, the user's
+apps included, also while Android 17 runs. The Log screen lists app start times
+and the apps' shader caches.

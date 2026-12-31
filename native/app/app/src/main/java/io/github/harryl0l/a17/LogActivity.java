@@ -340,6 +340,20 @@ public final class LogActivity extends Activity {
         for (String l : LogTail.lines(new File(root, "data/local/tmp/dexopt.log"), 4096)) {
             sb.append(l).append('\n');
         }
+        sb.append("== app starts\n");
+        List<String> starts = new java.util.ArrayList<>();
+        for (String l : LogTail.lines(LogTail.file(this), 16 << 20)) {
+            if (l.contains("ActivityTaskManager: Displayed")) starts.add(l);
+        }
+        for (String l : starts.subList(Math.max(0, starts.size() - 15), starts.size())) sb.append(l).append('\n');
+        // What HWUI kept of its shaders: an app without draws its first frames slowly
+        sb.append("== shader caches\n");
+        File[] apps = new File(root, "data/user_de/0").listFiles();
+        for (File a : apps == null ? new File[0] : apps) {
+            File f = new File(a, "cache/com.android.skia.shaders_cache");
+            if (!f.exists()) f = new File(a, "code_cache/com.android.skia.shaders_cache");
+            if (f.exists()) sb.append(a.getName()).append(' ').append(f.length()).append('\n');
+        }
         sb.append("== clocks\n");
         for (String l : LogTail.lines(new File(root, "data/local/tmp/clock.log"), 1024)) {
             sb.append(l).append('\n');

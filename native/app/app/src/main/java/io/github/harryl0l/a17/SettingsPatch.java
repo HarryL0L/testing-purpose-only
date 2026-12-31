@@ -62,7 +62,6 @@ final class SettingsPatch {
                 tmp.setReadable(true, false);
                 if (!tmp.renameTo(apk)) throw new IOException("can't replace " + apk);
                 android.util.Log.i("a17", app + ": patched");
-                recompile(dir, app);
             }
             Files.write(stamp.toPath(), id(apk, list).getBytes());
         } catch (Exception e) {
@@ -70,14 +69,6 @@ final class SettingsPatch {
         } finally {
             tmp.delete();
         }
-    }
-
-    // Its compiled code is for the old dex: nzygote's list of apps already compiled
-    static void recompile(String dir, String app) throws IOException {
-        File done = new File(dir, "root/data/local/tmp/dexopt.done");
-        if (!done.isFile()) return;
-        String s = new String(Files.readAllBytes(done.toPath()));
-        Files.write(done.toPath(), s.replace(app + "\n", "").getBytes());
     }
 
     private static String id(File f, long list) {

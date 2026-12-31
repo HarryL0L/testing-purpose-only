@@ -148,21 +148,40 @@ mediaserver </dev/null >/dev/null 2>&1 &
 mediametrics </dev/null >/dev/null 2>&1 &
 cameraserver </dev/null >/dev/null 2>&1 &
 audioserver </dev/null >/dev/null 2>&1 &
-# The system's apps, compiled once (ART Service; /data/local/tmp/dexopt.log)
+# The system's apps, compiled once, and the user's (ART Service; /data/local/tmp/dexopt.log)
 (until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
 b=/data/local/tmp/blur.done
 [ ! -e $b ] || { settings put global disable_window_blurs 0 && rm $b; }
 sleep 40
-d=/data/local/tmp/dexopt.done; touch $d
+rm -f /data/local/tmp/dexopt.done; d=/data/local/tmp/dexopt.list; touch $d
+compile() {
+  a=$(pm path $1 | head -n 1); a=${a#package:}; [ -n "$a" ] || return
+  k="$1 $(stat -c '%n %s %Y' $a)"; grep -qxF "$k" $d && return
+  r=$(cmd package compile -m speed -p PRIORITY_BACKGROUND -f $1 2>&1)
+  echo "$(date) $1: $r"
+  case "$r" in *Success*) grep -v "^$1 " $d >$d.new; echo "$k" >>$d.new; mv $d.new $d;; esac
+}
 for p in com.android.systemui com.android.launcher3 com.android.settings \\
-    com.android.inputmethod.latin com.android.documentsui com.android.gallery3d \\
-    com.android.wallpaper com.android.permissioncontroller \\
-    com.android.providers.media.module com.android.phone; do
-  grep -qx $p $d && continue
-  echo "$(date) $p"
-  r=$(cmd package compile -m speed -p PRIORITY_BACKGROUND -f $p 2>&1); echo "$r"
-  case "$r" in *Success*) echo $p >> $d;; esac
-done; echo "$(date) done") </dev/null >>/data/local/tmp/dexopt.log 2>&1 &
+    com.android.inputmethod.latin com.android.gallery3d com.android.documentsui \\
+    com.android.providers.media.module com.android.permissioncontroller \\
+    com.android.packageinstaller com.android.intentresolver com.android.wallpaper; do
+  compile $p
+done
+was=none
+while :; do
+  now=$(pm list packages -3 -f)
+  if [ "$now" != "$was" ]; then
+    for p in $(pm list packages -3); do compile ${p#package:}; done
+    [ "$was" != none ] || for p in com.android.contacts com.android.dialer com.android.messaging \\
+        com.android.deskclock com.android.calendar com.android.camera2 com.android.photopicker \\
+        com.android.webview com.android.phone com.android.quicksearchbox \\
+        com.android.settings.intelligence com.android.providers.contacts; do
+      compile $p
+    done
+    was=$now; echo "$(date) done"
+  fi
+  sleep 300
+done) </dev/null >>/data/local/tmp/dexopt.log 2>&1 &
 mkdir -p /data/misc/keystore
 keystore2 /data/misc/keystore </dev/null >/dev/null 2>&1 &
 # tombstoned: Java stack dumps (ANRs, the watchdog) and crash reports
