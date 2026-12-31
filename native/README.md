@@ -373,3 +373,11 @@ and the apps' shader caches.
 System update 1 for v0.81: system_server no longer looks for adbd and storaged
 every second for good (StubService: USB debugging off, a stand-in storaged).
 They were most of what log.txt gained while Android 17 was idle.
+
+v0.82: the GPU's speed as things start to move. The phone's GPU driver looks at
+the load every 100 ms and hears nothing of PanVK's frames, so short animations
+(all apps, opening an app, the shade) ran on a slow GPU at first: frames got
+steadily later and then recovered. app/.../cpp/gpustart.h gives the GPU a lowest
+clock for the first 450 ms of a movement, by /proc/ged, and always gives it
+back. A random half goes without, to see what it's worth: the Log screen's "the
+GPU's speed as things start to move" has late frames with and without.

@@ -358,6 +358,10 @@ public final class LogActivity extends Activity {
         for (String l : LogTail.lines(new File(root, "data/local/tmp/clock.log"), 1024)) {
             sb.append(l).append('\n');
         }
+        sb.append("== the GPU's speed as things start to move\n");
+        for (String l : LogTail.lines(new File(root, "data/local/tmp/gpustart.log"), 12288)) {
+            sb.append(l).append('\n');
+        }
         sb.append("== GPU texture test\n");
         for (String l : LogTail.lines(new File(root, "data/local/tmp/ngltest.log"), 2048)) {
             sb.append(l).append('\n');

@@ -50,6 +50,7 @@
 #include <vector>
 
 #include "clockfloor.h"
+#include "gpustart.h"
 #include "nviewer.h"
 #include "zerocopy.h"
 
@@ -274,6 +275,7 @@ void ViewerLoop(ANativeWindow* win) {
     }
     if (n != sizeof(f) || f.magic != NVIEWER_FRAME) continue;
     int64_t t0 = NowNs();
+    gpustart::Frame(t0);
     Buffer& b = bufs[f.buffer_id];
     // The buffer's fd (first frame naming it) and the GPU's acquire fence,
     // in that order (nviewer.h)
@@ -830,6 +832,7 @@ JNI(jintArray, displaySize)(JNIEnv* env, jclass) {
 }
 
 JNI(void, input)(JNIEnv*, jclass, jint kind, jint pointer, jint x, jint y) {
+  if (kind == 0) gpustart::Moving();  // a finger comes down
   SendInput(kind, pointer, x, y);
 }
 
@@ -848,6 +851,10 @@ JNI(jboolean, start)(JNIEnv* env, jclass, jstring jdir, jobjectArray jprops) {
   {
     std::lock_guard<std::mutex> g(g_log_mu);
     g_view_log = dir + "/root/data/local/tmp/viewer.log";
+  }
+  {
+    std::lock_guard<std::mutex> g(gpustart::S().mu);
+    gpustart::S().log = dir + "/root/data/local/tmp/gpustart.log";
   }
   StopAll(dir);  // leftovers of an earlier run
   std::thread(Supervise, dir, props).detach();

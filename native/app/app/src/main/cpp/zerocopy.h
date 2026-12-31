@@ -31,6 +31,7 @@
 #include <thread>
 #include <vector>
 
+#include "gpustart.h"
 #include "nviewer.h"
 
 namespace zerocopy {
@@ -396,7 +397,7 @@ class Screen : public std::enable_shared_from_this<Screen> {
       close(s.present_);
       if (t > 0) {
         if (s.last_ && t > s.last_ && t - s.last_ < 400000000LL)
-          s.gaps_.push_back((t - s.last_) / 1e6f);
+          s.gaps_.push_back((t - s.last_) / 1e6f), gpustart::Shown(t, s.last_, g_period);
         if (s.handed_ && t > s.handed_) s.late_.push_back((t - s.handed_) / 1e6f);
         s.last_ = t;
       }
