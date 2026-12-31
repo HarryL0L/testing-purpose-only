@@ -1,0 +1,73 @@
+# Changes to the image's own apps (SettingsPatch.java makes them before Android 17
+# starts; a system update can bring a newer list).
+#
+#   app PACKAGE APK     the changes below are to this app
+#   dex                 ... in one dex file, the one that has all of the lines
+#                       until the next "dex", each once (or already changed)
+#   FROM TO             code as in the image, and the same length in its place
+#
+# The dex files are stored uncompressed, and the image has no compiled copy of them.
+
+app com.android.settings system_ext/priv-app/Settings/Settings.apk
+
+# "Developer options" crashed without a Wi-Fi service: "Wi-Fi scan throttling"
+# and "Wi-Fi verbose logging" (WifiScanThrottling-, WifiVerboseLogging-
+# PreferenceController) call WifiManager without checking that there is one.
+# The first shows as on, the second as off, and neither does anything.
+dex
+# scan throttling
+# updateState: v0 = mWifiManager.isScanThrottleEnabled() -> v0 = true
+6e10f50800000a00 1210000000000000
+# onDeveloperOptionsSwitchDisabled: setScanThrottleEnabled(true) -> nothing
+12116e20fd0810005422e568 12110000000000005422e568
+# onPreferenceChange: setScanThrottleEnabled(value) -> nothing
+54008b446e20fd08100012100f00 54008b4400000000000012100f00
+# verbose logging: v1 = false, and nothing twice
+6e10f70801000a01 1201000000000000
+12016e20ff0810005422e568 12010000000000005422e568
+54008e446e20ff08100012100f00 54008e4400000000000012100f00
+
+# "Connected devices" crashed without Bluetooth: BluetoothUtils asks a null
+# BluetoothAdapter whether it can share audio, and two parts of the page whether
+# it is on. They are told no.
+dex
+# isAudioSharingSupported: getDefaultAdapter()... -> return false
+7100060300000c0012017100fc0d0000 12000f000000000012017100fc0d0000
+dex
+# SavedBluetoothDeviceUpdater.forceUpdate: v0 = mBluetoothAdapter.isEnabled() -> v0 = false
+544019376e10080300000a0038003200 54401937120000000000000038003200
+# DiscoverableFooterPreferenceController.onStart: getState() -> STATE_OFF
+5440ce376e10040300000a007020e7680400 5440ce3713000a00000000007020e7680400
+
+# "Sound & vibration" crashed without Bluetooth: LocalMediaManager's constructor
+# leaves without an InfoMediaManager then, though that one does without Bluetooth;
+# and "Play media on" (MediaOutputPreferenceController) looks for Bluetooth
+# devices without checking that there is a profile manager.
+dex
+# if (mLocalBluetoothManager == null) { log; return } -> never
+5421484139010a001a02db5b 5421484129000a001a02db5b
+# updateState: getConnected{A2dp,HearingAid,LeAudio}Devices()... -> to where there are none
+6e10684804000c056e10694804000c00 29003100000000006e10694804000c00
+
+# "Accessibility" crashed without Bluetooth: it has no "Hearing devices" row
+# then, and calls it nevertheless.
+dex
+# AccessibilitySettings.onAttach: use(AccessibilityHearingAidPreferenceController.class)
+# .setFragmentManager(...) -> return
+1c0164066e20547b10000c01 0e0000006e20547b10000c01
+
+# The launcher themes icons on the home screen, in folders and in the taskbar,
+# but not in the app drawer: there too, when the Minimal icon style is chosen.
+app com.android.launcher3 system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk
+dex
+# BubbleTextView.shouldUseTheme: home screen, folder or taskbar? -> return true
+5211698938010b00122032010800125033010300280312010f0112110f01 12110f0138010b00122032010800125033010300280312010f0112110f01
+# The drawer's icons are read without their themed part, and stayed so until
+# it was opened a second time: read them with it.
+dex
+# LoaderTask.getAppInfoIconRequestInfo: flag.withUseLowRes(false), which it is
+# -> flag.withThemeIcon()
+6209320d6e20091d09000c0970403b2638941108 6209320d6e10051d09000c0970403b2638941108
+# IconCache.getTitleAndIcon (an app installed or updated): if (Utilities.ATLEAST_V),
+# which it is -> flag = flag.withThemeIcon()
+63006e073800100038030e006e10f5020300 6e10051d04000c0438030e006e10f5020300

@@ -9,90 +9,62 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.zip.Adler32;
 import java.util.zip.CRC32;
 
 /**
- * Settings' "Developer options" crashes without a Wi-Fi service: its switches
- * "Wi-Fi scan throttling" and "Wi-Fi verbose logging" (WifiScanThrottling-,
- * WifiVerboseLoggingPreferenceController) call WifiManager without checking
- * that there is one. These calls are taken out of the image's Settings.apk:
- * the first shows as on, the second as off, and neither does anything.
- * "Connected devices" crashes without Bluetooth: BluetoothUtils asks a null
- * BluetoothAdapter whether it can share audio, and two parts of the page
- * whether it is on. They are told no.
- * The launcher (Launcher3QuickStep.apk) themes icons on the home screen, in
- * folders and in the taskbar, but not in the app drawer: there too, when the
- * Minimal icon style is chosen. The dex files are stored uncompressed and the
- * image has no compiled copy of them.
+ * Changes the code of the image's own apps where it crashes or falls short here:
+ * patches.txt says what and why (an asset, installed with Android 17's other
+ * parts, so that a system update can bring a new one).
  */
 final class SettingsPatch {
-    private static final String SETTINGS = "root/system_ext/priv-app/Settings/Settings.apk";
-    private static final String LAUNCHER =
-            "root/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk";
-    // {code as in the image, the same length without the call}; one dex file each
-    private static final String[][] WIFI = {
-        // scan throttling
-        // updateState: v0 = mWifiManager.isScanThrottleEnabled() -> v0 = true
-        {"6e10f50800000a00", "1210000000000000"},
-        // onDeveloperOptionsSwitchDisabled: setScanThrottleEnabled(true) -> nothing
-        {"12116e20fd0810005422e568", "12110000000000005422e568"},
-        // onPreferenceChange: setScanThrottleEnabled(value) -> nothing
-        {"54008b446e20fd08100012100f00", "54008b4400000000000012100f00"},
-        // verbose logging: v1 = false, and nothing twice
-        {"6e10f70801000a01", "1201000000000000"},
-        {"12016e20ff0810005422e568", "12010000000000005422e568"},
-        {"54008e446e20ff08100012100f00", "54008e4400000000000012100f00"},
-    };
-    private static final String[][] BLUETOOTH = {
-        // isAudioSharingSupported: getDefaultAdapter()... -> return false
-        {"7100060300000c0012017100fc0d0000", "12000f000000000012017100fc0d0000"},
-    };
-    private static final String[][] BLUETOOTH_PAGE = {
-        // SavedBluetoothDeviceUpdater.forceUpdate: v0 = mBluetoothAdapter.isEnabled() -> v0 = false
-        {"544019376e10080300000a0038003200", "54401937120000000000000038003200"},
-        // DiscoverableFooterPreferenceController.onStart: getState() -> STATE_OFF
-        {"5440ce376e10040300000a007020e7680400", "5440ce3713000a00000000007020e7680400"},
-    };
-
-    private static final String[][] DRAWER = {
-        // BubbleTextView.shouldUseTheme: home screen, folder or taskbar? -> return true
-        {"5211698938010b00122032010800125033010300280312010f0112110f01",
-         "12110f0138010b00122032010800125033010300280312010f0112110f01"},
-    };
-
-    // The drawer's icons are read without their themed part, and stayed so until
-    // it was opened a second time: read them with it.
-    private static final String[][] DRAWER_ICONS = {
-        // LoaderTask.getAppInfoIconRequestInfo: flag.withUseLowRes(false), which it is
-        // -> flag.withThemeIcon()
-        {"6209320d6e20091d09000c0970403b2638941108", "6209320d6e10051d09000c0970403b2638941108"},
-        // IconCache.getTitleAndIcon (an app installed or updated): if (Utilities.ATLEAST_V),
-        // which it is -> flag = flag.withThemeIcon()
-        {"63006e073800100038030e006e10f5020300", "6e10051d04000c0438030e006e10f5020300"},
-    };
+    /** Where RuntimeService puts patches.txt. */
+    static final String LIST = "root/data/local/tmp/patches.txt";
 
     /** Before Android 17 starts; does nothing once done, or with other apps than the image's. */
     static void apply(String dir) {
-        apply(dir, SETTINGS, "settings-patch", "com.android.settings", WIFI, BLUETOOTH, BLUETOOTH_PAGE);
-        apply(dir, LAUNCHER, "launcher-patch", "com.android.launcher3", DRAWER, DRAWER_ICONS);
+        try {
+            byte[] list = Files.readAllBytes(new File(dir, LIST).toPath());
+            CRC32 crc = new CRC32();
+            crc.update(list);
+            String app = null, apk = null;
+            List<List<String[]>> dexes = new ArrayList<>();
+            for (String l : (new String(list, StandardCharsets.UTF_8) + "\napp - -").split("\n")) {
+                String[] w = l.trim().split(" ");
+                if (w[0].isEmpty() || w[0].equals("#")) continue;
+                if (w[0].equals("app")) {
+                    if (app != null) apply(dir, "root/" + apk, app, crc.getValue(), dexes);
+                    app = w[1];
+                    apk = w[2];
+                    dexes.clear();
+                } else if (w[0].equals("dex")) {
+                    dexes.add(new ArrayList<>());
+                } else {
+                    dexes.get(dexes.size() - 1).add(w);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.e("a17", "can't read " + LIST, e);
+        }
     }
 
-    private static void apply(String dir, String name, String done, String app, String[][]... patches) {
-        File apk = new File(dir, name), stamp = new File(dir, done), tmp = new File(dir, name + ".new");
+    private static void apply(String dir, String name, String app, long list, List<List<String[]>> patches) {
+        File apk = new File(dir, name), stamp = new File(dir, app + "-patch"), tmp = new File(dir, name + ".new");
         try {
             if (!apk.isFile()) return;
-            if (stamp.isFile() && id(apk).equals(new String(Files.readAllBytes(stamp.toPath())))) return;
+            if (stamp.isFile() && id(apk, list).equals(new String(Files.readAllBytes(stamp.toPath())))) return;
             Files.copy(apk.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
             boolean any = false;
-            for (String[][] p : patches) any |= patch(tmp, p);
+            for (List<String[]> p : patches) any |= patch(tmp, p.toArray(new String[0][]));
             if (any) {
                 tmp.setReadable(true, false);
                 if (!tmp.renameTo(apk)) throw new IOException("can't replace " + apk);
                 android.util.Log.i("a17", app + ": patched");
                 recompile(dir, app);
             }
-            Files.write(stamp.toPath(), id(apk).getBytes());
+            Files.write(stamp.toPath(), id(apk, list).getBytes());
         } catch (Exception e) {
             android.util.Log.e("a17", "can't patch " + app, e);
         } finally {
@@ -108,12 +80,16 @@ final class SettingsPatch {
         Files.write(done.toPath(), s.replace(app + "\n", "").getBytes());
     }
 
-    private static String id(File f) {
-        return "2 " + f.length() + " " + f.lastModified();
+    private static String id(File f, long list) {
+        return list + " " + f.length() + " " + f.lastModified();
     }
 
-    /** The dex that has all of code, each once: patched, with its checksums. */
+    /**
+     * The dex that has all of code, each once: patched, with its checksums. An
+     * older list may have made some of the changes already.
+     */
     static boolean patch(File f, String[][] code) throws Exception {
+        if (code.length == 0) return false;
         try (RandomAccessFile z = new RandomAccessFile(f, "rw")) {
             byte[] tail = new byte[(int) Math.min(z.length(), 65557)];
             z.seek(z.length() - tail.length);
@@ -165,12 +141,16 @@ final class SettingsPatch {
 
     private static boolean patch(byte[] dex, String[][] code) throws Exception {
         int[] at = new int[code.length];
+        boolean any = false;
         for (int i = 0; i < code.length; i++) {
             byte[] from = hex(code[i][0]);
             at[i] = find(dex, from, 0);
-            if (at[i] < 0 || find(dex, from, at[i] + 2) >= 0) return false;
+            if (at[i] < 0 ? find(dex, hex(code[i][1]), 0) < 0 : find(dex, from, at[i] + 2) >= 0) return false;
+            any |= at[i] >= 0;
         }
+        if (!any) return false;
         for (int i = 0; i < code.length; i++) {
+            if (at[i] < 0) continue;
             byte[] to = hex(code[i][1]);
             System.arraycopy(to, 0, dex, at[i], to.length);
         }

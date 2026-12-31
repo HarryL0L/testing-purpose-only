@@ -350,3 +350,7 @@ over the socket @nphone; Android 17's side: nmode.PhoneLink, PhoneHals, Clip)
 and Android 17 records from the phone's microphone (naudio), once an app there
 wants to and the user allows it. The image's audio HAL lost 13% of every
 recording; naudio/patch_nbaio.py corrects it.
+
+v0.78: Settings' "Sound & vibration" and "Accessibility" no longer crash without
+Bluetooth. What SettingsPatch changes in the image's apps is now a list,
+assets/patches.txt, one of the parts a system update can bring.

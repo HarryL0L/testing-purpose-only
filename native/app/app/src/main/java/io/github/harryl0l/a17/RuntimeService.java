@@ -113,6 +113,8 @@ public final class RuntimeService extends Service {
             {"linker64", "root/apex/com.android.runtime/bin/linker64"},
             // vold's stand-in (shared storage) and the codec store's (napexd)
             {"napexd.jar", "root/system/framework/napexd.jar"},
+            // what SettingsPatch changes in the image's own apps
+            {"patches.txt", SettingsPatch.LIST},
             // hardware the image declares and native mode lacks (config/); Wi-Fi
             // isn't in it any more: napexd shows the phone's
             {"features.xml", "root/vendor/etc/permissions/native-unavailable-features.xml"},
