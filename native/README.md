@@ -369,3 +369,7 @@ installs were only verified. nzygote now keeps a line per app and its APK
 (/data/local/tmp/dexopt.list) and compiles what is new or changed, the user's
 apps included, also while Android 17 runs. The Log screen lists app start times
 and the apps' shader caches.
+
+System update 1 for v0.81: system_server no longer looks for adbd and storaged
+every second for good (StubService: USB debugging off, a stand-in storaged).
+They were most of what log.txt gained while Android 17 was idle.

@@ -19,6 +19,7 @@ import android.os.Binder;
 import android.os.Looper;
 import android.os.Parcel;
 import android.os.ServiceManager;
+import android.os.SystemProperties;
 
 public class StubService extends Binder {
     private static final int FIRST_CALL_TRANSACTION = 1;
@@ -49,6 +50,12 @@ public class StubService extends Binder {
     public static void main(String[] args) {
         Looper.prepareMainLooper();
         new BootAnim().start();
+        // No adbd here: with USB debugging on, the image's default, system_server
+        // looks for its socket every second, for good
+        SystemProperties.set("persist.sys.usb.config", "none");
+        // storaged (disk statistics): StorageManagerService looks for it every
+        // second too. Before vold: connecting later resets the volumes again.
+        ServiceManager.addService("storaged", new StubService("android.os.IStoraged"));
         for (String arg : args) {
             int eq = arg.indexOf('=');
             String name = arg.substring(0, eq), descriptor = arg.substring(eq + 1);
