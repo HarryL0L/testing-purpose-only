@@ -152,6 +152,8 @@ audioserver </dev/null >/dev/null 2>&1 &
 (until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
 b=/data/local/tmp/blur.done
 [ ! -e $b ] || { settings put global disable_window_blurs 0 && rm $b; }
+[ "$(settings get global device_name)" != "Cuttlefish arm64 phone 64-bit only" ] ||
+  settings put global device_name "$(getprop ro.product.model)"
 sleep 40
 rm -f /data/local/tmp/dexopt.done; d=/data/local/tmp/dexopt.list; touch $d
 compile() {

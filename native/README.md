@@ -381,3 +381,8 @@ steadily later and then recovered. app/.../cpp/gpustart.h gives the GPU a lowest
 clock for the first 450 ms of a movement, by /proc/ged, and always gives it
 back. A random half goes without, to see what it's worth: the Log screen's "the
 GPU's speed as things start to move" has late frames with and without.
+
+v0.83: Android 17 gives the phone's own brand, model, device and chip
+(RuntimeService.phone) instead of "Cuttlefish arm64 phone 64-bit only", in About
+phone and to apps: game settings go by them, and so does what Google Play offers
+to Aurora. The build stays the image's own (fingerprint, product name).

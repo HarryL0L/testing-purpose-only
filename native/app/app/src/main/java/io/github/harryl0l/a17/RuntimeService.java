@@ -346,6 +346,9 @@ public final class RuntimeService extends Service {
             // v0.50 switched window blur off: on again, once
             + "b=/data/local/tmp/blur.done\n"
             + "[ ! -e $b ] || { settings put global disable_window_blurs 0 && rm $b; }\n"
+            // the image's name, kept from the first start
+            + "[ \"$(settings get global device_name)\" != \"Cuttlefish arm64 phone 64-bit only\" ] ||\n"
+            + "  settings put global device_name \"$(getprop ro.product.model)\"\n"
             + "sleep 40\n"
             // textures written by the CPU (what the property below turns off) or the GPU
             + "(cd /; t=/data/local/tmp/ngltest; $t 'GPU copies'\n"
@@ -557,6 +560,11 @@ public final class RuntimeService extends Service {
     static volatile int rate;
     private volatile boolean watching;
 
+    private static void phone(java.util.List<String> props, String name, String value) {
+        if (value != null && !value.isEmpty() && !value.equals(android.os.Build.UNKNOWN))
+            props.add(name + "=" + value);
+    }
+
     private void startAndroid(String dir) {
         installUpdates(dir);
         // v0.47's boot animation; the image has none, only the built-in logo
@@ -610,6 +618,16 @@ public final class RuntimeService extends Service {
         // compiling apps in the background: on the four small cores only
         props.add("dalvik.vm.background-dex2oat-cpu-set=0,1,2,3");
         props.add("dalvik.vm.background-dex2oat-threads=4");
+        // The phone Android 17 runs on, instead of the image's virtual one. The
+        // build stays the image's own (ro.build.fingerprint, ro.product.name).
+        phone(props, "ro.product.brand", android.os.Build.BRAND);
+        phone(props, "ro.product.manufacturer", android.os.Build.MANUFACTURER);
+        phone(props, "ro.product.model", android.os.Build.MODEL);
+        phone(props, "ro.product.device", android.os.Build.DEVICE);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            phone(props, "ro.soc.manufacturer", android.os.Build.SOC_MANUFACTURER);
+            phone(props, "ro.soc.model", android.os.Build.SOC_MODEL);
+        }
         // the phone's time zone (the clock is the phone's already)
         props.add("persist.sys.timezone=" + java.util.TimeZone.getDefault().getID());
         // Zygote hides other apps' data by mounting a tmpfs over /data/data
