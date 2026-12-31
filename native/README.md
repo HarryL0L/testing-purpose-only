@@ -359,3 +359,6 @@ v0.79: the phone's sensors, and Android 17 turns with the phone. nsensors
 (nsensors/) is Android 17's sensors HAL; the app's PhoneSensors gives it the
 phone's sensors and their readings (socket @nsensors), motion only while Android
 17's screen shows. The app itself stays upright: NInput turns the touches.
+
+v0.80: the Log screen tidied: display switches on top, the log below, colours
+from the phone's Material You. MaterialSwitch draws Material 3's switch.

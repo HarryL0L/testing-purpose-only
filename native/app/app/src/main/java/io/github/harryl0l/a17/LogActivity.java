@@ -2,108 +2,223 @@ package io.github.harryl0l.a17;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import java.io.File;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
-/** Android 17's log, all or problems only, with Share and Save buttons. */
+/** The display switches, and Android 17's log, all or problems only, to share or save. */
 public final class LogActivity extends Activity {
     private TextView text;
     private ScrollView scroll;
     private boolean problemsOnly = true;
     private static final int SAVE = 1;
 
+    private View busy;
+    private TextView problems, all;
+    private int accent, onAccent, card, tone, words, faint;
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
-        root.setPadding(16, 64, 16, 16);
-        LinearLayout bar = new LinearLayout(this);
-        Button filter = new Button(this);
-        Button refresh = new Button(this);
-        Button share = new Button(this);
-        filter.setText("Show all");
-        refresh.setText("Refresh");
-        share.setText("Share");
-        bar.addView(filter);
-        bar.addView(refresh);
-        bar.addView(share);
-        Button save = new Button(this);
-        save.setText("Save .log");
-        save.setOnClickListener(v -> save());
-        bar.addView(save);
+        // Material You: the phone's own colours, from Android 12
+        boolean you = android.os.Build.VERSION.SDK_INT >= 31;
+        accent = you ? getColor(android.R.color.system_accent1_200) : 0xffffb59a;
+        onAccent = you ? getColor(android.R.color.system_accent1_800) : 0xff55200a;
+        int back = you ? getColor(android.R.color.system_neutral1_900) : 0xff1b1b1f;
+        card = you ? getColor(android.R.color.system_neutral1_800) : 0xff303034;
+        tone = you ? getColor(android.R.color.system_neutral2_700) : 0xff47464a;
+        words = you ? getColor(android.R.color.system_neutral1_100) : 0xffe4e1e6;
+        faint = you ? getColor(android.R.color.system_neutral2_300) : 0xffaaa9b1;
+        getWindow().setStatusBarColor(back);
+        getWindow().setNavigationBarColor(back);
+
+        LinearLayout root = column();
+        root.setBackgroundColor(back);
+        root.setPadding(dp(16), dp(8), dp(16), dp(12));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(4), 0, 0, 0);
+        LinearLayout names = column();
+        names.addView(label("Android 17", 22, words));
+        names.addView(label("Version " + version(), 13, faint));
+        head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         // here too, for a version of the app with which Android 17 doesn't start
-        Button update = new Button(this);
-        update.setText("Update");
-        update.setOnClickListener(v -> startActivity(new Intent(this, UpdateActivity.class)));
-        // the switches: a row of their own (six buttons are wider than a phone)
-        LinearLayout switches = new LinearLayout(this);
-        Button zero = new Button(this);
-        zero.setText(zeroCopy(this) ? "Zero copy: on" : "Zero copy: off");
-        zero.setOnClickListener(v -> {
-            boolean on = !zeroCopy(this);
-            getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean("zero_copy", on).apply();
-            Native.zeroCopy(on);
-            zero.setText(on ? "Zero copy: on" : "Zero copy: off");
-        });
-        switches.addView(zero);
+        head.addView(button("Update", accent, onAccent,
+                v -> startActivity(new Intent(this, UpdateActivity.class))),
+                new LinearLayout.LayoutParams(-2, dp(40)));
+        root.addView(head, new LinearLayout.LayoutParams(-1, dp(64)));
+
+        LinearLayout switches = column();
+        switches.setBackground(shape(card, 24));
+        switches.setPadding(0, dp(6), 0, dp(6));
+        switches.addView(toggle("Zero copy", "Sends the picture straight to the screen",
+                "zero_copy", zeroCopy(this), Native::zeroCopy));
         if (fastMode(this) != null) {
-            Button rate = new Button(this);
-            rate.setText(highRate(this) ? "120 Hz: on" : "120 Hz: off");
-            rate.setOnClickListener(v -> {
-                boolean on = !highRate(this);
-                getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean("high_rate", on).apply();
-                rate.setText(on ? "120 Hz: on" : "120 Hz: off");
-                android.widget.Toast.makeText(this, "Takes effect when Android 17 starts again",
-                        android.widget.Toast.LENGTH_LONG).show();
-            });
-            switches.addView(rate);
+            switches.addView(toggle("120 Hz", "From Android 17's next start",
+                    "high_rate", highRate(this), on -> restartNote()));
         }
-        Button vk = new Button(this);
-        vk.setText(vulkan(this) ? "Vulkan UI: on" : "Vulkan UI: off");
-        vk.setOnClickListener(v -> {
-            boolean on = !vulkan(this);
-            getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean("vulkan_ui", on).apply();
-            vk.setText(on ? "Vulkan UI: on" : "Vulkan UI: off");
-            android.widget.Toast.makeText(this, "Takes effect when Android 17 starts again",
-                    android.widget.Toast.LENGTH_LONG).show();
-        });
-        switches.addView(vk);
-        LinearLayout more = new LinearLayout(this);
-        more.addView(update);
-        root.addView(bar);
-        root.addView(switches);
-        root.addView(more);
+        switches.addView(toggle("Vulkan UI", "From Android 17's next start",
+                "vulkan_ui", vulkan(this), on -> restartNote()));
+        root.addView(switches, below(8));
+
+        LinearLayout which = new LinearLayout(this);
+        which.setBackground(shape(card, 20));
+        problems = button("Problems", 0, 0, v -> show(true));
+        all = button("Full log", 0, 0, v -> show(false));
+        which.addView(problems, new LinearLayout.LayoutParams(0, dp(40), 1));
+        which.addView(all, new LinearLayout.LayoutParams(0, dp(40), 1));
+        root.addView(which, below(16));
+
+        FrameLayout panel = new FrameLayout(this);
+        panel.setBackground(shape(Color.BLACK, 16));
+        panel.setClipToOutline(true);
         text = new TextView(this);
         text.setTextColor(Color.rgb(220, 220, 220));
         text.setTypeface(Typeface.MONOSPACE);
         text.setTextSize(9);
         text.setTextIsSelectable(true);
+        text.setPadding(dp(12), dp(12), dp(12), dp(12));
         HorizontalScrollView h = new HorizontalScrollView(this);
         h.addView(text);
         scroll = new ScrollView(this);
         scroll.addView(h);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        panel.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        ProgressBar spin = new ProgressBar(this);
+        spin.setIndeterminateTintList(ColorStateList.valueOf(accent));
+        busy = spin;
+        panel.addView(spin, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        LinearLayout.LayoutParams rest = new LinearLayout.LayoutParams(-1, 0, 1);
+        rest.topMargin = dp(8);
+        root.addView(panel, rest);
+
+        LinearLayout bar = new LinearLayout(this);
+        String[] does = {"Refresh", "Share", "Save"};
+        View.OnClickListener[] then = {v -> load(), v -> share(), v -> save()};
+        for (int i = 0; i < does.length; i++) {
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, dp(48), 1);
+            if (i > 0) at.leftMargin = dp(8);
+            bar.addView(button(does[i], tone, words, then[i]), at);
+        }
+        root.addView(bar, below(12));
         setContentView(root);
-        filter.setOnClickListener(v -> {
-            problemsOnly = !problemsOnly;
-            filter.setText(problemsOnly ? "Show all" : "Problems only");
-            load();
-        });
-        refresh.setOnClickListener(v -> load());
-        share.setOnClickListener(v -> share());
+        show(true);
+    }
+
+    private void show(boolean p) {
+        problemsOnly = p;
+        for (TextView t : new TextView[] {problems, all}) {
+            boolean on = (t == problems) == p;
+            t.setBackground(pressable(on ? accent : Color.TRANSPARENT));
+            t.setTextColor(on ? onAccent : words);
+            t.setSelected(on);
+        }
         load();
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return "?";
+        }
+    }
+
+    private void restartNote() {
+        toast("Takes effect when Android 17 starts again");
+    }
+
+    // A row with a switch; the whole row turns it.
+    private View toggle(String name, String about, String key, boolean now, Consumer<Boolean> then) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(8), dp(16), dp(8));
+        row.setMinimumHeight(dp(56));
+        LinearLayout names = column();
+        names.addView(label(name, 16, words));
+        names.addView(label(about, 13, faint));
+        row.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch s = new MaterialSwitch(this, accent, onAccent, tone, faint);
+        s.setContentDescription(name);
+        s.setChecked(now);
+        s.setOnCheckedChangeListener((v, on) -> {
+            getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean(key, on).apply();
+            then.accept(on);
+        });
+        row.addView(s);
+        row.setOnClickListener(v -> s.toggle());
+        return row;
+    }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private TextView label(String s, int sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private TextView button(String s, int fill, int color, View.OnClickListener then) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setSingleLine(true);
+        b.setTextSize(14);
+        b.setTextColor(color);
+        b.setBackground(pressable(fill));
+        b.setStateListAnimator(null);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(20), 0, dp(20), 0);
+        b.setOnClickListener(then);
+        return b;
+    }
+
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
+
+    private RippleDrawable pressable(int fill) {
+        return new RippleDrawable(ColorStateList.valueOf(0x33ffffff), shape(fill, 24), shape(Color.WHITE, 24));
+    }
+
+    private LinearLayout.LayoutParams below(int gap) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(gap);
+        return p;
+    }
+
+    private int dp(int n) {
+        return Math.round(n * getResources().getDisplayMetrics().density);
     }
 
     /** The switch: the picture straight to the phone's screen, if it can. */
@@ -396,14 +511,20 @@ public final class LogActivity extends Activity {
     }
 
     // Reading megabytes of log: off the UI thread (it froze the app).
+    private int loads;
+
     private void load() {
-        text.setText("Loading…");
+        text.setText("");
+        busy.setVisibility(View.VISIBLE);
         boolean p = problemsOnly;
+        int mine = ++loads;
         new Thread(() -> {
             String log = collect(p ? 4 << 20 : 256 << 10);
             if (log.length() > 200_000) log = log.substring(log.length() - 200_000);
             String shown = log;
             runOnUiThread(() -> {
+                if (mine != loads) return;  // the other log was asked for meanwhile
+                busy.setVisibility(View.GONE);
                 text.setText(shown);
                 scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_DOWN));
             });
