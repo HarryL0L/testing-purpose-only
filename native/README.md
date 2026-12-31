@@ -333,3 +333,10 @@ removed the filters' constructors, which are only called by reflection; and the
 cropper for other apps had no visible Done.) Video trimmer and widget are the old ones.
 gallery/build.sh takes the image's Gallery2.apk; the result is the asset
 gallery.bin, which RuntimeService installs like the keyboard.
+
+v0.76: system updates without a new app (SystemUpdate.java): parts of Android 17
+that the app installs at each start (Gallery, the keyboard, the GPU driver, ...)
+come alone from prebuilt/system, only those that changed, and are used from
+Android 17's next start. Three starts that don't get through: back to the app's
+own. tools/release-system.sh publishes them; a change in the app's own code
+still needs release.sh and the phone's installer.

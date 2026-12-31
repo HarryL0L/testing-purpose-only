@@ -153,6 +153,14 @@ public final class RuntimeService extends Service {
             {"ngltest", "root/data/local/tmp/ngltest"},
             {"libfuse.so", "root/data/local/tmp/fusetest/libfuse.so"},
         };
+        // Newer ones than the app's (System updates)
+        java.io.File updates = Updater.systemDir(this), started = new java.io.File(dir, STARTED);
+        boolean had = updates.exists();
+        boolean updated = SystemUpdate.begin(updates, Updater.code(this), started.exists());
+        boolean back = had && !updated;  // to the app's own parts: whatever is in place
+        started.delete();
+        Updater.restart = false;
+        if (Updater.state == Updater.State.RESTART) Updater.state = Updater.State.IDLE;
         // v0.67 had the keyboard's look as an overlay
         java.io.File overlay = new java.io.File(dir, "root/product/overlay/A17Keyboard");
         new java.io.File(overlay, "A17Keyboard.apk").delete();
@@ -164,8 +172,9 @@ public final class RuntimeService extends Service {
                 dst.getParentFile().setReadable(true, false);
                 dst.getParentFile().setExecutable(true, false);
             }
-            try (java.io.InputStream in = getAssets().open(f[0]);
-                 java.io.OutputStream out = f[0].endsWith(".bin") && isCurrent(dst, in.available())
+            java.io.File part = updated ? SystemUpdate.part(updates, f[0]) : null;
+            try (java.io.InputStream in = part != null ? new java.io.FileInputStream(part) : getAssets().open(f[0]);
+                 java.io.OutputStream out = f[0].endsWith(".bin") && !back && isCurrent(dst, in.available(), updates)
                          ? null : new java.io.FileOutputStream(tmp)) {
                 if (out == null) continue;
                 byte[] buf = new byte[1 << 16];
@@ -209,11 +218,11 @@ public final class RuntimeService extends Service {
         }
     }
 
-    /** Installed by this version of the app already (large, and Android 17 scans a changed APK). */
-    private boolean isCurrent(java.io.File file, long length) {
+    /** Installed by this version of the app, or update, already (large, and Android 17 scans a changed APK). */
+    private boolean isCurrent(java.io.File file, long length, java.io.File updates) {
         try {
-            return file.length() == length && file.lastModified()
-                    > getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+            return file.length() == length && file.lastModified() > Math.max(SystemUpdate.time(updates),
+                    getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime);
         } catch (android.content.pm.PackageManager.NameNotFoundException e) {
             return false;
         }
@@ -320,6 +329,7 @@ public final class RuntimeService extends Service {
     private static final String DEXOPT =
             "# The system's apps, compiled once (ART Service; /data/local/tmp/dexopt.log)\n"
             + "(until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 2; done\n"
+            + "touch /data/local/tmp/nstarted\n"  // STARTED
             // v0.50 switched window blur off: on again, once
             + "b=/data/local/tmp/blur.done\n"
             + "[ ! -e $b ] || { settings put global disable_window_blurs 0 && rm $b; }\n"
@@ -603,6 +613,19 @@ public final class RuntimeService extends Service {
     // Android 17's power menu: "Power off" and "Restart" end in sys.powerctl,
     // which nprops writes to this file (init would act on it).
     private static final String POWERCTL = "root/data/local/tmp/npowerctl";
+
+    /** Android 17's restart, asked from this side. */
+    static void restart(Context c) {
+        java.io.File f = new java.io.File(MainActivity.Paths.a17(c), POWERCTL);
+        try {
+            java.nio.file.Files.write(f.toPath(), "reboot".getBytes());
+        } catch (java.io.IOException e) {
+            android.util.Log.e("a17", "can't restart", e);
+        }
+    }
+
+    // It got through its last start (nzygote, DEXOPT): a system update works
+    private static final String STARTED = "root/data/local/tmp/nstarted";
 
     // Android 17's "System updates" was opened (tools/update-app).
     private static final String UPDATE = "root/data/local/tmp/nupdate";

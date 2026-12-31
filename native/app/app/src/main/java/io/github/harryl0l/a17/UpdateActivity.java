@@ -50,6 +50,7 @@ public final class UpdateActivity extends Activity {
         go = new Button(this, null, android.R.attr.borderlessButtonStyle);
         go.setOnClickListener(v -> {
             if (Updater.state == Updater.State.AVAILABLE) Updater.install(this);
+            else if (Updater.state == Updater.State.RESTART) restart();
             else Updater.check(this);
             show();
         });
@@ -92,6 +93,13 @@ public final class UpdateActivity extends Activity {
         return true;
     }
 
+    // Like Android 17's own Restart; not running, it starts with them anyway
+    private void restart() {
+        if (Native.running()) RuntimeService.restart(this);
+        else startActivity(new Intent(this, MainActivity.class));
+        finish();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -107,28 +115,34 @@ public final class UpdateActivity extends Activity {
     private void show() {
         ui.removeCallbacksAndMessages(null);
         Updater.State s = Updater.state;
-        Updater.Release r = Updater.release;
-        String have = Updater.installed(this).versionName;
+        String have = Updater.version(this);
         boolean busy = false;
         String button = null;
         switch (s) {
             case AVAILABLE:
-                text.setText("Version " + r.name + " is available (you have " + have + ").\n\n"
-                        + (r.notes.isEmpty() ? "" : r.notes + "\n\n") + "Download: " + (r.size + 500000) / 1000000
-                        + " MB. Android 17 closes while it installs; your apps and files stay. Open the app"
-                        + " again afterwards.");
+                String notes = Updater.notes();
+                text.setText("Version " + Updater.newVersion() + " is available (you have " + have + ").\n\n"
+                        + (notes.isEmpty() ? "" : notes + "\n\n") + "Download: "
+                        + String.format("%.1f", Updater.size / 1e6) + " MB. " + (Updater.app
+                        ? "Android 17 closes while it installs; your apps and files stay. Open the app"
+                        + " again afterwards."
+                        : "Only Android 17's own parts: it restarts once, and there is no app to install."));
                 button = "Update";
                 break;
             case CURRENT:
                 text.setText("You have the latest version, " + have + ".");
                 button = "Check again";
                 break;
+            case RESTART:
+                text.setText("Version " + have + " is ready. It's used when Android 17 restarts.");
+                button = "Restart now";
+                break;
             case DOWNLOADING:
-                text.setText("Downloading " + r.name + "… " + Updater.percent + "%");
+                text.setText("Downloading " + Updater.newVersion() + "… " + Updater.percent + "%");
                 busy = true;
                 break;
             case INSTALLING:
-                text.setText("Installing " + r.name + "…");
+                text.setText("Installing " + Updater.newVersion() + "…");
                 busy = true;
                 break;
             case FAILED:
