@@ -455,6 +455,7 @@ public final class LogActivity extends Activity {
             }
         }
         for (String l : cr.subList(Math.max(0, cr.size() - 200), cr.size())) sb.append(l).append('\n');
+        sb.append("== the code at the last crash of an app\n").append(CrashCode.of(cr));
         return sb.toString();
     }
 

@@ -431,3 +431,9 @@ the specification says, doesn't have it for a 1.0 app. It only asks when the
 allocator says such buffers can be drawn to: nalloc no longer does.
 gfx/nvkformats.c asks as the game does; with a driver lacking the function it
 crashed before and passes now.
+
+v0.87: the log has the instructions around the last native crash of an app
+(CrashCode.java; code only, no memory). Payback 3 gets past libvulkan now and
+then stops itself: AGAPI_FindMemoryType found no Vulkan memory type with the
+properties it wants, and its message doesn't say which. PanVK has the ones the
+specification requires. The system updates of v0.86 are in this APK.
