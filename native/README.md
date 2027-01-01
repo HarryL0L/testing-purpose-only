@@ -519,3 +519,10 @@ panvk_v9_cmd_init_render_state. ANGLE keeps its own multisampled image now
 (debug.angle.feature_overrides_disabled). gfx/nglms.c draws the same way at each start,
 with and without the driver's extension (nglms.log, Log screen): "By the driver" shows
 when PanVK can do it.
+
+v0.98: installing into an app that's there already (a split more, a feature on
+demand: Play services do it all the time) failed: installd hard-links the APKs it
+keeps, which the phone's SELinux forbids. libc's linkat() copies them in /data/app.
+And keystore2 runs as the user keystore, not root: PackageManager told it nothing
+about the app asking, so a key with an attestation was never made. Attestations are
+KeyMint's own here, software, and say so.

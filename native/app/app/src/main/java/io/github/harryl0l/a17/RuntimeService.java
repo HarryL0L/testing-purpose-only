@@ -349,7 +349,9 @@ public final class RuntimeService extends Service {
     // only keystore which app asks for a key (an attestation has that), and
     // refused root. Every such key failed, after a second of retries.
     private static final String KEYSTORE = "keystore2 /data/misc/keystore </dev/null";
-    private static final String KEYSTORE_IDS = "ANDROID_NATIVE_IDS=1017,1017,1017,1017,1017,1017 ";
+    private static final String KEYSTORE_USER =
+            "k=; [ -x /system/xbin/su ] && k=\"/system/xbin/su keystore,keystore,readproc,log\"\n"
+            + "$k /system/bin/";
 
     private static final String MEDIA_SERVICES =
             "# media.player, media.metrics, media.camera\n"
@@ -588,7 +590,7 @@ public final class RuntimeService extends Service {
             if (!t.contains("mediaextractor </dev/null"))
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
-            if (!t.contains(KEYSTORE_IDS)) t = t.replace(KEYSTORE, KEYSTORE_IDS + KEYSTORE);
+            if (!t.contains(KEYSTORE_USER)) t = t.replace("\n" + KEYSTORE, "\n" + KEYSTORE_USER + KEYSTORE);
             t = t.replace(NET_SERVICE_ONCE, "\n" + NET_SERVICE_RUN);  // until v0.64
             if (!t.contains("do nsensors;")) t = t.replace(COMPOSER, COMPOSER + SENSORS);
             if (!t.contains("nmode.NetAgent")) t = t.replace(STUBS, NET_AGENT + STUBS);
@@ -715,6 +717,10 @@ public final class RuntimeService extends Service {
         // Settings' Compose pages ask only this property (SpaEnvironment), and
         // SettingsThemeHelper (Settings, SystemUI, Launcher3) asks it first.
         props.add("is_expressive_design_enabled=true");
+        // A key's attestation: by KeyMint's own key if the provisioning server has
+        // none. The image takes only the server's (Google's for tests). KeyMint is
+        // software here, and its certificates say so.
+        props.add("remote_provisioning.tee.rkp_only=0");
         // PanVK's debug build and libui log several errors a frame in every
         // process that draws: silent (liblog drops them before writing).
         props.add("log.tag.PANVKANB=S");
