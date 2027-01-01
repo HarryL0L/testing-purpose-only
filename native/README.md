@@ -393,3 +393,10 @@ Android 17's own installer, which reads the phone's APK files as they are. For
 apps Google Play offers no version of to this Android 17 (Aurora: "Version 0
 isn't available"; the reason isn't known yet). Data and logins stay on the phone; an app without 64-bit code is
 refused.
+
+v0.85: web pages inside apps (WebView). Each page's process died at
+setresgid(99000), "Operation not permitted": the WebView zygote runs as 1053 with
+CAP_SETUID, and libc let only virtual root set other ids. Seen as Genshin's login
+waiting for ever, its robot check being such a page. In the local test, start with
+pinner.pin_webview_size=0: under a low memlock limit Android skips that zygote
+and the crash doesn't show.
