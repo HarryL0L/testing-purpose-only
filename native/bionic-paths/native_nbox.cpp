@@ -66,12 +66,28 @@ constexpr size_t kMaxValue = 16384;
 
 // ------------------------------------------------------------------ in the app
 
+// Local tests run under qemu-user, which has no seccomp: with this variable set, and
+// only if the kernel can't filter (shut() below), libc itself plays the filter.
+bool pretend() {
+  static int state;  // 0: not looked, 1: no, 2: yes
+  if (state == 0) {
+    if (environ == nullptr) return false;
+    state = getenv("ANDROID_NATIVE_NBOX_PRETEND") ? 2 : 1;
+  }
+  if (state == 1) return false;
+  int saved = errno;
+  bool in = RAW(fcntl, NBOX_FD, F_GETFD) >= 0;
+  errno = saved;
+  return in;
+}
+#define TRY(name, ...) (pretend() ? (errno = NBOX_REFUSED, -1L) : RAW(name, ##__VA_ARGS__))
+
 bool refused(long r) { return r == -1 && errno == NBOX_REFUSED; }
 
 // An app in a box can't look at its own fd table by path cheaply; this asks the filter.
 bool boxed() {
   int saved = errno;
-  bool b = RAW(faccessat, -1, "", 0) == -1 && errno == NBOX_REFUSED;
+  bool b = TRY(faccessat, -1, "", 0) == -1 && errno == NBOX_REFUSED;
   errno = saved;
   return b;
 }
@@ -197,7 +213,7 @@ int named_socket(Op op, int fd, const struct sockaddr* addr, socklen_t len) {
 }  // namespace
 
 int nbx_openat(int dir, const char* path, int flags, int mode) {
-  long r = RAW(openat, dir, path, flags, mode);
+  long r = TRY(openat, dir, path, flags, mode);
   if (!refused(r)) return static_cast<int>(r);
   int fd = -1;
   Call c;
@@ -207,66 +223,66 @@ int nbx_openat(int dir, const char* path, int flags, int mode) {
   return fd;
 }
 int nbx_faccessat(int dir, const char* path, int mode) {
-  long r = RAW(faccessat, dir, path, mode);
+  long r = TRY(faccessat, dir, path, mode);
   return static_cast<int>(refused(r) ? simple(ACCESS, dir, path, mode) : r);
 }
 int nbx_fchmodat(int dir, const char* path, mode_t mode) {
-  long r = RAW(fchmodat, dir, path, mode);
+  long r = TRY(fchmodat, dir, path, mode);
   return static_cast<int>(refused(r) ? simple(CHMOD, dir, path, mode) : r);
 }
 int nbx_fchmod(int fd, mode_t mode) {
-  long r = RAW(fchmod, fd, mode);
+  long r = TRY(fchmod, fd, mode);
   return static_cast<int>(refused(r) ? simple(CHMOD, fd, nullptr, mode) : r);
 }
 int nbx_fchownat(int dir, const char* path, uid_t u, gid_t g, int flags) {
-  long r = RAW(fchownat, dir, path, u, g, flags);
+  long r = TRY(fchownat, dir, path, u, g, flags);
   return static_cast<int>(refused(r) ? simple(CHOWN, dir, path, u, g, flags) : r);
 }
 int nbx_fstatat64(int dir, const char* path, struct stat* st, int flags) {
-  long r = RAW(newfstatat, dir, path, st, flags);
+  long r = TRY(newfstatat, dir, path, st, flags);
   if (!refused(r)) return static_cast<int>(r);
   if (path && !*path && (flags & AT_EMPTY_PATH) && dir >= 0) return static_cast<int>(RAW(fstat, dir, st));
   return static_cast<int>(filling(STAT, dir, path, st, sizeof(*st), flags));
 }
 int nbx_linkat(int d1, const char* p1, int d2, const char* p2, int flags) {
-  long r = RAW(linkat, d1, p1, d2, p2, flags);
+  long r = TRY(linkat, d1, p1, d2, p2, flags);
   if (!refused(r)) return static_cast<int>(r);
   Call c;
   c.q.op = LINK, c.p1 = p1, c.p2 = p2, c.dir1 = d1, c.dir2 = d2, c.q.a[0] = flags;
   return static_cast<int>(ask(c));
 }
 int nbx_mkdirat(int dir, const char* path, mode_t mode) {
-  long r = RAW(mkdirat, dir, path, mode);
+  long r = TRY(mkdirat, dir, path, mode);
   return static_cast<int>(refused(r) ? simple(MKDIR, dir, path, mode) : r);
 }
 int nbx_mknodat(int dir, const char* path, mode_t mode, dev_t dev) {
-  long r = RAW(mknodat, dir, path, mode, dev);
+  long r = TRY(mknodat, dir, path, mode, dev);
   return static_cast<int>(refused(r) ? simple(MKNOD, dir, path, mode) : r);
 }
 ssize_t nbx_readlinkat(int dir, const char* path, char* buf, size_t size) {
-  long r = RAW(readlinkat, dir, path, buf, size);
+  long r = TRY(readlinkat, dir, path, buf, size);
   return refused(r) ? filling(READLINK, dir, path, buf, size) : r;
 }
 int nbx_renameat2(int d1, const char* p1, int d2, const char* p2, unsigned flags) {
-  long r = RAW(renameat2, d1, p1, d2, p2, flags);
+  long r = TRY(renameat2, d1, p1, d2, p2, flags);
   if (!refused(r)) return static_cast<int>(r);
   Call c;
   c.q.op = RENAME, c.p1 = p1, c.p2 = p2, c.dir1 = d1, c.dir2 = d2, c.q.a[0] = flags;
   return static_cast<int>(ask(c));
 }
 int nbx_symlinkat(const char* target, int dir, const char* path) {
-  long r = RAW(symlinkat, target, dir, path);
+  long r = TRY(symlinkat, target, dir, path);
   if (!refused(r)) return static_cast<int>(r);
   Call c;
   c.q.op = SYMLINK, c.p1 = path, c.p2 = target, c.dir1 = dir;
   return static_cast<int>(ask(c));
 }
 int nbx_unlinkat(int dir, const char* path, int flags) {
-  long r = RAW(unlinkat, dir, path, flags);
+  long r = TRY(unlinkat, dir, path, flags);
   return static_cast<int>(refused(r) ? simple(UNLINK, dir, path, flags) : r);
 }
 int nbx_utimensat(int dir, const char* path, const struct timespec* times, int flags) {
-  long r = RAW(utimensat, dir, path, times, flags);
+  long r = TRY(utimensat, dir, path, times, flags);
   if (!refused(r)) return static_cast<int>(r);
   Call c;
   c.q.op = UTIMENS, c.p1 = path, c.dir1 = dir, c.q.a[0] = flags;
@@ -274,15 +290,15 @@ int nbx_utimensat(int dir, const char* path, const struct timespec* times, int f
   return static_cast<int>(ask(c));
 }
 int nbx_truncate(const char* path, off_t length) {
-  long r = RAW(truncate, path, length);
+  long r = TRY(truncate, path, length);
   return static_cast<int>(refused(r) ? simple(TRUNCATE, -1, path, length) : r);
 }
 int nbx_statfs(const char* path, struct statfs* buf) {
-  long r = RAW(statfs, path, buf);
+  long r = TRY(statfs, path, buf);
   return static_cast<int>(refused(r) ? filling(STATFS, -1, path, buf, sizeof(*buf)) : r);
 }
 int nbx_chdir(const char* path) {
-  long r = RAW(chdir, path);
+  long r = TRY(chdir, path);
   if (!refused(r)) return static_cast<int>(r);
   int fd = -1;
   Call c;
@@ -295,51 +311,51 @@ int nbx_chdir(const char* path) {
   return static_cast<int>(r);
 }
 int nbx_setxattr(const char* path, const char* name, const void* v, size_t n, int flags) {
-  long r = RAW(setxattr, path, name, v, n, flags);
+  long r = TRY(setxattr, path, name, v, n, flags);
   return static_cast<int>(refused(r) ? set_xattr(-1, path, name, v, n, flags, true) : r);
 }
 int nbx_lsetxattr(const char* path, const char* name, const void* v, size_t n, int flags) {
-  long r = RAW(lsetxattr, path, name, v, n, flags);
+  long r = TRY(lsetxattr, path, name, v, n, flags);
   return static_cast<int>(refused(r) ? set_xattr(-1, path, name, v, n, flags, false) : r);
 }
 int nbx_fsetxattr(int fd, const char* name, const void* v, size_t n, int flags) {
-  long r = RAW(fsetxattr, fd, name, v, n, flags);
+  long r = TRY(fsetxattr, fd, name, v, n, flags);
   return static_cast<int>(refused(r) ? set_xattr(fd, nullptr, name, v, n, flags, true) : r);
 }
 ssize_t nbx_getxattr(const char* path, const char* name, void* v, size_t n) {
-  long r = RAW(getxattr, path, name, v, n);
+  long r = TRY(getxattr, path, name, v, n);
   return refused(r) ? filling(GETXATTR, -1, path, v, n, 1, 0, name) : r;
 }
 ssize_t nbx_lgetxattr(const char* path, const char* name, void* v, size_t n) {
-  long r = RAW(lgetxattr, path, name, v, n);
+  long r = TRY(lgetxattr, path, name, v, n);
   return refused(r) ? filling(GETXATTR, -1, path, v, n, 0, 0, name) : r;
 }
 ssize_t nbx_listxattr(const char* path, char* v, size_t n) {
-  long r = RAW(listxattr, path, v, n);
+  long r = TRY(listxattr, path, v, n);
   return refused(r) ? filling(LISTXATTR, -1, path, v, n, 1) : r;
 }
 ssize_t nbx_llistxattr(const char* path, char* v, size_t n) {
-  long r = RAW(llistxattr, path, v, n);
+  long r = TRY(llistxattr, path, v, n);
   return refused(r) ? filling(LISTXATTR, -1, path, v, n, 0) : r;
 }
 int nbx_removexattr(const char* path, const char* name) {
-  long r = RAW(removexattr, path, name);
+  long r = TRY(removexattr, path, name);
   return static_cast<int>(refused(r) ? filling(REMOVEXATTR, -1, path, nullptr, 0, 1, 0, name) : r);
 }
 int nbx_lremovexattr(const char* path, const char* name) {
-  long r = RAW(lremovexattr, path, name);
+  long r = TRY(lremovexattr, path, name);
   return static_cast<int>(refused(r) ? filling(REMOVEXATTR, -1, path, nullptr, 0, 0, 0, name) : r);
 }
 int nbx_fremovexattr(int fd, const char* name) {
-  long r = RAW(fremovexattr, fd, name);
+  long r = TRY(fremovexattr, fd, name);
   return static_cast<int>(refused(r) ? filling(REMOVEXATTR, fd, nullptr, nullptr, 0, 1, 0, name) : r);
 }
 int nbx_statx(int dir, const char* path, int flags, unsigned mask, struct statx* buf) {
-  long r = RAW(statx, dir, path, flags, mask, buf);
+  long r = TRY(statx, dir, path, flags, mask, buf);
   return static_cast<int>(refused(r) ? filling(STATX, dir, path, buf, sizeof(*buf), flags, mask) : r);
 }
 int nbx_inotify_add_watch(int fd, const char* path, uint32_t mask) {
-  long r = RAW(inotify_add_watch, fd, path, mask);
+  long r = TRY(inotify_add_watch, fd, path, mask);
   if (!refused(r)) return static_cast<int>(r);
   Call c;
   c.q.op = WATCH, c.p1 = path, c.extra = fd, c.q.a[0] = mask;
@@ -348,7 +364,7 @@ int nbx_inotify_add_watch(int fd, const char* path, uint32_t mask) {
 // A local socket can't be made in a box (it could name anyone's). One end of a
 // pair stands for it, until the helper's takes its place in bind() or connect().
 int nbx_socket(int domain, int type, int protocol) {
-  long r = RAW(socket, domain, type, protocol);
+  long r = domain == AF_UNIX ? TRY(socket, domain, type, protocol) : RAW(socket, domain, type, protocol);
   if (!refused(r)) return static_cast<int>(r);
   int kind = type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK), pair[2];
   // (a datagram socket could still send to any name; whole packets go this way too)
@@ -969,7 +985,12 @@ int shut() {
       if (f[i].code == (BPF_JMP | BPF_JEQ | BPF_K) && f[i].k == s && f[i].jf == 4) f[i + 2].k = me;
   struct sock_fprog p = {n, f};
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return -1;
-  return static_cast<int>(RAW(seccomp, 1 /* SECCOMP_SET_MODE_FILTER */, 1 /* TSYNC */, &p));
+  long r = RAW(seccomp, 1 /* SECCOMP_SET_MODE_FILTER */, 1 /* TSYNC */, &p);
+  if (r == -1 && (errno == ENOSYS || errno == EINVAL) && RAW(seccomp, 1, 1, nullptr) == -1 &&
+      errno != EFAULT && pretend()) {  // (a kernel that can answers EFAULT)
+    return 0;
+  }
+  return static_cast<int>(r);
 }
 
 // The package of `uid` in the list. 1: there, 0: not, -1: can't tell
