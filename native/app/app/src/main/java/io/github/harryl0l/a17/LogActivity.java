@@ -78,6 +78,8 @@ public final class LogActivity extends Activity {
         }
         switches.addView(toggle("Vulkan UI", "From Android 17's next start",
                 "vulkan_ui", vulkan(this), on -> restartNote()));
+        switches.addView(toggle("Panfrost OpenGL", "Instead of ANGLE, from Android 17's next start",
+                "panfrost_gl", panfrost(this), on -> restartNote()));
         root.addView(switches, below(8));
 
         root.addView(button("Add an app from this phone", tone, words,
@@ -245,6 +247,16 @@ public final class LogActivity extends Activity {
         return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("vulkan_ui", false);
     }
 
+    /** The switch: OpenGL ES by Panfrost, not by ANGLE on Vulkan. */
+    static boolean panfrost(android.content.Context c) {
+        return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("panfrost_gl", false);
+    }
+
+    /** Android 17 couldn't start with it: off. */
+    static void panfrostFailed(android.content.Context c) {
+        c.getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean("panfrost_gl", false).commit();
+    }
+
     /** The phone's 120 Hz mode at its present resolution, or null. */
     static android.view.Display.Mode fastMode(android.content.Context c) {
         android.view.Display d = c.getSystemService(android.hardware.display.DisplayManager.class)
@@ -373,6 +385,10 @@ public final class LogActivity extends Activity {
         }
         sb.append("== GPU texture test\n");
         for (String l : LogTail.lines(new File(root, "data/local/tmp/ngltest.log"), 2048)) {
+            sb.append(l).append('\n');
+        }
+        sb.append("== Panfrost OpenGL: ").append(panfrost(this) ? "on" : "off").append(", its last check\n");
+        for (String l : LogTail.lines(new File(root, "data/local/tmp/panfrost.log"), 2048)) {
             sb.append(l).append('\n');
         }
         sb.append("== the apps' own frames, since they started\n");

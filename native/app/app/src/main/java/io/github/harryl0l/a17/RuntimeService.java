@@ -92,8 +92,11 @@ public final class RuntimeService extends Service {
         return START_STICKY;
     }
 
-    private static final String KEYBOARD = "latinime.bin", GALLERY = "gallery.bin";
+    private static final String KEYBOARD = "latinime.bin", GALLERY = "gallery.bin", GALLIUM = "gallium.bin";
     static final String FEATURES = "root/vendor/etc/permissions/native-unavailable-features.xml";
+    // libEGL takes the driver from here with ro.egl.apex: the APEX has our libui,
+    // which the driver asks for a buffer's layout, as PanVK does
+    private static final String GL = "root/apex/com.google.cf.vulkan/lib64/egl/";
     private static final String PANVK = "root/apex/com.google.cf.vulkan/lib64/hw/vulkan.panvk.so";
 
     /**
@@ -130,6 +133,13 @@ public final class RuntimeService extends Service {
             // the GPU driver (PanVK, Mesa's Vulkan for Mali on kbase). The image
             // only has SwiftShader, which draws on the CPU.
             {"vulkan.panvk.so", PANVK},
+            // OpenGL ES by the same Mesa (Panfrost), in place of ANGLE on PanVK if
+            // the Log screen's switch says so; and its check (gfx/nglwindow.c)
+            {"egl.panfrost.so", GL + "libEGL_panfrost.so"},
+            {"gles1.panfrost.so", GL + "libGLESv1_CM_panfrost.so"},
+            {"gles2.panfrost.so", GL + "libGLESv2_panfrost.so"},
+            {GALLIUM, GL + "libgallium_dri.so"},
+            {"nglwindow", "root/data/local/tmp/nglwindow"},
             // the driver asks libui for a buffer's layout, else it refuses
             // SurfaceFlinger's buffers (native/gfx/libui.cpp)
             {"libui.so", "root/apex/com.google.cf.vulkan/lib64/libui.so"},
@@ -392,10 +402,36 @@ public final class RuntimeService extends Service {
     // system_server waits for it forever and its watchdog kills it.
     private static final String DEXOPT_BEGIN = "# The system's apps, compiled once";
     private static final String DEXOPT_END = ">>/data/local/tmp/dexopt.log 2>&1 &\n";
+    // OpenGL ES by Panfrost. Everything on the screen needs it, so nzygote tries
+    // it before SurfaceFlinger, and if that or the start fails asks the app for
+    // another start, without it (startAndroid finds the file).
+    private static final String GL_FAILED = "root/data/local/tmp/npanfrost.failed";
+    private static final String GL_BEGIN = "# OpenGL ES by Panfrost";
+    private static final String GL_END = "# (end of Panfrost)\n";
+    private static final String GL_CHECK =
+            GL_BEGIN + " (the app's switch), or by ANGLE again if that doesn't work\n"
+            + "gl=$(getprop ro.egl.apex) gllog=/data/local/tmp/panfrost.log\n"
+            + "nogl() {\n"
+            + "  echo \"$(date) $1: back to ANGLE\" >>$gllog\n"
+            + "  touch /data/local/tmp/npanfrost.failed\n"
+            + "  setprop sys.powerctl reboot,panfrost\n"
+            + "  sleep 60\n"
+            + "}\n"
+            + "if [ -n \"$gl\" ]; then\n"
+            + "  timeout 30 /data/local/tmp/nglwindow >$gllog 2>&1 || nogl \"the check failed ($?)\"\n"
+            + "  (sleep 180; [ \"$(getprop sys.boot_completed)\" = 1 ] ||\n"
+            + "    nogl \"Android 17 didn't start in 3 minutes\") </dev/null >/dev/null 2>&1 &\n"
+            + "fi\n"
+            + GL_END;
+    private static final String SF_RUN = "  surfaceflinger </dev/null >/dev/null 2>&1\n";
+    private static final String SF_COUNT =
+            "  [ -z \"$gl\" ] || { n=$((n + 1)); [ $n -lt 3 ] || nogl \"SurfaceFlinger ended $n times\"; }\n";
     private static final String AUDIOSERVER = "audioserver </dev/null >/dev/null 2>&1 &\n";
     private static final String SURFACEFLINGER = "surfaceflinger </dev/null >/dev/null 2>&1 &\n";
+    private static final String SURFACEFLINGER_BEGIN =
+            "# SurfaceFlinger restarts when it ends, and zygote with it, as init does\n";
     private static final String SURFACEFLINGER_RESTART =
-            "# SurfaceFlinger restarts when it ends, and zygote with it, as init does\n"
+            SURFACEFLINGER_BEGIN
             + "# (surfaceflinger.rc: onrestart restart zygote): system_server and the apps\n"
             + "# hold the old one's layers, and system_server waits for it forever (its\n"
             + "# watchdog kills it after a minute, PowerManagerService blocked). Zygote's\n"
@@ -528,6 +564,10 @@ public final class RuntimeService extends Service {
             if (!t.contains("nmode.NetAgent")) t = t.replace(STUBS, NET_AGENT + STUBS);
             if (!t.contains("/dev/socket/.zygote") && t.contains(SURFACEFLINGER) && t.contains(ZYGOTE))
                 t = t.replace(SURFACEFLINGER, SURFACEFLINGER_RESTART).replace(ZYGOTE, ZYGOTE_RESTART);
+            int a = t.indexOf(GL_BEGIN), b = a < 0 ? -1 : t.indexOf(GL_END, a);
+            if (b >= 0) t = t.substring(0, a) + t.substring(b + GL_END.length());
+            t = t.replace(SF_COUNT, "").replace(SF_RUN, SF_RUN + SF_COUNT);
+            t = t.replace(SURFACEFLINGER_BEGIN, GL_CHECK + SURFACEFLINGER_BEGIN);
             // v0.49's block, or an older version of it, goes first
             int from = t.indexOf(DEXOPT_BEGIN);
             int to = from < 0 ? -1 : t.indexOf(DEXOPT_END, from);
@@ -592,6 +632,18 @@ public final class RuntimeService extends Service {
         // PanVK (its PANVK_DEBUG): no AFBC, the GPU's texture compression. Icons
         // had stray squares beside them, 16x16 with 4x4 holes: AFBC's blocks.
         props.add("debug.mesa.panvk.debug=noafbc");
+        // OpenGL ES by Panfrost instead of ANGLE (nzygote checks it: GL_CHECK)
+        if (new java.io.File(dir, GL_FAILED).delete()) {
+            LogActivity.panfrostFailed(this);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                    android.widget.Toast.makeText(this, "Panfrost OpenGL didn't work here. Starting with ANGLE"
+                            + " again; the log says why.", android.widget.Toast.LENGTH_LONG).show());
+        }
+        if (LogActivity.panfrost(this) && new java.io.File(dir, GL + "libgallium_dri.so").exists()) {
+            props.add("ro.hardware.egl=panfrost");
+            props.add("ro.egl.apex=com.google.cf.vulkan");
+            props.add("ro.opengles.version=196609");  // 3.1
+        }
         // ANGLE wrote textures in place with the CPU (VK_EXT_host_image_copy).
         // The small masks that cut out icons and digits, in textures used again
         // and again, had wrong 16x16 squares on the Mali (PanVK's tiles), most

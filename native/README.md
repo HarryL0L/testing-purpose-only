@@ -400,3 +400,14 @@ CAP_SETUID, and libc let only virtual root set other ids. Seen as Genshin's logi
 waiting for ever, its robot check being such a page. In the local test, start with
 pinner.pin_webview_size=0: under a low memlock limit Android skips that zygote
 and the crash doesn't show.
+
+v0.86: Panfrost OpenGL, a switch on the Log screen (off): OpenGL ES by Mesa's
+Panfrost on /dev/mali0 instead of by ANGLE on PanVK. It is the phone owner's Android
+build of Mesa 26.2.3 (egl/gles1/gles2.panfrost.so, gallium.bin = libgallium_dri.so),
+put beside PanVK in the com.google.cf.vulkan APEX (`ro.hardware.egl=panfrost`,
+`ro.egl.apex`), whose libui answers for our buffers' layout. nzygote first runs
+gfx/nglwindow.c, which draws eight frames into a window and compares every pixel;
+if that fails, SurfaceFlinger ends three times, or Android 17 hasn't started after
+three minutes, the app turns the switch off and starts it with ANGLE
+(panfrost.log). Tested without a Mali: the driver loads, finds no GPU, and the
+start falls back.
