@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
     return bad ? 1 : 7;
   }
   int other = fork();
-  if (other == 0) for (;;) sleep(100);
+  if (other == 0) for (syscall(__NR_prctl, 1 /* PDEATHSIG */, 9); ; ) sleep(100);
   is("before: it can", has("/data/data/a.two/f", "two"));
   is("becomes the app", setresgid(10123, 10123, 10123) == 0 && setresuid(10123, 10123, 10123) == 0 && getuid() == 10123);
 
@@ -133,5 +133,5 @@ int main(int argc, char** argv) {
   }
   is("a program it starts", waitpid(kid, &ws, 0) == kid && ws == 7 << 8);
   printf("%d checks, %d wrong\n", all, bad);
-  return bad != 0;  // (`other` ends with the job)
+  return bad != 0;
 }

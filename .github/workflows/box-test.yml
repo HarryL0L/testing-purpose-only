@@ -1,11 +1,8 @@
 name: box test (an app in native_nbox.cpp's box, arm64)
 
-# After a build of our libc: that libc, its linker and nbinder on a real arm64 kernel,
+# The newest build of our libc (run this after one): that libc, its linker and nbinder on a real arm64 kernel,
 # with an app locked in (qemu-user has no seccomp, so this can't be tested with it).
 on:
-  workflow_run:
-    workflows: [bionic]
-    types: [completed]
   push:
     paths: [".github/workflows/box-test.yml", "native/bionic-paths/test/boxtest.c"]
   workflow_dispatch:
@@ -30,7 +27,7 @@ jobs:
           echo "10123 a.one" > $D/misc/nbox/apps
           clang --target=aarch64-linux-android35 -O1 -fPIC -fno-builtin -I/usr/include -I/usr/include/aarch64-linux-gnu \
             -c native/bionic-paths/test/boxtest.c -o t.o
-          ld.lld -pie --dynamic-linker=/system/bin/linker64 t.o b/libc.so b/libdl.so -o $R/system/bin/boxtest
+          ld.lld -pie --dynamic-linker=/system/bin/linker64 b/crtbegin_dynamic.o t.o b/libc.so b/libdl.so b/crtend_android.o -o $R/system/bin/boxtest
           export ANDROID_NATIVE_ROOT=$R
           timeout 60 $R/system/bin/nbinder -f -v & sleep 1
           uname -r
