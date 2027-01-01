@@ -1,5 +1,6 @@
 /* nbox: an app kept apart from the others. See native_nbox.h. */
 
+#if defined(__LP64__)  // (nothing 32-bit runs in native mode: native_root.cpp leaves it out there)
 #include "native_nbox.h"
 
 #include <errno.h>
@@ -1063,5 +1064,6 @@ int nbx_enter(uid_t uid, const char* root) {
   return shut() == 0 ? 1 : -1;
 }
 #else
-int nbx_enter(uid_t, const char*) { return 0; }  // 32-bit: not built for it
+int nbx_enter(uid_t, const char*) { return 0; }
 #endif
+#endif  // __LP64__

@@ -662,11 +662,15 @@ extern "C" int setresuid(uid_t r, uid_t e, uid_t s) {
   if (!nr_ids()) return __nrp_setresuid(r, e, s);
   bool was_root = g_ids.e == 0;
   int ret = nr_setres(&g_ids.r, &g_ids.e, &g_ids.s, r, e, s, nr_may_set_ids(r, e, s));
+#if defined(__LP64__)
   // zygote's new process becomes the app here, none of whose code has run yet
   if (ret == 0 && was_root && g_ids.e % 100000 >= 10000) {
     size_t rl;
     if (nbx_enter(g_ids.e, nr_root(&rl)) < 0) _exit(1);  // better not at all than outside it
   }
+#else
+  (void)was_root;
+#endif
   return ret;
 }
 extern "C" int setresgid(gid_t r, gid_t e, gid_t s) {
