@@ -419,3 +419,7 @@ process that installed a filter libc now makes no call of its own. The sandbox
 stays on. bionic-paths/test/sandboxtest.c checks the app's libc under Chromium's
 rules on a real arm64 kernel (sandbox-test.yml), as qemu-user has no seccomp.
 On the phone Panfrost (v0.86) passed its check and started Android 17.
+
+System update 2 for v0.86: Android 17 tells apps Vulkan 1.4, PanVK's version
+(android.hardware.vulkan.version in features.xml). The image's own file says 1.3,
+its virtual phone's; SystemConfig keeps the higher of the two.
