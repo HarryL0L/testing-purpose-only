@@ -46,6 +46,7 @@
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
+#include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/stat.h>
@@ -954,10 +955,68 @@ extern "C" int fstatat64(int fd, const char* path, struct stat64* st, int flags)
   return fstatat(fd, path, reinterpret_cast<struct stat*>(st), flags);
 }
 
+// A new file with another one's contents, mode and recorded owner, or none.
+static int nr_copy(const char* from, const char* to) {
+  int in = __nrp_openat(AT_FDCWD, from, O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
+  if (in < 0) return -1;
+  struct stat st;
+  int out = -1;
+  if (__nrp_fstat64(in, &st) == 0 && S_ISREG(st.st_mode)) {
+    out = __nrp_openat(AT_FDCWD, to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  } else {
+    errno = EPERM;
+  }
+  if (out < 0) {
+    int e = errno;
+    close(in);
+    errno = e;
+    return -1;
+  }
+  off64_t left = st.st_size;
+  bool ok = true;
+  while (left > 0) {
+    ssize_t n = sendfile(out, in, nullptr, left > (64 << 20) ? (64 << 20) : static_cast<size_t>(left));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      if (n == 0) errno = EIO;  // shorter than it said
+      ok = false;
+      break;
+    }
+    left -= n;
+  }
+  uint32_t own[2];
+  if (ok && nr_raw_getxattr_at(in, "", AT_EMPTY_PATH, kOwnerXattr, own, sizeof(own)) == sizeof(own))
+    nr_raw_setxattr_at(out, "", AT_EMPTY_PATH, kOwnerXattr, own, sizeof(own));
+  ok = ok && fchmod(out, st.st_mode & 07777) == 0;
+  int e = errno;
+  close(in);
+  close(out);
+  if (!ok) {
+    __nrp_unlinkat(AT_FDCWD, to, 0);
+    errno = e;
+    return -1;
+  }
+  return 0;
+}
+
 extern "C" int linkat(int old_fd, const char* old_path, int new_fd, const char* new_path, int flags) {
   NR_MAP(o, old_path);
   NR_MAP(n, new_path);
-  return __nrp_linkat(old_fd, o, new_fd, n, flags);
+  int r = __nrp_linkat(old_fd, o, new_fd, n, flags);
+  // The phone's SELinux lets no app make hard links. Installing into an app
+  // that's there already (a split more, a feature on demand) has installd link
+  // the APKs it keeps into the new folder: a copy does as well, the files of
+  // an installed app don't change.
+  static constexpr char kApps[] = "/data/app/";
+  if (r == -1 && (errno == EACCES || errno == EPERM || errno == EXDEV) && nr_ids() &&
+      old_path != nullptr && new_path != nullptr &&
+      strncmp(old_path, kApps, sizeof(kApps) - 1) == 0 &&
+      strncmp(new_path, kApps, sizeof(kApps) - 1) == 0) {
+    int e = errno;
+    r = nr_copy(o, n);
+    if (r == -1 && errno != EEXIST && errno != ENOSPC) errno = e;
+  }
+  return r;
 }
 
 extern "C" int mkdirat(int fd, const char* path, mode_t mode) {

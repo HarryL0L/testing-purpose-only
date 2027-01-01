@@ -345,6 +345,12 @@ public final class RuntimeService extends Service {
             "mediaextractor </dev/null >/dev/null 2>&1 &\n"
             + "/apex/com.android.media.swcodec/bin/mediaswcodec </dev/null >/dev/null 2>&1 &\n";
 
+    // keystore2 runs as the user keystore, as init has it: PackageManager tells
+    // only keystore which app asks for a key (an attestation has that), and
+    // refused root. Every such key failed, after a second of retries.
+    private static final String KEYSTORE = "keystore2 /data/misc/keystore </dev/null";
+    private static final String KEYSTORE_IDS = "ANDROID_NATIVE_IDS=1017,1017,1017,1017,1017,1017 ";
+
     private static final String MEDIA_SERVICES =
             "# media.player, media.metrics, media.camera\n"
             + EXTRACTOR
@@ -582,6 +588,7 @@ public final class RuntimeService extends Service {
             if (!t.contains("mediaextractor </dev/null"))
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
+            if (!t.contains(KEYSTORE_IDS)) t = t.replace(KEYSTORE, KEYSTORE_IDS + KEYSTORE);
             t = t.replace(NET_SERVICE_ONCE, "\n" + NET_SERVICE_RUN);  // until v0.64
             if (!t.contains("do nsensors;")) t = t.replace(COMPOSER, COMPOSER + SENSORS);
             if (!t.contains("nmode.NetAgent")) t = t.replace(STUBS, NET_AGENT + STUBS);
