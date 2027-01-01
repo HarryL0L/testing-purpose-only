@@ -390,6 +390,6 @@ to Aurora. The build stays the image's own (fingerprint, product name).
 v0.84: "Add an app from this phone" on the Log screen (AppsActivity, AppCopy):
 an app installed on the phone goes into Android 17 with its splits, through
 Android 17's own installer, which reads the phone's APK files as they are. For
-apps Google Play doesn't offer to an uncertified build (Aurora: "Version 0 isn't
-available"). Data and logins stay on the phone; an app without 64-bit code is
+apps Google Play offers no version of to this Android 17 (Aurora: "Version 0
+isn't available"; the reason isn't known yet). Data and logins stay on the phone; an app without 64-bit code is
 refused.
