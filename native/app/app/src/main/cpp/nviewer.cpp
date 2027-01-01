@@ -49,6 +49,7 @@
 #include <thread>
 #include <vector>
 
+#include "stopall.h"
 #include "clockfloor.h"
 #include "gpustart.h"
 #include "nviewer.h"
@@ -559,35 +560,6 @@ void Supervise(std::string dir, std::vector<std::string> props) {
     if (p == z) LOG("zygote ended (%d)", st);
   }
   g_running = false;
-}
-
-// SIGKILL every process whose executable is under dir/root (they show as
-// /system/bin/linker64 ...).
-int StopAll(const std::string& dir) {
-  char real[PATH_MAX];
-  std::string root = realpath((dir + "/root").c_str(), real) ? std::string(real) + "/" : dir + "/root/";
-  int total = 0;
-  for (int round = 0; round < 3; round++) {
-    int killed = 0;
-    DIR* d = opendir("/proc");
-    if (!d) break;
-    while (struct dirent* e = readdir(d)) {
-      char* end;
-      long pid = strtol(e->d_name, &end, 10);
-      if (*end || pid <= 0 || pid == getpid()) continue;
-      char link[64], exe[PATH_MAX];
-      snprintf(link, sizeof(link), "/proc/%ld/exe", pid);
-      ssize_t n = readlink(link, exe, sizeof(exe) - 1);
-      if (n <= 0) continue;
-      exe[n] = '\0';
-      if (strncmp(exe, root.c_str(), root.size()) == 0 && kill((pid_t)pid, SIGKILL) == 0) killed++;
-    }
-    closedir(d);
-    total += killed;
-    if (!killed) break;
-    usleep(500000);
-  }
-  return total;
 }
 
 // -------------------------------------------------------------------- untar

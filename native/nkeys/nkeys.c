@@ -14,6 +14,7 @@
 //     that says "the secure hardware doesn't answer", not "this key is broken".
 //   - In use the keys are in KeyMint's memory: software, as before.
 #define _GNU_SOURCE
+#include <sys/prctl.h>
 #include <dlfcn.h>
 #include <poll.h>
 #include <stdbool.h>
@@ -326,3 +327,7 @@ int32_t AServiceManager_addService(AIBinder* binder, const char* name) {
   AIBinder_decStrong(mine);
   return r;
 }
+
+// The secret and the opened keys are in this program's memory: closed to the other
+// programs of its user, which to the kernel is all of Android 17 (as nguard).
+__attribute__((constructor)) static void guard(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); }

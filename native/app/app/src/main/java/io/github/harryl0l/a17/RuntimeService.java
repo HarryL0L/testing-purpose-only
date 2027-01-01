@@ -100,12 +100,23 @@ public final class RuntimeService extends Service {
     private static final String GL = "root/apex/com.google.cf.vulkan/lib64/egl/";
     private static final String NKEYS = "root/apex/com.android.hardware.keymint/lib64/libnkeys.so";
     private static final String HAL = "  [ -x \"$hal\" ] && \"$hal\" </dev/null";
+    private static final String NGUARD_HAL = "root/apex/com.android.hardware.gatekeeper/lib64/libnguard.so";
+    private static final String NGUARD = "root/system/lib64/libnguard.so";
     // (after this start of it, an older root's nzygote has it too)
     private static final String HAL_NKEYS =
+            "  # the keys' lock and their closed memory (native/nkeys, native/nguard)\n"
+            + "  k=; case $hal in *keymint-service*) k=" + NKEYS.substring(4)
+            + ";; *gatekeeper-service*) k=" + NGUARD_HAL.substring(4) + ";; esac\n"
+            + "  [ -f \"$k\" ] && k=\"env LD_PRELOAD=$k${LD_PRELOAD:+:$LD_PRELOAD}\" || k=\n"
+            + "  [ -x \"$hal\" ] && $k \"$hal\" </dev/null";
+    private static final String HAL_NKEYS_13 =  // v1.3
             "  # the keys' lock (native/nkeys)\n"
             + "  k=; case $hal in *keymint-service*) k=" + NKEYS.substring(4)
             + "; [ -f $k ] && k=\"env LD_PRELOAD=$k\" || k=;; esac\n"
             + "  [ -x \"$hal\" ] && $k \"$hal\" </dev/null";
+    private static final String GUARD = "g=" + NGUARD.substring(4)
+            + "; [ -f $g ] && g=\"env LD_PRELOAD=$g${LD_PRELOAD:+:$LD_PRELOAD}\" || g=\n$g ";
+    private static final String GATEKEEPER = "gatekeeperd /data/misc/gatekeeper </dev/null";
     private static final String PANVK = "root/apex/com.google.cf.vulkan/lib64/hw/vulkan.panvk.so";
 
     /**
@@ -139,6 +150,9 @@ public final class RuntimeService extends Service {
             {"native-sensors.xml", "root/vendor/etc/vintf/manifest/native-sensors.xml"},
             // the keys' lock, loaded into KeyMint (native/nkeys; KeyVault has its secret)
             {"libnkeys.so", NKEYS},
+            // and the memory of the others that handle keys, closed to apps (native/nguard)
+            {"libnguard.so", NGUARD_HAL},
+            {"libnguard.so", NGUARD},
             // video: PanVK's gralloc0 module (YUV buffers, else SurfaceFlinger
             // aborts on the first frame) and the libhardware that finds it
             {"gralloc.default.so", "root/apex/com.google.cf.vulkan/lib64/hw/gralloc.default.so"},
@@ -611,8 +625,10 @@ public final class RuntimeService extends Service {
             if (!t.contains("mediaextractor </dev/null"))
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
-            t = t.replace(HAL, HAL_NKEYS);
+            t = t.replace(HAL_NKEYS_13, HAL).replace(HAL, HAL_NKEYS);
             if (!t.contains(KEYSTORE_USER)) t = t.replace("\n" + KEYSTORE, "\n" + KEYSTORE_USER + KEYSTORE);
+            for (String s1 : new String[] {"$k /system/bin/" + KEYSTORE, GATEKEEPER})
+                t = t.replace("\n" + s1, "\n" + GUARD + s1);
             t = t.replace(NET_SERVICE_ONCE, "\n" + NET_SERVICE_RUN);  // until v0.64
             if (!t.contains("do nsensors;")) t = t.replace(COMPOSER, COMPOSER + SENSORS);
             if (!t.contains("nmode.NetAgent")) t = t.replace(STUBS, NET_AGENT + STUBS);
