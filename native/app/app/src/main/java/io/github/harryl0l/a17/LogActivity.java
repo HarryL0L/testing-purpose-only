@@ -80,6 +80,10 @@ public final class LogActivity extends Activity {
                 "vulkan_ui", vulkan(this), on -> restartNote()));
         root.addView(switches, below(8));
 
+        root.addView(button("Add an app from this phone", tone, words,
+                v -> startActivity(new Intent(this, AppsActivity.class))),
+                height(below(12), 48));
+
         LinearLayout which = new LinearLayout(this);
         which.setBackground(shape(card, 20));
         problems = button("Problems", 0, 0, v -> show(true));
@@ -214,6 +218,11 @@ public final class LogActivity extends Activity {
     private LinearLayout.LayoutParams below(int gap) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.topMargin = dp(gap);
+        return p;
+    }
+
+    private LinearLayout.LayoutParams height(LinearLayout.LayoutParams p, int h) {
+        p.height = dp(h);
         return p;
     }
 
