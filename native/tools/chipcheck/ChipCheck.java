@@ -64,11 +64,48 @@ public final class ChipCheck {
             check();
         } catch (Throwable t) {
             System.out.println("It didn't work: " + t);
+            StackTraceElement[] at = t.getStackTrace();
+            for (int i = 0; i < at.length && i < 6; i++) System.out.println("  at " + at[i]);
             for (Throwable c = t.getCause(); c != null; c = c.getCause()) System.out.println("  because: " + c);
             code = 1;
         }
         System.out.flush();
         System.exit(code);
+    }
+
+    /**
+     * Android 13 tells its key provisioning app, through the program's Application,
+     * that an attested key was made. Termux's programs have no Application (it
+     * crashed there, the key was made already) and can't reach that app: this one
+     * says so with the exception Android expects then, and carries on.
+     */
+    private static final class NoApp extends android.app.Application {
+        @Override public android.content.pm.PackageManager getPackageManager() {
+            throw NoApp.<RuntimeException>as(new android.os.RemoteException("no app here"));
+        }
+        @SuppressWarnings("unchecked")
+        private static <T extends Throwable> T as(Throwable t) throws T { throw (T) t; }
+    }
+
+    static void beAnApp() throws Exception {
+        // asks the Application as it loads, and takes none for an answer
+        Class.forName("android.app.AppOpsManager");
+        if (android.os.Looper.getMainLooper() == null) android.os.Looper.prepareMainLooper();
+        Class<?> c = Class.forName("android.app.ActivityThread");
+        java.lang.reflect.Constructor<?> make = c.getDeclaredConstructor();
+        make.setAccessible(true);
+        Object thread = make.newInstance();
+        java.lang.reflect.Field app = c.getDeclaredField("mInitialApplication"), now = c.getDeclaredField("sCurrentActivityThread");
+        app.setAccessible(true);
+        now.setAccessible(true);
+        app.set(thread, new NoApp());
+        now.set(null, thread);
+    }
+
+    private static void beNoApp() throws Exception {
+        java.lang.reflect.Field now = Class.forName("android.app.ActivityThread").getDeclaredField("sCurrentActivityThread");
+        now.setAccessible(true);
+        now.set(null, null);
     }
 
     private static void check() throws Exception {
@@ -84,7 +121,8 @@ public final class ChipCheck {
             KeyPairGenerator g = KeyPairGenerator.getInstance("EC", "AndroidKeyStore");
             g.initialize(new KeyGenParameterSpec.Builder(ALIAS, 4 /* PURPOSE_SIGN */)
                     .setDigests("SHA-256").setAttestationChallenge(challenge).build());
-            g.generateKeyPair();
+            beAnApp();
+            try { g.generateKeyPair(); } finally { beNoApp(); }
             chain = store.getCertificateChain(ALIAS);
         } finally {
             store.deleteEntry(ALIAS);
