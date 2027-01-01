@@ -481,9 +481,13 @@ extern "C" int getgroups(int size, gid_t* list) {
   (void)list;
   return 0;  // no supplementary groups
 }
+// The WebView zygote keeps CAP_SETUID and CAP_SETGID without being root: it
+// gives each web page's process an isolated uid (99000 and up).
+static constexpr uid_t kWebViewZygoteUid = 1053;  // AID_WEBVIEW_ZYGOTE
+
 extern "C" int setgroups(size_t size, const gid_t* list) {
   if (!nr_ids()) return __nrp_setgroups(static_cast<int>(size), list);
-  if (g_ids.e != 0) {
+  if (g_ids.e != 0 && g_ids.e != kWebViewZygoteUid) {
     errno = EPERM;
     return -1;
   }
@@ -567,6 +571,18 @@ static void nr_publish_ids_init() {
   nr_publish_ids();
 }
 
+// An app's own zygote (android:zygotePreloadName) has the app's uid and may
+// give its children isolated uids only (its seccomp filter's range, which
+// isn't installed here).
+static bool nr_isolated(uint32_t id) {
+  return id == static_cast<uint32_t>(-1) || (id % 100000 >= 90000 && id % 100000 <= 99999);
+}
+
+static bool nr_may_set_ids(uint32_t r, uint32_t e, uint32_t s) {
+  if (g_ids.e == 0 || g_ids.e == kWebViewZygoteUid) return true;
+  return g_ids.e % 100000 >= 10000 && nr_isolated(r) && nr_isolated(e) && nr_isolated(s);
+}
+
 // The kernel's rules for the set*id() calls, applied to the virtual ids.
 template <typename T>
 static int nr_setres(T* r, T* e, T* s, T nr, T ne, T ns, bool privileged) {
@@ -589,11 +605,11 @@ static int nr_setres(T* r, T* e, T* s, T nr, T ne, T ns, bool privileged) {
 
 extern "C" int setresuid(uid_t r, uid_t e, uid_t s) {
   if (!nr_ids()) return __nrp_setresuid(r, e, s);
-  return nr_setres(&g_ids.r, &g_ids.e, &g_ids.s, r, e, s, g_ids.e == 0);
+  return nr_setres(&g_ids.r, &g_ids.e, &g_ids.s, r, e, s, nr_may_set_ids(r, e, s));
 }
 extern "C" int setresgid(gid_t r, gid_t e, gid_t s) {
   if (!nr_ids()) return __nrp_setresgid(r, e, s);
-  return nr_setres(&g_ids.gr, &g_ids.ge, &g_ids.gs, r, e, s, g_ids.e == 0);
+  return nr_setres(&g_ids.gr, &g_ids.ge, &g_ids.gs, r, e, s, nr_may_set_ids(r, e, s));
 }
 extern "C" int setreuid(uid_t r, uid_t e) {
   if (!nr_ids()) return __nrp_setreuid(r, e);
