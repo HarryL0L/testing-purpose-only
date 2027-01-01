@@ -442,7 +442,7 @@ bool on_the_way(const char* p) {
       "/data/misc/profiles/cur/0", "/storage", "/storage/self", "/storage/self/primary", "/storage/emulated",
       "/storage/emulated/0", "/storage/emulated/0/Android", "/storage/emulated/0/Android/data",
       "/storage/emulated/0/Android/media", "/storage/emulated/0/Android/obb", "/mnt", "/mnt/user",
-      "/mnt/user/0", "/sdcard", "/dev", "/dev/socket", "/data/local", "/data/local/tmp", "/data/cache"};
+      "/mnt/user/0", "/mnt/expand", "/sdcard", "/dev", "/dev/socket", "/data/local", "/data/local/tmp", "/data/cache"};
   for (const char* k : kWay) if (strcmp(p, k) == 0) return true;
   return false;
 }
