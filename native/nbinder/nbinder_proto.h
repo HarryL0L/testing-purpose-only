@@ -24,6 +24,7 @@ enum : uint32_t {
   NB_MMAP,            // nb_mmap_req + 1 fd (the buffer) -> nb_reply_status
   NB_IOCTL,           // nb_ioctl_req + argument bytes -> nb_reply_status
   NB_WRITE_READ,      // nb_write_read_req + marshalled writes + fds -> nb_write_read_reply
+  NB_ATTEST,          // nb_attest, no reply: before a hello, by an app's helper (nbox)
 };
 
 struct nb_hdr {
@@ -35,6 +36,13 @@ struct nb_hello_proc {
   char device[32];  // "binder", "vndbinder"
   int32_t pid;
   uint32_t euid;  // the (virtual) effective uid: what binder reports to callees
+};
+
+// Whose connection this is. The helper connects for its app, which can't do it
+// itself; what the app then says about itself doesn't count. Once per connection.
+struct nb_attest {
+  int32_t pid;
+  uint32_t euid;
 };
 
 struct nb_hello_thread {

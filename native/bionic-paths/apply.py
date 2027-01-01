@@ -30,6 +30,8 @@ RENAMES = [
     ("fstatat64|fstatat", "fstatat64", "lp32"),
     ("fstatat64|fstatat", "newfstatat", "lp64"),
     ("linkat", "linkat", None),
+    ("__fchmod", "fchmod", None),
+    ("fremovexattr", "fremovexattr", None),
     ("mkdirat", "mkdirat", None),
     ("mknodat", "mknodat", None),
     ("readlinkat", "readlinkat", None),
@@ -158,7 +160,7 @@ def patch_android_bp(path):
     anchor = '        "bionic/open.cpp",\n'
     if s.count(anchor) != 1:
         sys.exit("libc/Android.bp: expected one bionic/open.cpp entry")
-    for src in ("native_bpf.cpp", "native_binder.cpp", "native_root.cpp"):
+    for src in ("native_bpf.cpp", "native_binder.cpp", "native_nbox.cpp", "native_root.cpp"):
         entry = '        "bionic/%s",\n' % src
         if entry not in s:
             s = s.replace(anchor, anchor + entry)
@@ -221,7 +223,8 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     patch_syscalls(os.path.join(bionic, "libc", "SYSCALLS.TXT"))
     patch_syscall_s(bionic)
-    for f in ("native_root.cpp", "native_binder.cpp", "native_bpf.cpp", "native_bpf.h"):
+    for f in ("native_root.cpp", "native_binder.cpp", "native_bpf.cpp", "native_bpf.h",
+              "native_nbox.cpp", "native_nbox.h"):
         shutil.copy(os.path.join(here, f), os.path.join(bionic, "libc", "bionic", f))
     shutil.copy(os.path.join(here, "..", "nbinder", "nbinder_proto.h"),
                 os.path.join(bionic, "libc", "bionic", "nbinder_proto.h"))

@@ -131,12 +131,51 @@ int __nrp_umount2(const char*, int);
 int __nrp_unshare(int);
 int __nrp_setns(int, int);
 int __nrp_close(int);
+int __nrp_fchmod(int, mode_t);
+int __nrp_fremovexattr(int, const char*);
 #if defined(__LP64__)
 void* __nrp_mmap(void*, size_t, int, int, int, off_t);
 #else
 void* __nrp_mmap2(void*, size_t, int, int, int, long);
 #endif
 }
+
+#include "native_nbox.h"
+
+#if defined(__LP64__)
+// The same calls, by its helper when this process is an app in a box (native_nbox.cpp).
+#define __nrp_openat nbx_openat
+#define __nrp_faccessat nbx_faccessat
+#define __nrp_fchmodat nbx_fchmodat
+#define __nrp_fchownat nbx_fchownat
+#define __nrp_fstatat64 nbx_fstatat64
+#define __nrp_linkat nbx_linkat
+#define __nrp_mkdirat nbx_mkdirat
+#define __nrp_mknodat nbx_mknodat
+#define __nrp_readlinkat nbx_readlinkat
+#define __nrp_renameat2 nbx_renameat2
+#define __nrp_symlinkat nbx_symlinkat
+#define __nrp_unlinkat nbx_unlinkat
+#define __nrp_utimensat nbx_utimensat
+#define __nrp_truncate nbx_truncate
+#define __nrp_statfs nbx_statfs
+#define __nrp_chdir nbx_chdir
+#define __nrp_setxattr nbx_setxattr
+#define __nrp_lsetxattr nbx_lsetxattr
+#define __nrp_fsetxattr nbx_fsetxattr
+#define __nrp_getxattr nbx_getxattr
+#define __nrp_lgetxattr nbx_lgetxattr
+#define __nrp_listxattr nbx_listxattr
+#define __nrp_llistxattr nbx_llistxattr
+#define __nrp_removexattr nbx_removexattr
+#define __nrp_lremovexattr nbx_lremovexattr
+#define __nrp_statx nbx_statx
+#define __nrp_inotify_add_watch nbx_inotify_add_watch
+#define __nrp_bind nbx_bind
+#define __nrp_connect nbx_connect
+#define __nrp_socket nbx_socket
+#define __nrp_close nbx_close
+#endif
 
 // native_binder.cpp
 bool nb_is_binder(int fd);
@@ -621,7 +660,14 @@ static int nr_setres(T* r, T* e, T* s, T nr, T ne, T ns, bool privileged) {
 
 extern "C" int setresuid(uid_t r, uid_t e, uid_t s) {
   if (!nr_ids()) return __nrp_setresuid(r, e, s);
-  return nr_setres(&g_ids.r, &g_ids.e, &g_ids.s, r, e, s, nr_may_set_ids(r, e, s));
+  bool was_root = g_ids.e == 0;
+  int ret = nr_setres(&g_ids.r, &g_ids.e, &g_ids.s, r, e, s, nr_may_set_ids(r, e, s));
+  // zygote's new process becomes the app here, none of whose code has run yet
+  if (ret == 0 && was_root && g_ids.e % 100000 >= 10000) {
+    size_t rl;
+    if (nbx_enter(g_ids.e, nr_root(&rl)) < 0) _exit(1);  // better not at all than outside it
+  }
+  return ret;
 }
 extern "C" int setresgid(gid_t r, gid_t e, gid_t s) {
   if (!nr_ids()) return __nrp_setresgid(r, e, s);
@@ -928,6 +974,14 @@ extern "C" int __faccessat(int fd, const char* path, int mode) {
     return -1;
   }
   return r;
+}
+
+extern "C" int __fchmod(int fd, mode_t mode) {
+#if defined(__LP64__)
+  return nbx_fchmod(fd, mode);
+#else
+  return __nrp_fchmod(fd, mode);
+#endif
 }
 
 extern "C" int __fchmodat(int fd, const char* path, mode_t mode) {
@@ -1319,6 +1373,14 @@ extern "C" ssize_t llistxattr(const char* path, char* list, size_t size) {
 extern "C" int removexattr(const char* path, const char* name) {
   NR_MAP(p, path);
   return __nrp_removexattr(p, name);
+}
+
+extern "C" int fremovexattr(int fd, const char* name) {
+#if defined(__LP64__)
+  return nbx_fremovexattr(fd, name);
+#else
+  return __nrp_fremovexattr(fd, name);
+#endif
 }
 
 extern "C" int lremovexattr(const char* path, const char* name) {

@@ -238,6 +238,7 @@ struct Conn {
   bool broken = false;
   uid_t uid = 0;
   pid_t pid = 0;
+  bool attested = false;  // pid and uid are what an app's helper said (nbox)
 };
 
 std::map<int, Conn*> g_conns;
@@ -1498,6 +1499,19 @@ void pump() {
 
 void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
   switch (type) {
+    case NB_ATTEST: {
+      // The helper sends it before the app gets the connection: a second one is the app's.
+      if (c->type != C_NEW || c->attested || len != sizeof(nb_attest)) {
+        c->broken = g_any_broken = true;
+        return;
+      }
+      nb_attest who;
+      memcpy(&who, p, sizeof(who));
+      c->pid = who.pid;
+      c->uid = who.euid;
+      c->attested = true;
+      return;
+    }
     case NB_HELLO_PROC: {
       nb_reply_hello rep = {};
       if (c->type != C_NEW || len < sizeof(nb_hello_proc)) {
@@ -1514,7 +1528,7 @@ void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
       proc->pid = c->pid ? c->pid : hello.pid;
       // The uid the process believes it has (libc's virtual ids), as the
       // driver reports the caller's euid.
-      proc->uid = hello.euid;
+      proc->uid = c->attested ? c->uid : hello.euid;
       proc->device = hello.device;
       proc->secctx = read_secctx(proc->pid);
       proc->main = c;

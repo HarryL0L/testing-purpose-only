@@ -165,6 +165,10 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
             -DNBPF_HOST_TEST='"/tmp/nbpft"' -I. test/nbpftest.cpp native_bpf.cpp -o /tmp/nbpftest
           timeout 60 /tmp/nbpftest
+          # an app in a box (native_nbox.cpp), with the kernel's real filter
+          g++ -std=c++20 -Wall -Wextra -Werror -O1 -g -DNBOX_HOST_TEST -I../nbinder -I. \
+            test/nboxtest.cpp native_nbox.cpp -o /tmp/nboxtest -lpthread
+          timeout 60 /tmp/nboxtest
 
   mini-root:
     # A small Android 17 root (toybox, sh, their libraries, our libc and linker)
