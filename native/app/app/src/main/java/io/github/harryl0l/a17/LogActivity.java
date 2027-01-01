@@ -99,12 +99,15 @@ public final class LogActivity extends Activity {
                 "panfrost_gl", panfrost(this), on -> restartNote()));
         switches.addView(toggle("GPU compression", "May speed up games, from Android 17's next start",
                 "gpu_compression", compression(this), on -> restartNote()));
-        root.addView(switches, below(8));
+        // All but the last row scrolls; the log takes the whole of what is visible
+        // once it is reached (it scrolls too: first the log, then the page).
+        LinearLayout page = column();
+        page.addView(switches, below(8));
 
-        root.addView(button("Add an app from this phone", tone, words,
+        page.addView(button("Add an app from this phone", tone, words,
                 v -> startActivity(new Intent(this, AppsActivity.class))),
                 height(below(12), 48));
-        root.addView(button(new GoogleApps(MainActivity.Paths.a17(this)).installed()
+        page.addView(button(new GoogleApps(MainActivity.Paths.a17(this)).installed()
                         ? "Google apps" : "Add Google apps", tone, words,
                 v -> startActivity(new Intent(this, GoogleAppsActivity.class))),
                 height(below(8), 48));
@@ -115,7 +118,7 @@ public final class LogActivity extends Activity {
         all = button("Full log", 0, 0, v -> show(false));
         which.addView(problems, new LinearLayout.LayoutParams(0, dp(40), 1));
         which.addView(all, new LinearLayout.LayoutParams(0, dp(40), 1));
-        root.addView(which, below(16));
+        page.addView(which, below(16));
 
         FrameLayout panel = new FrameLayout(this);
         panel.setBackground(shape(Color.BLACK, 16));
@@ -135,9 +138,21 @@ public final class LogActivity extends Activity {
         spin.setIndeterminateTintList(ColorStateList.valueOf(accent));
         busy = spin;
         panel.addView(spin, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
-        LinearLayout.LayoutParams rest = new LinearLayout.LayoutParams(-1, 0, 1);
-        rest.topMargin = dp(8);
-        root.addView(panel, rest);
+        scroll.setNestedScrollingEnabled(true);
+        page.addView(panel, height(below(8), 400));
+        ScrollView whole = new ScrollView(this);
+        whole.setVerticalScrollBarEnabled(false);
+        whole.addView(page);
+        // the log's text takes the focus, and the page would go there by itself
+        page.setFocusableInTouchMode(true);
+        page.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        whole.addOnLayoutChangeListener((v, l, top, right, bottom, ol, ot, or, ob) -> {
+            int h2 = Math.max(dp(240), bottom - top - dp(40 + 8));  // less Problems and Full log
+            if (panel.getLayoutParams().height == h2) return;
+            panel.getLayoutParams().height = h2;
+            panel.post(panel::requestLayout);
+        });
+        root.addView(whole, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout bar = new LinearLayout(this);
         String[] does = {"Refresh", "Share", "Save"};
@@ -226,7 +241,9 @@ public final class LogActivity extends Activity {
             getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean(key, on).apply();
             then.accept(on);
         });
-        row.addView(s);
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-2, -2);
+        at.leftMargin = dp(12);
+        row.addView(s, at);
         row.setOnClickListener(v -> s.toggle());
         return row;
     }
@@ -645,7 +662,7 @@ public final class LogActivity extends Activity {
                 if (mine != loads) return;  // the other log was asked for meanwhile
                 busy.setVisibility(View.GONE);
                 text.setText(shown);
-                scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_DOWN));
+                scroll.post(() -> scroll.scrollTo(0, text.getHeight()));
             });
         }, "log-load").start();
     }

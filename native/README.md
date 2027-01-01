@@ -562,3 +562,6 @@ In use they are in memory as before, and attestation says what it said. There's 
 back: an older version, or another phone, can't open locked keys (the screen lock's is
 one). If the chip doesn't open the secret, Android 17 doesn't start and says so; nothing
 is deleted. The Log screen has a line for it ("Android 17's keys").
+
+v1.4: the Log screen scrolls. Its switches and buttons had grown until the log below
+them had no room left; now they scroll away, and Refresh, Share and Save stay.
