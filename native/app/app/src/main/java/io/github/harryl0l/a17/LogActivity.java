@@ -442,6 +442,9 @@ public final class LogActivity extends Activity {
         for (String l : LogTail.lines(new File(root, "data/local/tmp/ngltest.log"), 2048)) {
             sb.append(l).append('\n');
         }
+        for (String l : LogTail.lines(new File(root, "data/local/tmp/nglms.log"), 2048)) {
+            sb.append(l).append('\n');
+        }
         sb.append("== Panfrost OpenGL: ").append(panfrost(this) ? "on" : "off").append(", its last check\n");
         for (String l : LogTail.lines(new File(root, "data/local/tmp/panfrost.log"), 2048)) {
             sb.append(l).append('\n');

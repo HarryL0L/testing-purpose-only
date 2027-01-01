@@ -511,3 +511,11 @@ gets ".gapps", so PackageManager grants the system apps' rights). Remove takes o
 same files and the Play Store's updates of them. Google's files are never in this
 repository or the APK, no "Google phone" feature is declared, and nothing pretends to
 be certified. tools/gappstest runs the same code on a PC.
+
+v0.97: signing in to Google crashed. The page is a WebView, drawn with 4 samples into
+a shared buffer; ANGLE left that to PanVK (VK_EXT_multisampled_render_to_single_sampled),
+which had no multisampled image for the buffer: a null pointer in
+panvk_v9_cmd_init_render_state. ANGLE keeps its own multisampled image now
+(debug.angle.feature_overrides_disabled). gfx/nglms.c draws the same way at each start,
+with and without the driver's extension (nglms.log, Log screen): "By the driver" shows
+when PanVK can do it.

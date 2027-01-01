@@ -177,6 +177,8 @@ public final class RuntimeService extends Service {
             {"fusetest", "root/data/local/tmp/fusetest/fusetest"},
             // whether small textures arrive whole on the GPU (gfx/ngltest.c)
             {"ngltest", "root/data/local/tmp/ngltest"},
+            // and multisampled drawing into a shared buffer, a WebView's way (gfx/nglms.c)
+            {"nglms", "root/data/local/tmp/nglms"},
             {"libfuse.so", "root/data/local/tmp/fusetest/libfuse.so"},
         };
         // Newer ones than the app's (System updates)
@@ -376,6 +378,11 @@ public final class RuntimeService extends Service {
             + "export ANGLE_FEATURE_OVERRIDES_DISABLED=none\n"
             + "export ANGLE_FEATURE_OVERRIDES_ENABLED=supportsHostImageCopy\n"
             + "$t 'CPU writes') >/data/local/tmp/ngltest.log 2>&1\n"
+            // multisampled drawing as the apps have it, and by the driver (it may crash)
+            + "(cd /; t=/data/local/tmp/nglms; $t 'As apps have it'\n"
+            + "export ANGLE_FEATURE_OVERRIDES_DISABLED=supportsHostImageCopy\n"
+            + "$t 'By the driver'; echo \"By the driver: ended with $?\")"
+            + " >/data/local/tmp/nglms.log 2>&1\n"
             // A line per app and its APK as it was: one that changed is compiled again
             + "rm -f /data/local/tmp/dexopt.done; d=/data/local/tmp/dexopt.list; touch $d\n"
             + "compile() {\n"
@@ -732,7 +739,11 @@ public final class RuntimeService extends Service {
         // The small masks that cut out icons and digits, in textures used again
         // and again, had wrong 16x16 squares on the Mali (PanVK's tiles), most
         // likely from that (ngltest.log tells). Now the GPU copies them from a buffer.
-        props.add("debug.angle.feature_overrides_disabled=supportsHostImageCopy");
+        // Multisampled drawing (Google's sign-in page, a WebView) went straight into
+        // a single-sampled buffer by VK_EXT_multisampled_render_to_single_sampled;
+        // PanVK had no multisampled image for it and crashed. ANGLE makes its own now.
+        props.add("debug.angle.feature_overrides_disabled=supportsHostImageCopy"
+                + ":supportsMultisampledRenderToSingleSampled");
         // The apps' own drawing (HWUI) on Vulkan itself instead of through ANGLE
         if (LogActivity.vulkan(this)) props.add("debug.hwui.renderer=skiavk");
         boolean fast = LogActivity.highRate(this) && LogActivity.fastMode(this) != null;
