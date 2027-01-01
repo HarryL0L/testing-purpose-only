@@ -27,6 +27,8 @@ import java.util.TreeMap;
  *   kind 4        key: x = Android key code, y = 1 down / 0 up
  *   kind 5        the viewer is on the phone's screen (again): wake up
  *   kind 6        another finger's place, for the touch record that follows
+ *   kind 9        lock: Android sleeps as by its power button, and wakes (kind 5,
+ *                 or a touch) with its lock screen
  *   kind 7/8      one more finger down / one of several up
  * pointer is the finger's id, for the touches. The phone's screen stays upright:
  * with Android turned, (x, y) is turned to its way up (Turn).
@@ -78,6 +80,10 @@ public final class NInput {
         int kind = le(rec, 0), id = le(rec, 4), x = le(rec, 8), y = le(rec, 12);
         long now = SystemClock.uptimeMillis();
         if (kind == 0) waking = Awake.wake("touch");
+        if (kind == 9) {
+          Awake.sleep();
+          continue;
+        }
         if (kind != 4 && kind != 5 && waking) continue;
         if (kind == 5) {
           Awake.wake("viewer");
@@ -178,6 +184,7 @@ public final class NInput {
   private static final class Awake {
     private static final int SCREEN_BRIGHT_WAKE_LOCK = 0x0a;
     private static final int WAKE_REASON_APPLICATION = 2;
+    private static final int SLEEP_REASON_POWER_BUTTON = 4, SLEEP_NO_DOZE = 1;
     private static final IBinder sLock = new Binder();
     private static volatile Object sPower;
 
@@ -217,6 +224,18 @@ public final class NInput {
       } catch (Exception e) {
         Log.e("ninput", "wake: " + why(e));
         return false;
+      }
+    }
+
+    static void sleep() {
+      Object pm = sPower;
+      if (pm == null) return;
+      try {
+        // (time, reason, flags)
+        call(pm, "goToSleep", SystemClock.uptimeMillis(), SLEEP_REASON_POWER_BUTTON, SLEEP_NO_DOZE);
+        Log.i("ninput", "asleep (two taps)");
+      } catch (Exception e) {
+        Log.e("ninput", "sleep: " + why(e));
       }
     }
 

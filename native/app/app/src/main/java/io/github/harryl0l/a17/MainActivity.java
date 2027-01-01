@@ -157,6 +157,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     static void lockPhone() {
         if (shown == null || !LogActivity.tapLock(shown)) return;
         shown.setDark(true);
+        Native.input(9, 0, 0, 0);  // Android 17 too: it wakes with its lock screen
     }
 
     private void setDark(boolean on) {
@@ -374,7 +375,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         int a = e.getActionMasked();
         if (a == MotionEvent.ACTION_DOWN) wakeTouch = dark.getVisibility() == View.VISIBLE;
         if (wakeTouch) {
-            if (a == MotionEvent.ACTION_DOWN) setDark(false);
+            if (a == MotionEvent.ACTION_DOWN) {
+                setDark(false);
+                Native.input(5, 0, 0, 0);
+            }
             return true;
         }
         int[] d = Native.displaySize();

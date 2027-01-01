@@ -459,3 +459,8 @@ recents and the notifications away; the phone asks each time the app is opened.
 launcher's own; it says "lock" on "nphone". The app covers the picture with black
 and asks for the phone's shortest screen timeout, about 10 s: no right needed,
 and the fingerprint still unlocks. A touch before that brings the picture back.
+
+v0.90: two taps lock Android 17 too, not only the phone: the app tells ninput
+(kind 9), which puts it to sleep as the power button does; it wakes with its lock
+screen (if Settings > Security has one: "None" shows none), at the touch that
+brings the picture back or when the app is on the screen again.
