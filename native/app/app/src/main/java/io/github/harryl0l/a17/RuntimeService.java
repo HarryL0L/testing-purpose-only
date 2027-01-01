@@ -381,7 +381,7 @@ public final class RuntimeService extends Service {
             + "compile() {\n"
             + "  a=$(pm path $1 | head -n 1); a=${a#package:}; [ -n \"$a\" ] || return\n"
             + "  k=\"$1 $(stat -c '%n %s %Y' $a)\"; grep -qxF \"$k\" $d && return\n"
-            + "  r=$(cmd package compile -m speed -p PRIORITY_BACKGROUND -f $1 2>&1)\n"
+            + "  r=$(cmd package compile -m ${2:-speed} -p PRIORITY_BACKGROUND -f $1 2>&1)\n"
             + "  echo \"$(date) $1: $r\"\n"
             + "  case \"$r\" in *Success*) grep -v \"^$1 \" $d >$d.new; echo \"$k\" >>$d.new; mv $d.new $d;; esac\n"
             + "}\n"
@@ -391,6 +391,8 @@ public final class RuntimeService extends Service {
             + "    com.android.packageinstaller com.android.intentresolver com.android.wallpaper; do\n"
             + "  compile $p\n"
             + "done\n"
+            // Google's, if added (GoogleApps): huge, so only what gets used
+            + "for p in com.google.android.gms com.android.vending; do compile $p speed-profile; done\n"
             // the user's own apps, and later those installed or updated meanwhile
             + "was=none\n"
             + "while :; do\n"
@@ -619,6 +621,17 @@ public final class RuntimeService extends Service {
             props.add(name + "=" + value);
     }
 
+    /** Google's apps, added or removed before a start if the user asked for it (GoogleAppsActivity). */
+    private void googleApps(String dir) {
+        try {
+            if (new GoogleApps(new java.io.File(dir)).beforeStart()) android.util.Log.i("a17", "Google apps changed");
+        } catch (java.io.IOException | RuntimeException e) {
+            android.util.Log.e("a17", "Google apps", e);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> android.widget.Toast.makeText(
+                    this, "Google apps: " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show());
+        }
+    }
+
     private static String phoneProp(String name) {
         try {
             Process p = new ProcessBuilder("/system/bin/getprop", name).start();
@@ -653,6 +666,12 @@ public final class RuntimeService extends Service {
                 number = is.get("ro.build.version.incremental"), type = is.get("ro.build.type"),
                 tags = is.get("ro.build.tags");
         if (release == null || id == null || number == null || type == null || tags == null) return;
+        // With Google's apps it is another build; PackageManager gives the system's
+        // apps their rights when the name changes.
+        if (new GoogleApps(new java.io.File(dir)).installed()) {
+            number += ".gapps";
+            props.add("ro.build.version.incremental=" + number);
+        }
         String name = "a17_" + android.os.Build.MODEL.replaceAll("[^A-Za-z0-9_]+", "_");
         props.add("ro.product.name=" + name);
         props.add("ro.build.flavor=" + name + "-" + type);
@@ -664,6 +683,7 @@ public final class RuntimeService extends Service {
     }
 
     private void startAndroid(String dir) {
+        googleApps(dir);
         installUpdates(dir);
         // v0.47's boot animation; the image has none, only the built-in logo
         new java.io.File(dir, "root/product/media/bootanimation.zip").delete();

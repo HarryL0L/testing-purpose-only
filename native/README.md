@@ -502,3 +502,12 @@ MMAP (low latency) and compressed streams that its HAL only simulates. An AAudio
 client asking for low latency got a stream that disconnected at once and played
 nothing; Wuthering Waves reopened it some 200 times, then died (SIGBUS, cause not
 proven). Such clients now get the normal output.
+
+v0.96: Log screen > Add Google apps (GoogleApps.java, GoogleAppsActivity.java). The
+user picks a MindTheGapps zip for Android 17 arm64; only Play services, the Play Store,
+the Services Framework and their permission files are taken, after checking Google's
+signatures, and go in at the next start (listed in a17/gapps.list; the build number
+gets ".gapps", so PackageManager grants the system apps' rights). Remove takes out the
+same files and the Play Store's updates of them. Google's files are never in this
+repository or the APK, no "Google phone" feature is declared, and nothing pretends to
+be certified. tools/gappstest runs the same code on a PC.

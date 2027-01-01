@@ -102,6 +102,10 @@ public final class LogActivity extends Activity {
         root.addView(button("Add an app from this phone", tone, words,
                 v -> startActivity(new Intent(this, AppsActivity.class))),
                 height(below(12), 48));
+        root.addView(button(new GoogleApps(MainActivity.Paths.a17(this)).installed()
+                        ? "Google apps" : "Add Google apps", tone, words,
+                v -> startActivity(new Intent(this, GoogleAppsActivity.class))),
+                height(below(8), 48));
 
         LinearLayout which = new LinearLayout(this);
         which.setBackground(shape(card, 20));
