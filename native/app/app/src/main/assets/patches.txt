@@ -6,6 +6,9 @@
 #                       until the next "dex", each once (or already changed)
 #   FROM TO             code as in the image, and the same length in its place
 #
+#   add NAME NEXT FILE  the dex FILE (one of Android 17's parts) goes in as NAME, in
+#                       front of the one that had that name and becomes NEXT
+#
 # The dex files are stored uncompressed, and the image has no compiled copy of them.
 
 app com.android.settings system_ext/priv-app/Settings/Settings.apk
@@ -59,6 +62,8 @@ dex
 # The launcher themes icons on the home screen, in folders and in the taskbar,
 # but not in the app drawer: there too, when the Minimal icon style is chosen.
 app com.android.launcher3 system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk
+# Two taps on an empty part of the home screen lock the phone (native/launcher).
+add classes2.dex classes3.dex launchertap.dex
 dex
 # BubbleTextView.shouldUseTheme: home screen, folder or taskbar? -> return true
 5211698938010b00122032010800125033010300280312010f0112110f01 12110f0138010b00122032010800125033010300280312010f0112110f01

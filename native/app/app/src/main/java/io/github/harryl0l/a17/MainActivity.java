@@ -26,7 +26,10 @@ import java.util.List;
  * import one from Termux.
  */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
+    private FrameLayout root;
     private SurfaceView surface;
+    private View dark;         // over the picture once two taps locked the phone
+    private boolean wakeTouch; // the touch that took it away: not for Android 17
     private TextView status;
     private Button logButton;
     private Button installButton;
@@ -46,7 +49,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         getWindow().setAttributes(wlp);
         // Content under the (hidden) bars too, so its size doesn't depend on them.
         getWindow().setDecorFitsSystemWindows(false);
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         surface = new SurfaceView(this);
         status = new TextView(this);
@@ -72,6 +75,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
         ip.setMargins(48, 0, 0, 96);
         root.addView(installButton, ip);
+        dark = new View(this);
+        dark.setBackgroundColor(Color.BLACK);
+        dark.setVisibility(View.GONE);
+        root.addView(dark, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         surface.getHolder().addCallback(this);
         hideSystemBars();
@@ -135,8 +142,77 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         PhoneLink link = PhoneLink.current();
         if (shown == null) return;
         android.view.WindowManager.LayoutParams p = shown.getWindow().getAttributes();
-        p.screenBrightness = link != null ? link.light() : -1;
+        boolean off = shown.dark.getVisibility() == View.VISIBLE;
+        p.screenBrightness = off ? 0 : link != null ? link.light() : -1;
+        screenTimeout(p, off ? 0 : -1);
         shown.getWindow().setAttributes(p);
+    }
+
+    /**
+     * Two taps on Android 17's home screen. An app can't switch the phone's screen
+     * off without more rights (and a device admin's lock would want the PIN, not the
+     * finger): it is black at once, and the phone switches it off and locks
+     * after its shortest timeout (about 10 s). A touch before that: it was a mistake.
+     */
+    static void lockPhone() {
+        if (shown == null || !LogActivity.tapLock(shown)) return;
+        shown.setDark(true);
+    }
+
+    private void setDark(boolean on) {
+        if (on == (dark.getVisibility() == View.VISIBLE)) return;
+        dark.setVisibility(on ? View.VISIBLE : View.GONE);
+        showLight();
+    }
+
+    // LayoutParams.userActivityTimeout (ms; 0: the phone's shortest, -1: its own)
+    private static void screenTimeout(android.view.WindowManager.LayoutParams p, long ms) {
+        try {
+            android.view.WindowManager.LayoutParams.class.getField("userActivityTimeout").setLong(p, ms);
+        } catch (ReflectiveOperationException e) {
+            android.util.Log.w("a17", "the phone's own screen timeout: " + e);
+        }
+    }
+
+    // --------------------------------------------------------- gesture lock
+
+    private boolean asking;  // to pin, since this screen was opened
+
+    /**
+     * The phone's swipes, with the Log screen's switch on and Android 17 on the
+     * screen: back from the edges goes to Android 17 as a touch (the whole
+     * screen may, as the navigation bar is hidden), and a pinned app keeps home,
+     * recents and the notifications away. The phone asks before it pins, and
+     * says how to leave.
+     */
+    private void lockGestures() {
+        boolean on = started && LogActivity.gestureLock(this);
+        root.setSystemGestureExclusionRects(on
+                ? java.util.Collections.singletonList(
+                        new android.graphics.Rect(0, 0, root.getWidth(), root.getHeight()))
+                : java.util.Collections.emptyList());
+        if (!on || Native.displaySize() == null || asking || pinned(this)) return;
+        asking = true;
+        try {
+            startLockTask();
+        } catch (RuntimeException e) {
+            android.util.Log.w("a17", "pin: " + e);
+        }
+    }
+
+    private static boolean pinned(android.content.Context c) {
+        return c.getSystemService(android.app.ActivityManager.class).getLockTaskModeState()
+                != android.app.ActivityManager.LOCK_TASK_MODE_NONE;
+    }
+
+    /** What needs the phone's other screens, or closes this one. */
+    static void unpin(Activity a) {
+        if (!pinned(a)) return;
+        try {
+            a.stopLockTask();
+        } catch (RuntimeException e) {
+            android.util.Log.w("a17", "unpin: " + e);
+        }
     }
 
     /** An app in Android 17 records, or counts steps, and this one may not yet: ask, once a run. */
@@ -160,11 +236,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         super.onStart();
         shown = this;
         showLight();
+        asking = false;
+        lockGestures();
         PhoneSensors.shown(true);
     }
 
     @Override
     protected void onStop() {
+        setDark(false);  // it did lock, or was left
         if (shown == this) {
             shown = null;
             PhoneSensors.shown(false);
@@ -229,6 +308,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void checkConnected() {
         if (Native.displaySize() != null) {
             matchRate();
+            lockGestures();
             status.setText("");
             status.setVisibility(View.GONE);
             logButton.setVisibility(View.GONE);
@@ -249,7 +329,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     // Android 17's "Power off": RuntimeService stopped it; close the screen too.
     private final android.content.BroadcastReceiver powerOff = new android.content.BroadcastReceiver() {
-        @Override public void onReceive(android.content.Context c, Intent i) { finishAndRemoveTask(); }
+        @Override public void onReceive(android.content.Context c, Intent i) {
+            unpin(MainActivity.this);
+            finishAndRemoveTask();
+        }
     };
 
     @Override
@@ -288,6 +371,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     // The frame is drawn scaled to fit the view, centred: map a touch back.
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        int a = e.getActionMasked();
+        if (a == MotionEvent.ACTION_DOWN) wakeTouch = dark.getVisibility() == View.VISIBLE;
+        if (wakeTouch) {
+            if (a == MotionEvent.ACTION_DOWN) setDark(false);
+            return true;
+        }
         int[] d = Native.displaySize();
         if (d == null) return false;
         float vw = surface.getWidth(), vh = surface.getHeight();

@@ -27,6 +27,7 @@ public final class UpdateActivity extends Activity {
         super.onCreate(saved);
         setTitle("System updates");
         setFinishOnTouchOutside(false);
+        MainActivity.unpin(this);  // the phone's installer couldn't open
         int dp = Math.round(getResources().getDisplayMetrics().density);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

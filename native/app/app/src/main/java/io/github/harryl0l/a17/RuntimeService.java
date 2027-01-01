@@ -120,6 +120,8 @@ public final class RuntimeService extends Service {
             {"napexd.jar", "root/system/framework/napexd.jar"},
             // what SettingsPatch changes in the image's own apps
             {"patches.txt", SettingsPatch.LIST},
+            // the launcher's double tap (native/launcher), which patches.txt adds
+            {"launchertap.dex", SettingsPatch.PARTS + "launchertap.dex"},
             // hardware the image declares and native mode lacks (config/); Wi-Fi
             // isn't in it any more: napexd shows the phone's
             {"features.xml", FEATURES},

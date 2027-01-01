@@ -448,3 +448,14 @@ built by the driver session. Two changes on kbase:
   cached: 112340 of 1048576 words read stale by the GPU, now 0 (its memcache test
   on the phone). Host copy and texture tests pass, no slower.
 Open: an import bound to the cached type gets no cache maintenance.
+
+v0.89: a gesture lock, and two taps to lock. Log screen > "Gesture lock" (off):
+the whole window is a gesture exclusion area (MainActivity.lockGestures; with the
+navigation bar hidden the phone sets no limit to it), so back from the edges is a
+swipe in Android 17, and the app is pinned (startLockTask), which keeps home,
+recents and the notifications away; the phone asks each time the app is opened.
+"Double tap to lock" (on): Launcher3's WorkspaceTouchListener with onDoubleTap
+(native/launcher), a dex that patches.txt's new "add" puts in front of the
+launcher's own; it says "lock" on "nphone". The app covers the picture with black
+and asks for the phone's shortest screen timeout, about 10 s: no right needed,
+and the fingerprint still unlocks. A touch before that brings the picture back.

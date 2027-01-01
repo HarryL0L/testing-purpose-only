@@ -21,7 +21,7 @@ import java.util.zip.CRC32;
  */
 final class SettingsPatch {
     /** Where RuntimeService puts patches.txt. */
-    static final String LIST = "root/data/local/tmp/patches.txt";
+    static final String PARTS = "root/data/local/tmp/", LIST = PARTS + "patches.txt";
 
     /** Before Android 17 starts; does nothing once done, or with other apps than the image's. */
     static void apply(String dir) {
@@ -30,15 +30,20 @@ final class SettingsPatch {
             CRC32 crc = new CRC32();
             crc.update(list);
             String app = null, apk = null;
+            String[] add = null;
             List<List<String[]>> dexes = new ArrayList<>();
             for (String l : (new String(list, StandardCharsets.UTF_8) + "\napp - -").split("\n")) {
                 String[] w = l.trim().split(" ");
                 if (w[0].isEmpty() || w[0].equals("#")) continue;
                 if (w[0].equals("app")) {
-                    if (app != null) apply(dir, "root/" + apk, app, crc.getValue(), dexes);
+                    if (app != null) apply(dir, "root/" + apk, app, crc.getValue(), dexes, add);
                     app = w[1];
                     apk = w[2];
                     dexes.clear();
+                    add = null;
+                } else if (w[0].equals("add")) {
+                    add = w;
+                    crc.update(Files.readAllBytes(new File(dir, PARTS + w[3]).toPath()));
                 } else if (w[0].equals("dex")) {
                     dexes.add(new ArrayList<>());
                 } else {
@@ -50,7 +55,8 @@ final class SettingsPatch {
         }
     }
 
-    private static void apply(String dir, String name, String app, long list, List<List<String[]>> patches) {
+    private static void apply(String dir, String name, String app, long list, List<List<String[]>> patches,
+            String[] add) {
         File apk = new File(dir, name), stamp = new File(dir, app + "-patch"), tmp = new File(dir, name + ".new");
         try {
             if (!apk.isFile()) return;
@@ -58,6 +64,10 @@ final class SettingsPatch {
             Files.copy(apk.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
             boolean any = false;
             for (List<String[]> p : patches) any |= patch(tmp, p.toArray(new String[0][]));
+            if (add != null) {
+                addDex(tmp, add[1], add[2], Files.readAllBytes(new File(dir, PARTS + add[3]).toPath()));
+                any = true;
+            }
             if (any) {
                 tmp.setReadable(true, false);
                 if (!tmp.renameTo(apk)) throw new IOException("can't replace " + apk);
@@ -128,6 +138,89 @@ final class SettingsPatch {
             }
         }
         return false;
+    }
+
+    /**
+     * Puts a dex file into the APK as `name`, in front of the one that had the
+     * name, which becomes `next` (as long a name): of a class in both, Android
+     * takes the first. The signature
+     * doesn't cover the change; of the image's own apps Android only reads whose it is.
+     */
+    static void addDex(File f, String name, String next, byte[] dex) throws IOException {
+        try (RandomAccessFile z = new RandomAccessFile(f, "rw")) {
+            byte[] tail = new byte[(int) Math.min(z.length(), 65557)];
+            z.seek(z.length() - tail.length);
+            z.readFully(tail);
+            int eocd = tail.length - 22;
+            ByteBuffer t = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN);
+            while (eocd >= 0 && t.getInt(eocd) != 0x06054b50) eocd--;
+            if (eocd < 0) throw new IOException("no ZIP directory");
+            int n = t.getShort(eocd + 10) & 0xffff;
+            byte[] dir = new byte[t.getInt(eocd + 12)];
+            long dirAt = t.getInt(eocd + 16) & 0xffffffffL;
+            z.seek(dirAt);
+            z.readFully(dir);
+            ByteBuffer d = ByteBuffer.wrap(dir).order(ByteOrder.LITTLE_ENDIAN);
+            int at = -1, length = 0;
+            boolean there = false;  // an older one of ours is
+            for (int i = 0, off = 0; i < n; i++) {
+                int nl = d.getShort(off + 28) & 0xffff;
+                int len = 46 + nl + (d.getShort(off + 30) & 0xffff) + (d.getShort(off + 32) & 0xffff);
+                String s = new String(dir, off + 46, nl, StandardCharsets.UTF_8);
+                if (s.equals(name)) {
+                    at = off;
+                    length = len;
+                }
+                there |= s.equals(next);
+                off += len;
+            }
+            byte[] named = name.getBytes(StandardCharsets.UTF_8), then = next.getBytes(StandardCharsets.UTF_8);
+            if (at < 0 || then.length != named.length) throw new IOException("no " + name);
+            // the signature block, right before the directory
+            byte[] foot = new byte[24];
+            z.seek(dirAt - 24);
+            z.readFully(foot);
+            long end = dirAt;
+            if (new String(foot, 8, 16, StandardCharsets.US_ASCII).equals("APK Sig Block 42"))
+                end -= ByteBuffer.wrap(foot).order(ByteOrder.LITTLE_ENDIAN).getLong(0) + 8;
+            byte[] signed = new byte[(int) (dirAt - end)];
+            z.seek(end);
+            z.readFully(signed);
+
+            CRC32 crc = new CRC32();
+            crc.update(dex);
+            int pad = (int) (-(end + 30 + named.length) & 3);
+            ByteBuffer head = ByteBuffer.allocate(30 + named.length + pad).order(ByteOrder.LITTLE_ENDIAN);
+            head.putInt(0x04034b50).putShort((short) 10).putInt(0).putInt(0x00210000)  // stored, 1980
+                    .putInt((int) crc.getValue()).putInt(dex.length).putInt(dex.length)
+                    .putShort((short) named.length).putShort((short) pad).put(named);
+            ByteBuffer entry = ByteBuffer.allocate(46 + named.length).order(ByteOrder.LITTLE_ENDIAN);
+            entry.putInt(0x02014b50).putShort((short) 10).putShort((short) 10).putInt(0).putInt(0x00210000)
+                    .putInt((int) crc.getValue()).putInt(dex.length).putInt(dex.length)
+                    .putShort((short) named.length);
+            entry.position(42);
+            entry.putInt((int) end).put(named);
+            if (!there) {
+                long local = d.getInt(at + 42) & 0xffffffffL;
+                System.arraycopy(then, 0, dir, at + 46, then.length);
+                z.seek(local + 30);
+                z.write(then);
+                length = 0;  // it stays
+            }
+            z.seek(end);
+            z.write(head.array());
+            z.write(dex);
+            z.write(signed);
+            long newDir = z.getFilePointer();
+            z.write(dir, 0, at);
+            z.write(entry.array());
+            z.write(dir, at + length, dir.length - at - length);
+            int size = (int) (z.getFilePointer() - newDir);
+            t.putShort(eocd + 8, (short) (there ? n : n + 1)).putShort(eocd + 10, (short) (there ? n : n + 1))
+                    .putInt(eocd + 12, size).putInt(eocd + 16, (int) newDir);
+            z.write(tail, eocd, tail.length - eocd);
+            z.setLength(z.getFilePointer());
+        }
     }
 
     private static boolean patch(byte[] dex, String[][] code) throws Exception {

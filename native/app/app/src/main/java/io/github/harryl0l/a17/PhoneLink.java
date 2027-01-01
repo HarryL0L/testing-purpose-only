@@ -170,6 +170,9 @@ final class PhoneLink {
                 case "still":
                     vibrator.cancel();
                     break;
+                case "lock":  // two taps on Android 17's home screen
+                    ui.post(MainActivity::lockPhone);
+                    break;
                 case "light":
                     setLight(Math.max(1, Integer.parseInt(w[1])) / 255f);
                     break;

@@ -76,6 +76,13 @@ public final class LogActivity extends Activity {
             switches.addView(toggle("120 Hz", "From Android 17's next start",
                     "high_rate", highRate(this), on -> restartNote()));
         }
+        switches.addView(toggle("Gesture lock", "The phone's own swipes stay out of Android 17",
+                "gesture_lock", gestureLock(this), on -> {
+                    if (on) toast("The phone asks to pin the app when you go back to Android 17");
+                    else MainActivity.unpin(this);
+                }));
+        switches.addView(toggle("Double tap to lock", "On an empty part of the home screen",
+                "tap_lock", tapLock(this), on -> { }));
         switches.addView(toggle("Vulkan UI", "From Android 17's next start",
                 "vulkan_ui", vulkan(this), on -> restartNote()));
         switches.addView(toggle("Panfrost OpenGL", "Instead of ANGLE, from Android 17's next start",
@@ -146,6 +153,14 @@ public final class LogActivity extends Activity {
         } catch (android.content.pm.PackageManager.NameNotFoundException e) {
             return "?";
         }
+    }
+
+    static boolean gestureLock(android.content.Context c) {
+        return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("gesture_lock", false);
+    }
+
+    static boolean tapLock(android.content.Context c) {
+        return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("tap_lock", true);
     }
 
     private void restartNote() {
