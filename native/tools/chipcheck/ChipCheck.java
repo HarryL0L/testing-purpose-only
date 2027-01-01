@@ -1,26 +1,34 @@
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyInfo;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.security.PrivateKey;
 import java.security.SecureRandom;
+import java.security.Signature;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * What the phone's security chip signs about the system that made a key (key
- * attestation), in plain words. Runs in Termux by app_process; makes one key and
- * deletes it. Prints no serial number or other identifier.
+ * attestation), in plain words. Runs in Termux by app_process; makes two keys and
+ * deletes them. Also signs words of ours and locks a secret away. Prints no serial number or other identifier.
  */
 public final class ChipCheck {
     /** SHA-256 of Google's attestation root keys (android.googleapis.com/attestation/root). */
     private static final List<String> GOOGLE = Arrays.asList(
             "feb2ea7551ee316ed4bb443c8293b884dbfdea40b603ee3e4f4a897e4580fbae",
             "3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec");
-    private static final String ALIAS = "chipcheck", EXTENSION = "1.3.6.1.4.1.11129.2.1.17";
+    private static final String ALIAS = "chipcheck", VAULT = "chipcheck-vault", EXTENSION = "1.3.6.1.4.1.11129.2.1.17";
     private static final String[] LEVEL = {"software only, no chip", "the phone's security hardware (TEE)", "a separate security chip (StrongBox)"};
     private static final String[] BOOT = {"Verified (the maker's own system)", "SelfSigned (another system, locked)", "Unverified (bootloader unlocked)", "Failed"};
 
@@ -117,6 +125,7 @@ public final class ChipCheck {
         byte[] challenge = new byte[16];
         new SecureRandom().nextBytes(challenge);
         Certificate[] chain;
+        byte[] words = "Hello from Android 17".getBytes(StandardCharsets.UTF_8), signed;
         try {
             KeyPairGenerator g = KeyPairGenerator.getInstance("EC", "AndroidKeyStore");
             g.initialize(new KeyGenParameterSpec.Builder(ALIAS, 4 /* PURPOSE_SIGN */)
@@ -124,6 +133,10 @@ public final class ChipCheck {
             beAnApp();
             try { g.generateKeyPair(); } finally { beNoApp(); }
             chain = store.getCertificateChain(ALIAS);
+            Signature s = Signature.getInstance("SHA256withECDSA");
+            s.initSign((PrivateKey) store.getKey(ALIAS, null));
+            s.update(words);
+            signed = s.sign();
         } finally {
             store.deleteEntry(ALIAS);
         }
@@ -156,5 +169,66 @@ public final class ChipCheck {
         if (id != null) for (Der p : new Der(id.bytes()).list().get(0).list())
             apps.append(apps.length() > 0 ? ", " : "").append(new String(p.list().get(0).bytes(), StandardCharsets.UTF_8));
         System.out.println("  App asking:      " + (apps.length() == 0 ? "not stated" : apps));
+
+        // Any words of ours can be signed; the statement above is the chip's own.
+        Signature v = Signature.getInstance("SHA256withECDSA");
+        v.initVerify(chain[0].getPublicKey());
+        v.update(words);
+        boolean right = v.verify(signed);
+        v.initVerify(chain[0].getPublicKey());
+        v.update("Hello from Android 18".getBytes(StandardCharsets.UTF_8));
+        System.out.println();
+        System.out.println("Words of ours, signed with that key");
+        System.out.println("  \"" + new String(words, StandardCharsets.UTF_8) + "\": " + (right ? "signed, and the signature is right" : "the signature is WRONG"));
+        System.out.println("  Other words:     " + (v.verify(signed) ? "accepted, WRONG" : "refused, as they should be"));
+        System.out.println("  What it proves:  the key above signed these words, not that they're true");
+        vault(store);
+    }
+
+    /** Can it lock a secret away (what Android 17's own keys would need)? */
+    private static void vault(KeyStore store) throws Exception {
+        byte[] secret = new byte[32], back = null;
+        new SecureRandom().nextBytes(secret);
+        long lock = 0, open = 0;
+        int level;
+        boolean hidden, tampered = false;
+        try {
+            KeyGenerator g = KeyGenerator.getInstance("AES", "AndroidKeyStore");
+            g.init(new KeyGenParameterSpec.Builder(VAULT, 3 /* PURPOSE_ENCRYPT | PURPOSE_DECRYPT */)
+                    .setKeySize(256).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+            g.generateKey();
+            SecretKey k = (SecretKey) store.getKey(VAULT, null);
+            hidden = k.getEncoded() == null;
+            level = ((KeyInfo) SecretKeyFactory.getInstance("AES", "AndroidKeyStore").getKeySpec(k, KeyInfo.class)).getSecurityLevel();
+            final int times = 10;
+            for (int i = 0; i < times; i++) {
+                long t = System.nanoTime();
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.ENCRYPT_MODE, k);
+                byte[] locked = c.doFinal(secret);
+                lock += System.nanoTime() - t;
+                GCMParameterSpec iv = new GCMParameterSpec(128, c.getIV());
+                t = System.nanoTime();
+                c.init(Cipher.DECRYPT_MODE, k, iv);
+                back = c.doFinal(locked);
+                open += System.nanoTime() - t;
+                if (!Arrays.equals(secret, back)) throw new IllegalStateException("the secret came back wrong");
+                if (i == 0) {
+                    locked[0] ^= 1;
+                    c.init(Cipher.DECRYPT_MODE, k, iv);
+                    try { c.doFinal(locked); } catch (java.security.GeneralSecurityException e) { tampered = true; }
+                }
+            }
+            lock /= times;
+            open /= times;
+        } finally {
+            store.deleteEntry(VAULT);
+        }
+        System.out.println();
+        System.out.println("A secret of ours, locked with a key that stays inside");
+        System.out.println("  Key is in:       " + pick(LEVEL, level));
+        System.out.println("  Key readable:    " + (hidden ? "no" : "YES"));
+        System.out.println("  Lock and open:   right 10 of 10 times, " + lock / 1000000 + " ms and " + open / 1000000 + " ms");
+        System.out.println("  Changed by 1 bit: " + (tampered ? "refused" : "ACCEPTED"));
     }
 }
