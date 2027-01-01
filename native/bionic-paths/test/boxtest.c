@@ -46,6 +46,12 @@ int strcmp(const char*, const char*);
 int strncmp(const char*, const char*, size_t);
 char* getenv(const char*);
 unsigned sleep(unsigned);
+int socketpair(int, int, int, int*);
+int getsockopt(int, int, int, void*, unsigned*);
+struct iov { void* p; size_t n; };
+struct msg { void* name; unsigned namelen; struct iov* v; size_t vn; void* c; size_t cn; int flags; };
+long sendmsg(int, const struct msg*, int);
+long recvmsg(int, struct msg*, int);
 void _exit(int) __attribute__((noreturn));
 
 #define EPERM 1
@@ -73,6 +79,36 @@ static void* thread(void* arg) {
   return 0;
 }
 
+// A connection handed over: its first maker is who SO_PEERCRED names.
+struct fdmsg { size_t len; int level, type, fd, pad; };
+static long give(int s, int fd) {
+  char x = 0;
+  struct iov v = {&x, 1};
+  struct fdmsg c = {20, 1, 1, fd, 0};
+  struct msg m = {0, 0, &v, 1, &c, sizeof(c), 0};
+  return sendmsg(s, &m, 0);
+}
+static void who(int s) {  // the outside program
+  for (;;) {
+    char x;
+    struct iov v = {&x, 1};
+    struct fdmsg c = {0};
+    struct msg m = {0, 0, &v, 1, &c, sizeof(c), 0};
+    if (recvmsg(s, &m, 0) <= 0) _exit(0);
+    unsigned cred[3] = {0, 7, 7}, n = sizeof(cred);
+    getsockopt(c.fd, 1, 17 /* SO_PEERCRED */, cred, &n);
+    write(s, &cred[1], 4);
+    close(c.fd);
+  }
+}
+static unsigned ask(int s) {
+  int p[2];
+  unsigned u = 1;
+  if (socketpair(1, 5, 0, p) || give(s, p[0]) != 1 || read(s, &u, 4) != 4) return 2;
+  close(p[0]), close(p[1]);
+  return u;
+}
+
 int main(int argc, char** argv) {
   setvbuf(stdout, 0, 2, 0);
   if (argc > 1) {  // started again by the app, in its box
@@ -80,8 +116,14 @@ int main(int argc, char** argv) {
     is("after exec: another's", no(open("/data/data/a.two/f", 0), EACCES));
     return bad ? 1 : 7;
   }
+  int s[2];
+  socketpair(1, 5 /* SEQPACKET */, 0, s);
   int other = fork();
-  if (other == 0) for (syscall(__NR_prctl, 1 /* PDEATHSIG */, 9); ; ) sleep(100);
+  if (other == 0) {
+    syscall(__NR_prctl, 1 /* PDEATHSIG */, 9);
+    who(s[1]);
+  }
+  is("outside, root is root", ask(s[0]) == 0);
   is("before: it can", has("/data/data/a.two/f", "two"));
   is("becomes the app", setresgid(10123, 10123, 10123) == 0 && setresuid(10123, 10123, 10123) == 0 && getuid() == 10123);
 
@@ -126,6 +168,10 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 4; i++) { void* r; pthread_join(t[i], &r); good = good && !r; }
   is("threads", good);
   int ws = 0, kid = fork();
+  if (kid == 0) _exit(ask(s[0]) == 65534 ? 7 : 1);
+  is("the app isn't root outside", ask(s[0]) == 10123);
+  is("nor its child, which can't say", waitpid(kid, &ws, 0) == kid && ws == 7 << 8);
+  kid = fork();
   if (kid == 0) {
     char* a[] = {(char*)"/system/bin/boxtest", (char*)"again", 0};
     execve(a[0], a, environ);

@@ -596,13 +596,28 @@ static void nr_publish_ids() {
   close(fd);
 }
 
+// Is `pid` in an app's box (native_nbox.cpp)? A process it starts can't record its
+// ids, and mustn't pass for root without them. The box sets no_new_privs, which can't
+// be taken back and which its children have too; nothing of root's sets it. One that
+// hides from /proc can't be told, and isn't taken for root either.
+static __attribute__((noinline)) bool nr_boxed(pid_t pid) {
+  char buf[1800];
+  snprintf(buf, sizeof(buf), "/proc/%d/status", pid);
+  int fd = __nrp_openat(AT_FDCWD, buf, O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) return true;
+  ssize_t n = read(fd, buf, sizeof(buf) - 1);
+  close(fd);
+  buf[n > 0 ? n : 0] = '\0';
+  const char* p = strstr(buf, "\nNoNewPrivs:\t");
+  return p != nullptr && p[13] != '0';
+}
+
 // The virtual ids of process `pid`, if it recorded any (root's otherwise).
 static void nr_peer_ids(pid_t pid, uid_t* uid, gid_t* gid) {
   char path[64], rec[96];
   snprintf(path, sizeof(path), "%s/%d", kNidsDir, pid);
   int fd = open(path, O_RDONLY | O_CLOEXEC);
-  *uid = 0;
-  *gid = 0;
+  *uid = *gid = nr_boxed(pid) ? 65534 : 0;
   if (fd < 0) return;
   ssize_t n = read(fd, rec, sizeof(rec) - 1);
   close(fd);
