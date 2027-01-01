@@ -31,7 +31,7 @@ public final class LogActivity extends Activity {
     private boolean problemsOnly = true;
     private static final int SAVE = 1;
 
-    private View busy;
+    private View busy, lockRight;
     private TextView problems, all;
     private int accent, onAccent, card, tone, words, faint;
 
@@ -82,7 +82,17 @@ public final class LogActivity extends Activity {
                     else MainActivity.unpin(this);
                 }));
         switches.addView(toggle("Double tap to lock", "On an empty part of the home screen",
-                "tap_lock", tapLock(this), on -> { }));
+                "tap_lock", tapLock(this), on -> showLockRight()));
+        // (gone once it is allowed)
+        lockRight = button("Allow it to turn the screen off", tone, words, v -> {
+            toast("Turn on \u201cAndroid 17: double tap to lock\u201d");
+            MainActivity.unpin(this);
+            startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        });
+        LinearLayout.LayoutParams lr = height(below(4), 44);
+        lr.leftMargin = lr.rightMargin = dp(16);
+        lr.bottomMargin = dp(6);
+        switches.addView(lockRight, lr);
         switches.addView(toggle("Vulkan UI", "From Android 17's next start",
                 "vulkan_ui", vulkan(this), on -> restartNote()));
         switches.addView(toggle("Panfrost OpenGL", "Instead of ANGLE, from Android 17's next start",
@@ -134,6 +144,32 @@ public final class LogActivity extends Activity {
         root.addView(bar, below(12));
         setContentView(root);
         show(true);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ui.removeCallbacks(lockRightSeen);
+        ui.post(lockRightSeen);
+    }
+
+    @Override
+    protected void onPause() {
+        ui.removeCallbacks(lockRightSeen);
+        super.onPause();
+    }
+
+    // the phone connects the service a moment after it is allowed
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable lockRightSeen = new Runnable() {
+        @Override public void run() {
+            showLockRight();
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    private void showLockRight() {
+        lockRight.setVisibility(tapLock(this) && !LockService.allowed() ? View.VISIBLE : View.GONE);
     }
 
     private void show(boolean p) {
@@ -436,6 +472,14 @@ public final class LogActivity extends Activity {
         sb.append("== the phone's screen: now ").append(d.getRefreshRate()).append(" Hz; has");
         for (android.view.Display.Mode m : d.getSupportedModes()) sb.append(' ').append(m);
         sb.append('\n');
+        // What may keep it on after two taps
+        sb.append("== double tap to lock: ").append(tapLock(this) ? "on" : "off")
+                .append(", right to lock ").append(LockService.allowed())
+                .append(", the phone's timeout ").append(android.provider.Settings.System.getInt(
+                        getContentResolver(), android.provider.Settings.System.SCREEN_OFF_TIMEOUT, -1))
+                .append(" ms, stay on while charging ").append(android.provider.Settings.Global.getInt(
+                        getContentResolver(), android.provider.Settings.Global.STAY_ON_WHILE_PLUGGED_IN, -1))
+                .append('\n');
         // What may hold it at 60: the phone's own setting, power saving, heat
         sb.append("== the phone's limits:");
         for (String k : new String[] {"peak_refresh_rate", "min_refresh_rate", "user_refresh_rate",

@@ -149,15 +149,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /**
-     * Two taps on Android 17's home screen. An app can't switch the phone's screen
-     * off without more rights (and a device admin's lock would want the PIN, not the
-     * finger): it is black at once, and the phone switches it off and locks
-     * after its shortest timeout (about 10 s). A touch before that: it was a mistake.
+     * Two taps on Android 17's home screen: the phone locks, if the user allowed
+     * that (LockService). Else the screen is black, and the phone is asked for its
+     * shortest timeout (about 10 s), which realme's doesn't follow. A touch
+     * before it locks brings the picture back.
      */
     static void lockPhone() {
         if (shown == null || !LogActivity.tapLock(shown)) return;
         shown.setDark(true);
         Native.input(9, 0, 0, 0);  // Android 17 too: it wakes with its lock screen
+        android.util.Log.i("a17", "two taps: " + (LockService.lock() ? "locked"
+                : LockService.allowed() ? "the phone refused to lock" : "black, no right to lock"));
     }
 
     private void setDark(boolean on) {

@@ -464,3 +464,9 @@ v0.90: two taps lock Android 17 too, not only the phone: the app tells ninput
 (kind 9), which puts it to sleep as the power button does; it wakes with its lock
 screen (if Settings > Security has one: "None" shows none), at the touch that
 brings the picture back or when the app is on the screen again.
+
+v0.91: realme's phone doesn't follow the short timeout two taps asked for, and
+stayed on, black. LockService, an accessibility service without events or window
+content, locks it at once (GLOBAL_ACTION_LOCK_SCREEN), once the user allows it
+(Log screen > "Allow it to turn the screen off"); without it, as before. The log
+says what the phone's timeout is and whether it stays on while charging.
