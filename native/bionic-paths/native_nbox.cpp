@@ -447,6 +447,15 @@ bool on_the_way(const char* p) {
   return false;
 }
 
+// The only sockets an app needs by name.
+bool known_socket(const char* p) {
+  static const char* const kSockets[] = {NB_SOCKET, "/dev/socket/logdw", "/dev/socket/dnsproxyd",
+                                         "/dev/socket/fwmarkd", "/dev/socket/naudio",
+                                         "/dev/socket/tombstoned_java_trace", "/dev/socket/tombstoned_crash"};
+  for (const char* k : kSockets) if (strcmp(p, k) == 0) return true;
+  return false;
+}
+
 Right image_right(const char* p) {
   static const char* const kRead[] = {
       "/system", "/system_ext", "/product", "/vendor", "/odm", "/apex", "/linkerconfig",
@@ -459,7 +468,7 @@ Right image_right(const char* p) {
       own(p, "/storage/emulated/0/Android/media", false) || own(p, "/storage/emulated/0/Android/obb", false))
     return WRITE;
   for (const char* k : kRead) if (under(p, k)) return READ;
-  return on_the_way(p) ? LOOK : NONE;
+  return on_the_way(p) || known_socket(p) ? LOOK : NONE;  // (access() on /dev/binder asks for nbinder's)
 }
 
 Right host_right(const char* p) {
@@ -607,16 +616,12 @@ const char* by_path(const Place& at) {
 
 int write_all(int fd, const void* p, size_t n) { return send(fd, p, n, MSG_NOSIGNAL) == static_cast<ssize_t>(n) ? 0 : -1; }
 
-// The only sockets an app needs by name.
 int make_socket(Op op, const Place& at, int type, int* fd) {
   const char* c = at.canon;
   const char* p = strncmp(c, H->root, H->root_len) == 0 ? c + H->root_len : "";
   bool mine = allow(at, WRITE) == 0;
   bool binder = strcmp(p, NB_SOCKET) == 0, log = strcmp(p, "/dev/socket/logdw") == 0;
-  if (!mine && (op == BIND || !(binder || log || strcmp(p, "/dev/socket/dnsproxyd") == 0 ||
-                                strcmp(p, "/dev/socket/fwmarkd") == 0 || strcmp(p, "/dev/socket/naudio") == 0 ||
-                                strcmp(p, "/dev/socket/tombstoned_java_trace") == 0 ||
-                                strcmp(p, "/dev/socket/tombstoned_crash") == 0)))
+  if (!mine && (op == BIND || !known_socket(p)))
     return EACCES;
   struct sockaddr_un a = {};
   a.sun_family = AF_UNIX;
@@ -719,7 +724,9 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
     }
     case ACCESS:
       NEED(LOOK);
-      if (flags & W_OK) NEED(WRITE);
+      // (a socket it may connect to can be written to)
+      if ((flags & W_OK) && !(strncmp(at.canon, H->root, H->root_len) == 0 && known_socket(at.canon + H->root_len)))
+        NEED(WRITE);
       if (at.magic || !at.name[0]) return RAW(faccessat, AT_FDCWD, by_path(at), flags);
       return RAW(faccessat, at.parent, at.name, flags);
     case CHMOD:

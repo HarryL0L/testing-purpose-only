@@ -169,6 +169,7 @@ static int app(pid_t other, pid_t helperless) {
   int b = con("/dev/socket/nbinder");
   char buf[100] = {};
   is("nbinder gets who it is first", b >= 0 && write(b, "hi", 2) == 2 && read(b, buf, 100) > 0 && atoi(buf) == getpid() && strstr(buf, " 10123 hi"));
+  is("nbinder is there", nbx_faccessat(AT_FDCWD, P("/dev/socket/nbinder"), R_OK | W_OK) == 0 && no(op("/dev/socket/nbinder", O_RDWR), EACCES) && no(nbx_unlinkat(AT_FDCWD, P("/dev/socket/nbinder"), 0), EACCES));
   is("zygote's socket", no(con("/dev/socket/zygote"), EACCES));
   is("property service", no(con("/dev/socket/property_service"), EACCES));
   is("another app's socket", no(con("/data/data/a.two/sock"), EACCES));
