@@ -566,7 +566,7 @@ is deleted. The Log screen has a line for it ("Android 17's keys").
 v1.4: the Log screen scrolls. Its switches and buttons had grown until the log below
 them had no room left; now they scroll away, and Refresh, Share and Save stay.
 
-Closed memory (native/nguard; in the app's code, not released yet): keystore2, KeyMint and
+v1.5: closed memory (native/nguard): keystore2, KeyMint and
 gatekeeper aren't "dumpable", so no other program of the app's user can read their memory
 or trace them. It keeps out a program that reads memory, not one written against this
 app: Android 17's files and the phone's keystore are still open to every program in it.
