@@ -408,12 +408,23 @@ static int nr_raw_setxattr_at(int dirfd, const char* mapped, int flags, const ch
   }, dirfd, p, nofollow);
 }
 
+// The program has put itself in a seccomp sandbox (syscall() below sees it do
+// so). Chromium's, around each web page's process, allows what its own code
+// calls and kills the process for anything else, the xattr calls included: one
+// fgetxattr() of ours in an fstat() ended every WebView page. From then on libc
+// makes no call the program didn't ask for; files have no recorded owner.
+static bool g_sandboxed;
+
 // The owner to report for a file stat() found (mapped path or fd). A file
 // with no record (a pipe, a new file) leaves errno as it was: stat()
 // succeeded, and programs check errno after stdio's reads (toybox's grep
 // reported ENODATA at the end of an empty pipe).
 static void nr_owner_at(int dirfd, const char* mapped, int flags, uid_t* uid, gid_t* gid) {
   if (!nr_ids()) return;
+  if (__atomic_load_n(&g_sandboxed, __ATOMIC_RELAXED)) {
+    nr_fake_owner(uid, gid);
+    return;
+  }
   int saved = errno;
   uint32_t own[2];
   if (nr_raw_getxattr_at(dirfd, mapped, flags, kOwnerXattr, own, sizeof(own)) == sizeof(own)) {
@@ -427,6 +438,10 @@ static void nr_owner_at(int dirfd, const char* mapped, int flags, uid_t* uid, gi
 
 // chown() in native mode: record the new owner (-1 keeps a part).
 static int nr_chown_at(int dirfd, const char* mapped, int flags, uid_t owner, gid_t group) {
+  if (__atomic_load_n(&g_sandboxed, __ATOMIC_RELAXED)) {
+    errno = EPERM;
+    return -1;
+  }
   int saved = errno;
   uint32_t own[2] = {0, 0};
   if (owner == static_cast<uid_t>(-1) || group == static_cast<gid_t>(-1)) {
@@ -1644,6 +1659,13 @@ extern "C" long syscall(long number, ...) {
   if (number == __NR_bpf && nr_root(&rl) != nullptr) {
     return nbpf_syscall(static_cast<int>(a[0]), reinterpret_cast<void*>(a[1]),
                         static_cast<unsigned>(a[2]));
+  }
+  if (number == __NR_seccomp && a[0] == 1 /* SECCOMP_SET_MODE_FILTER */ && a[2] != 0) {
+    // noted first: the filter may cover the other threads too (TSYNC)
+    bool was = __atomic_exchange_n(&g_sandboxed, true, __ATOMIC_RELAXED);
+    long r = __nrp_syscall(number, a[0], a[1], a[2], a[3], a[4], a[5]);
+    if (r != 0) __atomic_store_n(&g_sandboxed, was, __ATOMIC_RELAXED);
+    return r;
   }
   return __nrp_syscall(number, a[0], a[1], a[2], a[3], a[4], a[5]);
 }
