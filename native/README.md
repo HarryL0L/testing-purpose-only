@@ -411,3 +411,11 @@ if that fails, SurfaceFlinger ends three times, or Android 17 hasn't started aft
 three minutes, the app turns the switch off and starts it with ANGLE
 (panfrost.log). Tested without a Mali: the driver loads, finds no GPU, and the
 start falls back.
+
+System update 1 for v0.86: WebView pages again (Genshin's robot check). With the
+page processes starting, Chromium's seccomp sandbox ended them: our fstat() also
+reads the file's recorded owner, and fgetxattr isn't a call it allows. In a
+process that installed a filter libc now makes no call of its own. The sandbox
+stays on. bionic-paths/test/sandboxtest.c checks the app's libc under Chromium's
+rules on a real arm64 kernel (sandbox-test.yml), as qemu-user has no seccomp.
+On the phone Panfrost (v0.86) passed its check and started Android 17.
