@@ -318,7 +318,7 @@ int32_t AServiceManager_addService(AIBinder* binder, const char* name) {
   static const char kName[] = "android.hardware.security.keymint.IKeyMintDevice";
   if (strncmp(name, kName, sizeof kName - 1) || name[sizeof kName - 1] != '/') return real(binder, name);
   GetSecret();
-  LOG("%s", g_lock ? "keys are locked by the phone's chip" : "no secret: keys as KeyMint makes them");
+  LOG("%s", g_lock ? "keys are locked by the app's secret" : "no secret: keys as KeyMint makes them");
   AIBinder_incStrong(binder);
   AIBinder* mine = AIBinder_new(AIBinder_Class_define(kName, OnCreate, OnDestroy, OnTransact), binder);
   AIBinder_markVintfStability(mine);

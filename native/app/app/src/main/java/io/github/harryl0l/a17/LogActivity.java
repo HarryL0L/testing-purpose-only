@@ -483,6 +483,7 @@ public final class LogActivity extends Activity {
         android.view.Display d = getWindowManager().getDefaultDisplay();
         sb.append("== Vulkan UI: ").append(vulkan(this) ? "on" : "off").append('\n');
         sb.append("== GPU compression: ").append(compression(this) ? "on" : "off").append('\n');
+        sb.append("== Android 17's keys: ").append(KeyVault.status).append('\n');
         sb.append("== 120 Hz: ").append(highRate(this) ? "on" : "off").append('\n');
         sb.append("== the phone's screen: now ").append(d.getRefreshRate()).append(" Hz; has");
         for (android.view.Display.Mode m : d.getSupportedModes()) sb.append(' ').append(m);

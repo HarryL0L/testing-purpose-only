@@ -98,6 +98,14 @@ public final class RuntimeService extends Service {
     // libEGL takes the driver from here with ro.egl.apex: the APEX has our libui,
     // which the driver asks for a buffer's layout, as PanVK does
     private static final String GL = "root/apex/com.google.cf.vulkan/lib64/egl/";
+    private static final String NKEYS = "root/apex/com.android.hardware.keymint/lib64/libnkeys.so";
+    private static final String HAL = "  [ -x \"$hal\" ] && \"$hal\" </dev/null";
+    // (after this start of it, an older root's nzygote has it too)
+    private static final String HAL_NKEYS =
+            "  # the keys' lock (native/nkeys)\n"
+            + "  k=; case $hal in *keymint-service*) k=" + NKEYS.substring(4)
+            + "; [ -f $k ] && k=\"env LD_PRELOAD=$k\" || k=;; esac\n"
+            + "  [ -x \"$hal\" ] && $k \"$hal\" </dev/null";
     private static final String PANVK = "root/apex/com.google.cf.vulkan/lib64/hw/vulkan.panvk.so";
 
     /**
@@ -129,6 +137,8 @@ public final class RuntimeService extends Service {
             // the sensors HAL, the phone's behind it (PhoneSensors); and that there is one
             {"nsensors", "root/system/bin/nsensors"},
             {"native-sensors.xml", "root/vendor/etc/vintf/manifest/native-sensors.xml"},
+            // the keys' lock, loaded into KeyMint (native/nkeys; KeyVault has its secret)
+            {"libnkeys.so", NKEYS},
             // video: PanVK's gralloc0 module (YUV buffers, else SurfaceFlinger
             // aborts on the first frame) and the libhardware that finds it
             {"gralloc.default.so", "root/apex/com.google.cf.vulkan/lib64/hw/gralloc.default.so"},
@@ -601,6 +611,7 @@ public final class RuntimeService extends Service {
             if (!t.contains("mediaextractor </dev/null"))
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
+            t = t.replace(HAL, HAL_NKEYS);
             if (!t.contains(KEYSTORE_USER)) t = t.replace("\n" + KEYSTORE, "\n" + KEYSTORE_USER + KEYSTORE);
             t = t.replace(NET_SERVICE_ONCE, "\n" + NET_SERVICE_RUN);  // until v0.64
             if (!t.contains("do nsensors;")) t = t.replace(COMPOSER, COMPOSER + SENSORS);
@@ -828,6 +839,7 @@ public final class RuntimeService extends Service {
                     android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show());
             return;
         }
+        if (!lockKeys(dir)) return;
         Native.zeroCopy(LogActivity.zeroCopy(this));
         Native.frameRate(rate);
         Native.start(dir, props.toArray(new String[0]));
@@ -839,6 +851,43 @@ public final class RuntimeService extends Service {
             new Thread(() -> Updater.checkQuietly(this), "a17-update-check").start();
             new Thread(() -> new CpuLog(dir).run(() -> watching), "a17-cpu").start();
         }
+    }
+
+    /**
+     * The secret that locks Android 17's keys, for KeyMint (KeyVault). Once there
+     * is one, Android 17 doesn't start without it: its screen lock and its apps'
+     * keys wouldn't open.
+     */
+    private boolean lockKeys(String dir) {
+        java.io.File keys = getNoBackupFilesDir();
+        boolean had = KeyVault.file(keys).exists();
+        Exception why = null;
+        try {
+            String s = new String(java.nio.file.Files.readAllBytes(
+                    new java.io.File(dir, "root/system/bin/nzygote").toPath()));
+            if (!s.contains(HAL_NKEYS) || !new java.io.File(dir, NKEYS).exists())
+                why = new java.io.IOException("Android 17's part of it isn't in place");
+        } catch (java.io.IOException e) {
+            why = e;
+        }
+        for (int i = 0; i < 3 && why == null; i++) {
+            try {
+                KeyVault.serve(KeyVault.open(keys));
+                return true;
+            } catch (Exception e) {
+                android.util.Log.e("a17", "the keys' secret, try " + i, e);
+                if (i == 2 || !had) why = e;
+                else android.os.SystemClock.sleep(1000);
+            }
+        }
+        // (the file may be there by now, its secret not handed over: as if it was before)
+        if (!had && !KeyVault.file(keys).exists()) {
+            KeyVault.status = "not locked: " + why;
+            return true;
+        }
+        KeyVault.status = "the secret doesn't open: " + why;
+        MainActivity.keysClosed("" + why);
+        return false;
     }
 
     // The viewer's sockets are abstract: one namespace for every app on the

@@ -552,3 +552,13 @@ Flex, which is open source now); the updater stays in the app (UpdateLink.java).
 Google's apps added, Play services' page had taken its place: that one has priority 1
 and knows only Google's own updates, so it said "up to date" whatever there was. Ours
 has priority 2 and is in priv-app, without which Android ignores a priority.
+
+v1.3: Android 17's keys are locked by the phone's chip. The image's KeyMint encrypts
+the keys it hands out with a root key of zeros, the same in every copy: who has the
+files has the keys. nkeys (a library loaded into KeyMint) encrypts them once more with
+a random secret, which the app keeps encrypted by a key inside the phone's TEE and
+hands over at each start (KeyVault.java). Keys from before are locked as they're used.
+In use they are in memory as before, and attestation says what it said. There's no way
+back: an older version, or another phone, can't open locked keys (the screen lock's is
+one). If the chip doesn't open the secret, Android 17 doesn't start and says so; nothing
+is deleted. The Log screen has a line for it ("Android 17's keys").

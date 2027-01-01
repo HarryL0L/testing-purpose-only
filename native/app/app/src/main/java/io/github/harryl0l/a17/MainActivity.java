@@ -237,6 +237,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             shown.requestPermissions(new String[] {permission}, 2);
         });
     }
+
+    private static String closed;  // not told yet
+
+    /** Android 17 wasn't started: the phone's chip doesn't open its keys (KeyVault). */
+    static void keysClosed(String why) {
+        ASK.post(() -> {
+            closed = why;
+            if (shown != null) shown.tellClosed();
+        });
+    }
+
+    private void tellClosed() {
+        if (closed == null) return;
+        String why = closed;
+        closed = null;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Android 17 can't start")
+                .setMessage("This phone's security chip didn't open the keys of Android 17's screen lock and"
+                        + " apps. Nothing was deleted. Try again, and restart the phone if that doesn't"
+                        + " help.\n\n" + why)
+                .setCancelable(false)
+                .setPositiveButton("Try again",
+                        (d, w) -> startForegroundService(new Intent(this, RuntimeService.class)))
+                .setNegativeButton("Close", (d, w) -> finish())
+                .show();
+    }
+
     private static final Handler ASK = new Handler(Looper.getMainLooper());
     private static final java.util.Set<String> asked = new java.util.HashSet<>();
 
@@ -249,6 +276,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     protected void onStart() {
         super.onStart();
         shown = this;
+        tellClosed();
         showLight();
         asking = false;
         lockGestures();
