@@ -727,9 +727,6 @@ public final class RuntimeService extends Service {
         // nprops' default is SwiftShader (vulkan.pastel.so)
         if (new java.io.File(dir, PANVK).exists()) props.add("ro.hardware.vulkan=panvk");
         props.add("log.tag.Fence=S");
-        // The Play Store's Updates card says "Something went wrong" and logs no
-        // reason; its debug messages tell which step has no answer. Until that's fixed.
-        if (new GoogleApps(new java.io.File(dir)).installed()) props.add("log.tag.Finsky=D");
         // PanVK (its PANVK_DEBUG): no AFBC, the GPU's texture compression. Icons
         // had stray squares beside them, 16x16 with 4x4 holes: AFBC's blocks.
         props.add("debug.mesa.panvk.debug=noafbc");

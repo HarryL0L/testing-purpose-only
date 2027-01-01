@@ -525,8 +525,15 @@ demand: Play services do it all the time) failed: installd hard-links the APKs i
 keeps, which the phone's SELinux forbids. libc's linkat() copies them in /data/app.
 And keystore2 runs as the user keystore, not root: PackageManager told it nothing
 about the app asking, so a key with an attestation was never made. Attestations are
-KeyMint's own here, software, and say so.
+KeyMint's own here, software: the root certificate says so, but the statement itself
+claims a TEE (the image's test KeyMint does), which nothing proves (tools/chipcheck).
 
 v0.99: the Play Store's debug messages are in the log (log.tag.Finsky=D), for its
 Updates card: "Something went wrong" is all it says when the list of apps failed or
 came back empty.
+
+v1.0: PanVK pkg20, which makes the multisampled pictures of an imported buffer when
+they're first drawn to (pkg19 crashed: signing in to Google). Apps still don't get
+that way of drawing: gfx/nglms.c tries it at each start, and it's for them once the
+log says 0 of 20 pictures wrong on the phone. The Play Store's debug messages are off
+again: its Updates card works since v0.98.
