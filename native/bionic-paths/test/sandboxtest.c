@@ -1,5 +1,5 @@
 // Does our libc stay within the seccomp sandbox a program puts itself in? Run on
-// real arm64 Linux by bionic.yml (qemu-user has no seccomp), with our linker and
+// real arm64 Linux by sandbox-test.yml (qemu-user has no seccomp), with our linker and
 // libc under ANDROID_NATIVE_ROOT.
 //
 //   sandboxtest          0: nothing outside Chromium's rules was called
@@ -170,3 +170,11 @@ int main(int argc, char** argv) {
   printf("%d wrong\n", g_bad);
   return g_bad != 0;
 }
+
+// bionic's crtbegin, without its object file
+void __libc_init(void*, void (*)(void), int (*)(int, char**), const void*) __attribute__((noreturn));
+__attribute__((used, noreturn)) static void Start(void* args) {
+  static const struct { void (**pre)(void), (**init)(void), (**fini)(void); long n[3]; } none;
+  __libc_init(args, 0, main, &none);
+}
+__asm__(".globl _start\n_start: mov x29, #0\n mov x30, #0\n mov x0, sp\n b Start\n");

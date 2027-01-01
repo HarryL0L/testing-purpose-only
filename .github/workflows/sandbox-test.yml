@@ -1,0 +1,37 @@
+name: sandbox test (the app's libc under Chromium's rules, arm64)
+
+# The app's own libc and linker inside a seccomp sandbox with Chromium's rules
+# (WebView's page processes), on a real arm64 kernel: qemu-user has no seccomp.
+on:
+  push:
+    paths:
+      - ".github/workflows/sandbox-test.yml"
+      - "native/bionic-paths/test/sandboxtest.c"
+      - "native/app/app/src/main/assets/libc.so"
+      - "native/app/app/src/main/assets/linker64"
+      - "native/app/app/src/main/assets/nbinder"
+  workflow_dispatch:
+
+jobs:
+  sandbox-test:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld > /dev/null
+          A=native/app/app/src/main/assets
+          R="$RUNNER_TEMP/root"; mkdir -p $R/system/bin $R/system/lib64 $R/data $R/dev/socket
+          cp $A/linker64 $A/nbinder $R/system/bin/; chmod 755 $R/system/bin/*
+          cp $A/libc.so $A/libdl.so $A/libm.so $R/system/lib64/
+          clang --target=aarch64-linux-android35 -O1 -fPIC -fno-builtin -I/usr/include -I/usr/include/aarch64-linux-gnu \
+            -c native/bionic-paths/test/sandboxtest.c -o t.o
+          ld.lld -pie --dynamic-linker=/system/bin/linker64 t.o $A/libc.so -o $R/system/bin/sandboxtest
+          export ANDROID_NATIVE_ROOT=$R
+          echo hello > $R/data/file
+          timeout 60 $R/system/bin/nbinder & sleep 1
+          echo "== as a program does it"
+          timeout 20 $R/system/bin/linker64 /system/bin/sandboxtest
+          echo "== hidden from libc: fgetxattr (10) must end it"
+          timeout 20 $R/system/bin/linker64 /system/bin/sandboxtest hidden | tee hidden.txt || true
+          grep -q "not allowed: 10" hidden.txt
