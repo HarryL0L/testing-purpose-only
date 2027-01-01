@@ -537,3 +537,8 @@ they're first drawn to (pkg19 crashed: signing in to Google). Apps still don't g
 that way of drawing: gfx/nglms.c tries it at each start, and it's for them once the
 log says 0 of 20 pictures wrong on the phone. The Play Store's debug messages are off
 again: its Updates card works since v0.98.
+
+v1.1: "GPU compression" on the Log screen, off by default: PanVK with AFBC. v0.63
+turned that off for stray squares on a guess, v0.70 found another cause of such
+squares. Payback 3 keeps the GPU at 886 MHz, 90-96% busy, at 24-36 pictures a second
+without it. Whether it's faster and free of squares: to be seen on the phone.

@@ -727,9 +727,10 @@ public final class RuntimeService extends Service {
         // nprops' default is SwiftShader (vulkan.pastel.so)
         if (new java.io.File(dir, PANVK).exists()) props.add("ro.hardware.vulkan=panvk");
         props.add("log.tag.Fence=S");
-        // PanVK (its PANVK_DEBUG): no AFBC, the GPU's texture compression. Icons
-        // had stray squares beside them, 16x16 with 4x4 holes: AFBC's blocks.
-        props.add("debug.mesa.panvk.debug=noafbc");
+        // PanVK (its PANVK_DEBUG): no AFBC, the GPU's texture compression, unless
+        // switched on. Icons had stray squares beside them, the size of AFBC's
+        // blocks; ANGLE's host image copy turned out to make such squares (v0.70).
+        if (!LogActivity.compression(this)) props.add("debug.mesa.panvk.debug=noafbc");
         // OpenGL ES by Panfrost instead of ANGLE (nzygote checks it: GL_CHECK)
         if (new java.io.File(dir, GL_FAILED).delete()) {
             LogActivity.panfrostFailed(this);

@@ -97,6 +97,8 @@ public final class LogActivity extends Activity {
                 "vulkan_ui", vulkan(this), on -> restartNote()));
         switches.addView(toggle("Panfrost OpenGL", "Instead of ANGLE, from Android 17's next start",
                 "panfrost_gl", panfrost(this), on -> restartNote()));
+        switches.addView(toggle("GPU compression", "May speed up games, from Android 17's next start",
+                "gpu_compression", compression(this), on -> restartNote()));
         root.addView(switches, below(8));
 
         root.addView(button("Add an app from this phone", tone, words,
@@ -307,6 +309,11 @@ public final class LogActivity extends Activity {
         return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("panfrost_gl", false);
     }
 
+    /** The switch: PanVK keeps its pictures compressed (AFBC), less memory traffic. */
+    static boolean compression(android.content.Context c) {
+        return c.getSharedPreferences("display", MODE_PRIVATE).getBoolean("gpu_compression", false);
+    }
+
     /** Android 17 couldn't start with it: off. */
     static void panfrostFailed(android.content.Context c) {
         c.getSharedPreferences("display", MODE_PRIVATE).edit().putBoolean("panfrost_gl", false).commit();
@@ -475,6 +482,7 @@ public final class LogActivity extends Activity {
         }
         android.view.Display d = getWindowManager().getDefaultDisplay();
         sb.append("== Vulkan UI: ").append(vulkan(this) ? "on" : "off").append('\n');
+        sb.append("== GPU compression: ").append(compression(this) ? "on" : "off").append('\n');
         sb.append("== 120 Hz: ").append(highRate(this) ? "on" : "off").append('\n');
         sb.append("== the phone's screen: now ").append(d.getRefreshRate()).append(" Hz; has");
         for (android.view.Display.Mode m : d.getSupportedModes()) sb.append(' ').append(m);
