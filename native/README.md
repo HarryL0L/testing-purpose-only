@@ -439,3 +439,12 @@ properties it wants, and its message doesn't say which. PanVK has the ones the
 specification requires. The system updates of v0.86 are in this APK.
 
 v0.88: that part of the log is of the last crash, not the first one in the file.
+
+System update 1 for v0.88: PanVK pkg18 (md5 fc5f70fde98f604c30ac48d82d650f1f),
+built by the driver session. Two changes on kbase:
+- a HOST_VISIBLE | HOST_CACHED memory type, which Payback 3 requires (0xa for a
+  vertex/index buffer; optional in Vulkan). PanVK's own memory stays uncached.
+- exportable memory of the HOST_COHERENT type is uncached ION now. It was mapped
+  cached: 112340 of 1048576 words read stale by the GPU, now 0 (its memcache test
+  on the phone). Host copy and texture tests pass, no slower.
+Open: an import bound to the cached type gets no cache maintenance.
