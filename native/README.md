@@ -526,3 +526,7 @@ keeps, which the phone's SELinux forbids. libc's linkat() copies them in /data/a
 And keystore2 runs as the user keystore, not root: PackageManager told it nothing
 about the app asking, so a key with an attestation was never made. Attestations are
 KeyMint's own here, software, and say so.
+
+v0.99: the Play Store's debug messages are in the log (log.tag.Finsky=D), for its
+Updates card: "Something went wrong" is all it says when the list of apps failed or
+came back empty.
