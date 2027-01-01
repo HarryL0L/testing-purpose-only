@@ -361,6 +361,10 @@ public final class RuntimeService extends Service {
             // the image's name, kept from the first start
             + "[ \"$(settings get global device_name)\" != \"Cuttlefish arm64 phone 64-bit only\" ] ||\n"
             + "  settings put global device_name \"$(getprop ro.product.model)\"\n"
+            // the image's "Stay awake" while charging (a developer option), off once:
+            // its screen timeout didn't run then
+            + "s=/data/local/tmp/stayon.done\n"
+            + "[ -e $s ] || { settings put global stay_on_while_plugged_in 0 && touch $s; }\n"
             + "sleep 40\n"
             // textures written by the CPU (what the property below turns off) or the GPU
             + "(cd /; t=/data/local/tmp/ngltest; $t 'GPU copies'\n"

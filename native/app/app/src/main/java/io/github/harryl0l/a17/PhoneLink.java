@@ -174,7 +174,10 @@ final class PhoneLink {
                     ui.post(MainActivity::lockPhone);
                     break;
                 case "light":
-                    setLight(Math.max(1, Integer.parseInt(w[1])) / 255f);
+                    light(Integer.parseInt(w[1]));
+                    break;
+                case "asleep":
+                    ui.post(MainActivity::asleep);
                     break;
                 case "clip": {
                     String text = new String(Base64.decode(w[2], Base64.DEFAULT), StandardCharsets.UTF_8);
@@ -255,6 +258,37 @@ final class PhoneLink {
     // ---------------------------------------------------------- backlight
 
     float light() { return light; }
+
+    private int lightWas;         // the last value that came
+    private volatile boolean dim; // what comes isn't a choice
+    private long dimUntil;
+
+    /** Android 17's screen goes off: what it says of the light as it comes back isn't a choice. */
+    void dimmed(boolean off) {
+        handler.post(() -> {
+            dim = true;
+            dimUntil = off ? 0 : android.os.SystemClock.uptimeMillis() + 2000;
+        });
+    }
+
+    // Someone at Android 17's slider, or Android 17 itself: it dims before its
+    // screen timeout, and comes back from that. The phone follows the first only.
+    private void light(int v) {
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean down = v < lightWas;
+        lightWas = v;
+        if (now - MainActivity.touched > 3000) {
+            dim = down;
+            dimUntil = 0;
+            return;
+        }
+        if (dim) {  // the touch that woke it
+            if (dimUntil == 0) dimUntil = now + 2000;
+            if (now < dimUntil) return;
+            dim = false;
+        }
+        setLight(Math.max(1, v) / 255f);
+    }
 
     private void setLight(float v) {
         light = v;

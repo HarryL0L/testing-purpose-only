@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
+ * For two taps on Android 17's home screen and for its screen timeout.
  * Locks the phone as its power button does, so the fingerprint still opens it
  * (after a device admin's lock only the PIN does). Android gives that right to
  * accessibility services alone; this one asks for no events and no content.

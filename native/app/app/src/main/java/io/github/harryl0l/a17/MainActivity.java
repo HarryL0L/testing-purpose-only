@@ -156,17 +156,28 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
      */
     static void lockPhone() {
         if (shown == null || !LogActivity.tapLock(shown)) return;
-        shown.setDark(true);
         Native.input(9, 0, 0, 0);  // Android 17 too: it wakes with its lock screen
-        android.util.Log.i("a17", "two taps: " + (LockService.lock() ? "locked"
+        asleep();
+    }
+
+    /** Android 17 went to sleep (its screen timeout, its power menu, the above): the phone too. */
+    static void asleep() {
+        if (shown == null || shown.dark.getVisibility() == View.VISIBLE) return;
+        shown.setDark(true);
+        android.util.Log.i("a17", "asleep: " + (LockService.lock() ? "locked"
                 : LockService.allowed() ? "the phone refused to lock" : "black, no right to lock"));
     }
 
     private void setDark(boolean on) {
         if (on == (dark.getVisibility() == View.VISIBLE)) return;
         dark.setVisibility(on ? View.VISIBLE : View.GONE);
+        PhoneLink link = PhoneLink.current();
+        if (link != null) link.dimmed(on);
         showLight();
     }
+
+    /** When the last touch was (SystemClock.uptimeMillis). */
+    static volatile long touched;
 
     // LayoutParams.userActivityTimeout (ms; 0: the phone's shortest, -1: its own)
     private static void screenTimeout(android.view.WindowManager.LayoutParams p, long ms) {
@@ -368,6 +379,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
     @Override public void surfaceDestroyed(SurfaceHolder h) {
         ui.removeCallbacks(checkScreen);
+        Native.input(10, 0, 0, 0);
         Native.viewerStop();
     }
 
@@ -375,6 +387,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         int a = e.getActionMasked();
+        touched = e.getEventTime();
         if (a == MotionEvent.ACTION_DOWN) wakeTouch = dark.getVisibility() == View.VISIBLE;
         if (wakeTouch) {
             if (a == MotionEvent.ACTION_DOWN) {

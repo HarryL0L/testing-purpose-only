@@ -470,3 +470,11 @@ stayed on, black. LockService, an accessibility service without events or window
 content, locks it at once (GLOBAL_ACTION_LOCK_SCREEN), once the user allows it
 (Log screen > "Allow it to turn the screen off"); without it, as before. The log
 says what the phone's timeout is and whether it stays on while charging.
+
+v0.92: Android 17's own screen timeout works. NInput held a screen wake lock for
+good; now only while Android 17 isn't on the phone's screen (kind 10: the viewer
+left). When it goes to sleep there, by its timeout (15 s: asleep after 15 s in the
+test Android) or its power menu, ninput says "asleep" on "nphone" and the app
+locks the phone as for two taps. Cuttlefish's "Stay awake" while charging is
+switched off once. Android 17 dims before its timeout; PhoneLink.light keeps that
+from becoming the phone's brightness.

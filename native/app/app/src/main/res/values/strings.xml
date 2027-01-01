@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="lock_about">Turns the phone\'s screen off and locks it when you double tap Android 17\'s home screen. It is used for nothing else: it doesn\'t read the screen or what you type.</string>
+    <string name="lock_about">Turns the phone\'s screen off and locks it when you double tap Android 17\'s home screen, or when Android 17\'s own screen timeout ends. It is used for nothing else: it doesn\'t read the screen or what you type.</string>
 </resources>

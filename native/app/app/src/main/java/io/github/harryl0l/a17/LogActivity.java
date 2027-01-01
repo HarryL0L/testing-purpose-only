@@ -82,10 +82,10 @@ public final class LogActivity extends Activity {
                     else MainActivity.unpin(this);
                 }));
         switches.addView(toggle("Double tap to lock", "On an empty part of the home screen",
-                "tap_lock", tapLock(this), on -> showLockRight()));
+                "tap_lock", tapLock(this), on -> { }));
         // (gone once it is allowed)
-        lockRight = button("Allow it to turn the screen off", tone, words, v -> {
-            toast("Turn on \u201cAndroid 17: double tap to lock\u201d");
+        lockRight = button("Allow Android 17 to turn the screen off", tone, words, v -> {
+            toast("Turn on \u201cAndroid 17: screen off\u201d");
             MainActivity.unpin(this);
             startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
@@ -169,7 +169,7 @@ public final class LogActivity extends Activity {
     };
 
     private void showLockRight() {
-        lockRight.setVisibility(tapLock(this) && !LockService.allowed() ? View.VISIBLE : View.GONE);
+        lockRight.setVisibility(!LockService.allowed() ? View.VISIBLE : View.GONE);
     }
 
     private void show(boolean p) {

@@ -71,7 +71,7 @@
         <service android:name=".RuntimeService" android:exported="false" />
         <!-- "Double tap to lock" at once, if the user allows it (LockService) -->
         <service android:name=".LockService" android:exported="true"
-            android:label="Android 17: double tap to lock"
+            android:label="Android 17: screen off"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

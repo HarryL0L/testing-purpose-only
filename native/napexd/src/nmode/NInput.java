@@ -29,11 +29,13 @@ import java.util.TreeMap;
  *   kind 6        another finger's place, for the touch record that follows
  *   kind 9        lock: Android sleeps as by its power button, and wakes (kind 5,
  *                 or a touch) with its lock screen
+ *   kind 10       the viewer left the phone's screen
  *   kind 7/8      one more finger down / one of several up
  * pointer is the finger's id, for the touches. The phone's screen stays upright:
  * with Android turned, (x, y) is turned to its way up (Turn).
  *
- * It also keeps Android awake (Awake below).
+ * It also keeps Android awake behind the phone's other apps, and tells the app
+ * when it goes to sleep on the screen (Awake below).
  *
  *   app_process -cp napexd.jar / nmode.NInput
  */
@@ -79,6 +81,8 @@ public final class NInput {
         in.readFully(rec);
         int kind = le(rec, 0), id = le(rec, 4), x = le(rec, 8), y = le(rec, 12);
         long now = SystemClock.uptimeMillis();
+        Awake.viewer(kind != 10);
+        if (kind == 10) continue;
         if (kind == 0) waking = Awake.wake("touch");
         if (kind == 9) {
           Awake.sleep();
@@ -116,6 +120,7 @@ public final class NInput {
     } catch (Exception e) {
       System.err.println("ninput: " + e);
     }
+    Awake.viewer(false);
     // the viewer went in the middle of a touch
     if (!fingers.isEmpty()) touch(MotionEvent.ACTION_CANCEL, downTime, SystemClock.uptimeMillis(), fingers, -1);
   }
@@ -174,12 +179,12 @@ public final class NInput {
   }
 
   /**
-   * Android's own screen timeout must not run here: the phone has one, and
-   * Android asleep is a black picture that nothing woke (injected touches
-   * don't). On the charger it stayed on by itself; on battery it went black
-   * after a minute without a touch, such as in the phone's background.
-   * So: a screen wake lock for good, and a wake-up for the ways past it
-   * (its power menu, an app with the right to).
+   * Android's own screen timeout runs while it is on the phone's screen; when it
+   * ends (or its power menu or an app puts Android to sleep) the host app is told
+   * "asleep" and switches the phone's screen off. A touch or the viewer wakes it
+   * (injected touches by themselves don't). Behind the phone's other apps the
+   * timeout must not run, or Android would be found locked after a minute away:
+   * a screen wake lock then.
    */
   private static final class Awake {
     private static final int SCREEN_BRIGHT_WAKE_LOCK = 0x0a;
@@ -187,9 +192,37 @@ public final class NInput {
     private static final int SLEEP_REASON_POWER_BUTTON = 4, SLEEP_NO_DOZE = 1;
     private static final IBinder sLock = new Binder();
     private static volatile Object sPower;
+    private static final int ON_AFTER_RELEASE = 0x20000000;  // the timeout starts at the release
+    private static boolean sHeld;
+    private static volatile boolean sViewer;
+    private static final Link sApp = new Link("nphone-in", l -> {});
+
+    /** Whether Android is on the phone's screen. */
+    static void viewer(boolean there) {
+      if (there == sViewer) return;
+      sViewer = there;
+      hold();
+    }
+
+    private static synchronized void hold() {
+      Object pm = sPower;
+      boolean want = !sViewer;
+      if (pm == null || want == sHeld) return;
+      try {
+        // (lock, flags, tag, package, WorkSource, history tag, display, callback)
+        if (want) call(pm, "acquireWakeLock", sLock, SCREEN_BRIGHT_WAKE_LOCK | ON_AFTER_RELEASE, "ninput",
+            "android", null, null, -1, null);
+        else call(pm, "releaseWakeLock", sLock, 0);
+        sHeld = want;
+        Log.i("ninput", want ? "screen kept on" : "its own screen timeout");
+      } catch (Exception e) {
+        Log.e("ninput", "wake lock: " + why(e));
+      }
+    }
 
     static void keep() {
       IBinder held = null;
+      boolean was = false;  // awake
       while (true) {
         try {
           // again when system_server has started again
@@ -197,18 +230,26 @@ public final class NInput {
           if (b != null && b != held) {
             Object pm = Class.forName("android.os.IPowerManager$Stub")
                 .getMethod("asInterface", IBinder.class).invoke(null, b);
-            // (lock, flags, tag, package, WorkSource, history tag, display, callback)
-            call(pm, "acquireWakeLock", sLock, SCREEN_BRIGHT_WAKE_LOCK, "ninput", "android",
-                null, null, -1, null);
-            sPower = pm;
+            synchronized (Awake.class) {
+              sPower = pm;
+              sHeld = false;
+            }
             held = b;
+            hold();
             wake("start");
-            Log.i("ninput", "screen kept on");
+          }
+          if (held != null) {
+            boolean is = (Boolean) call(sPower, "isInteractive");
+            if (was && !is && sViewer) {
+              sApp.send("asleep");
+              Log.i("ninput", "asleep");
+            }
+            was = is;
           }
         } catch (Exception e) {
-          Log.e("ninput", "wake lock: " + why(e));
+          Log.e("ninput", "power: " + why(e));
         }
-        SystemClock.sleep(5000);
+        SystemClock.sleep(held != null ? 1000 : 5000);
       }
     }
 
