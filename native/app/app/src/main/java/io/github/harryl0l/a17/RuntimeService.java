@@ -142,6 +142,8 @@ public final class RuntimeService extends Service {
             {"gles2.panfrost.so", GL + "libGLESv2_panfrost.so"},
             {GALLIUM, GL + "libgallium_dri.so"},
             {"nglwindow", "root/data/local/tmp/nglwindow"},
+            // whether OpenGL ES has the whole extension pack (gfx/nglaep.c)
+            {"nglaep", "root/data/local/tmp/nglaep"},
             // the driver asks libui for a buffer's layout, else it refuses
             // SurfaceFlinger's buffers (native/gfx/libui.cpp)
             {"libui.so", "root/apex/com.google.cf.vulkan/lib64/libui.so"},
@@ -429,6 +431,9 @@ public final class RuntimeService extends Service {
             + "  (sleep 180; [ \"$(getprop sys.boot_completed)\" = 1 ] ||\n"
             + "    nogl \"Android 17 didn't start in 3 minutes\") </dev/null >/dev/null 2>&1 &\n"
             + "fi\n"
+            // lists android.hardware.opengles.aep, if it's so, before system_server reads
+            + "timeout 20 /data/local/tmp/nglaep /vendor/etc/permissions/native-aep.xml"
+            + " </dev/null >/data/local/tmp/aep.log 2>&1\n"
             + GL_END;
     private static final String SF_RUN = "  surfaceflinger </dev/null >/dev/null 2>&1\n";
     private static final String SF_COUNT =
@@ -694,6 +699,12 @@ public final class RuntimeService extends Service {
             props.add("ro.hardware.egl=panfrost");
             props.add("ro.egl.apex=com.google.cf.vulkan");
             props.add("ro.opengles.version=196609");  // 3.1
+        } else {
+            // ANGLE's depends on PanVK: what the last start found (nglaep), nprops says 3.2
+            boolean es32 = false;
+            for (String l : LogTail.lines(new java.io.File(dir, "root/data/local/tmp/aep.log"), 4096))
+                es32 |= l.startsWith("GL: ANGLE") && l.contains("OpenGL ES 3.2");
+            props.add("ro.opengles.version=" + (es32 ? 196610 : 196609));
         }
         // ANGLE wrote textures in place with the CPU (VK_EXT_host_image_copy).
         // The small masks that cut out icons and digits, in textures used again

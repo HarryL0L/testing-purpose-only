@@ -490,3 +490,9 @@ verified boot, the compatible security model, virtual machines, IPsec) and lists
 audio output, which works, and with the phone's own screen five and more fingers.
 AppNeeds: after a start, needs.log says what each added app requires and Android 17
 doesn't list (Google Play doesn't offer it then: Aurora's "version 0").
+
+v0.94: nglaep (gfx/nglaep.c) runs before zygote and lists android.hardware.opengles.aep
+only when the OpenGL ES in use has the whole extension pack and a geometry and a
+tessellation shader draw right (aep.log). Genshin Impact requires it. Panfrost has
+neither stage; ANGLE gets them from PanVK with VK_EXT_primitives_generated_query
+(pkg19). With ANGLE the OpenGL ES version is the one found at the last start.
