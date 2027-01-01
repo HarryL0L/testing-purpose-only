@@ -55,6 +55,8 @@ static int app(pid_t other, pid_t helperless) {
   (void)helperless;
   setbuf(stdout, nullptr);
   is("not listed: no box", nbx_enter(10999, R.c_str()) == 0 && open(P("/data/data/a.two/f"), O_RDONLY) >= 0);
+  // (libc's own, in native_root.cpp, records the new process's ids in a file)
+  pthread_atfork(nullptr, nullptr, [] { nbx_close(nbx_openat(AT_FDCWD, "/dev/null", O_RDWR, 0)); });
   is("enters", nbx_enter(10123, R.c_str()) == 1);
   struct stat st;
   // by itself

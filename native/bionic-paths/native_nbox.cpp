@@ -1039,9 +1039,6 @@ int nbx_enter(uid_t uid, const char* root) {
   if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return -1;
   int on = 1;
   if (setsockopt(pair[0], SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) != 0) return -1;
-  // The app's end where both copies of libc look for it; it outlives an exec.
-  if (RAW(dup3, pair[1], NBOX_FD, 0) != NBOX_FD) return -1;
-  RAW(close, pair[1]);
   // Not the app's child: it would see it end, or wait for it.
   pid_t mid = fork();
   if (mid < 0) return -1;
@@ -1061,6 +1058,10 @@ int nbx_enter(uid_t uid, const char* root) {
   int st = 0;
   while (waitpid(mid, &st, 0) < 0) if (errno != EINTR) return -1;
   if (st != 0) return -1;
+  // The app's end where both copies of libc look for it; it outlives an exec. Not
+  // before the helper is there: fork() runs code of libc's that opens files.
+  if (RAW(dup3, pair[1], NBOX_FD, 0) != NBOX_FD) return -1;
+  RAW(close, pair[1]);
   return shut() == 0 ? 1 : -1;
 }
 #else
