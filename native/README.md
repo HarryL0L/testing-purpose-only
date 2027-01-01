@@ -542,3 +542,6 @@ v1.1: "GPU compression" on the Log screen, off by default: PanVK with AFBC. v0.6
 turned that off for stray squares on a guess, v0.70 found another cause of such
 squares. Payback 3 keeps the GPU at 886 MHz, 90-96% busy, at 24-36 pictures a second
 without it. Whether it's faster and free of squares: to be seen on the phone.
+
+System update 1 for v1.1: PanVK pkg21. pkg20 looked at a picture that could be gone
+already when one of its views was destroyed.
