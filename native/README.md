@@ -496,3 +496,9 @@ only when the OpenGL ES in use has the whole extension pack and a geometry and a
 tessellation shader draw right (aep.log). Genshin Impact requires it. Panfrost has
 neither stage; ANGLE gets them from PanVK with VK_EXT_primitives_generated_query
 (pkg19). With ANGLE the OpenGL ES version is the one found at the last start.
+
+v0.95: assets/audiopolicy.xml replaces the image's primary audio policy, without the
+MMAP (low latency) and compressed streams that its HAL only simulates. An AAudio
+client asking for low latency got a stream that disconnected at once and played
+nothing; Wuthering Waves reopened it some 200 times, then died (SIGBUS, cause not
+proven). Such clients now get the normal output.

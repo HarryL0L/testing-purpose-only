@@ -168,6 +168,8 @@ public final class RuntimeService extends Service {
             {GALLERY, "root/product/app/Gallery2/Gallery2.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
+            // without the low latency and compressed streams it only simulates
+            {"audiopolicy.xml", "root/vendor/etc/primary_audio_policy_configuration.xml"},
             // and its microphone pipe, which lost 13% of the sound (native/naudio/patch_nbaio.py)
             {"libnbaio_mono.so", "root/apex/com.android.hardware.audio/lib64/libnbaio_mono.so"},
             // A one-off check at start of MediaProvider's FUSE library on this
