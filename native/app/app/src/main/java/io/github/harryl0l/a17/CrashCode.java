@@ -18,10 +18,12 @@ final class CrashCode {
     private static final int BEFORE = 1536, AFTER = 64, FRAMES = 5;
 
     static String of(List<String> log) {
-        int start = -1;
+        // the last list of frames with one of an app's own libraries in it
+        int start = -1, list = -1;
         for (int i = 0; i < log.size(); i++) {
-            if (log.get(i).contains(" F DEBUG") && FRAME.matcher(log.get(i)).find()
-                    && (start < 0 || !log.get(i - 1).contains(" pc "))) start = i;
+            if (!log.get(i).contains(" F DEBUG")) continue;
+            if (log.get(i).contains("#00 pc ")) list = i;
+            if (list >= 0 && FRAME.matcher(log.get(i)).find()) start = list;
         }
         StringBuilder sb = new StringBuilder();
         if (start < 0) return "";
@@ -32,7 +34,8 @@ final class CrashCode {
             n++;
             long pc = Long.parseLong(m.group(2), 16);
             long offset = m.group(5) == null ? 0 : Long.parseLong(m.group(5), 16);
-            sb.append('#').append(m.group(1)).append(' ').append(m.group(4)).append(" code from ");
+            sb.append('#').append(m.group(1)).append(' ').append(m.group(4)).append(" pc ")
+                    .append(m.group(2)).append(" code from ");
             try (RandomAccessFile f = new RandomAccessFile(m.group(3), "r")) {
                 code(f, offset, pc, sb);
             } catch (IOException | RuntimeException e) {

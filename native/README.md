@@ -437,3 +437,5 @@ v0.87: the log has the instructions around the last native crash of an app
 then stops itself: AGAPI_FindMemoryType found no Vulkan memory type with the
 properties it wants, and its message doesn't say which. PanVK has the ones the
 specification requires. The system updates of v0.86 are in this APK.
+
+v0.88: that part of the log is of the last crash, not the first one in the file.
