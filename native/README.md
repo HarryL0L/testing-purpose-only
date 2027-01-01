@@ -545,3 +545,10 @@ without it. Whether it's faster and free of squares: to be seen on the phone.
 
 System update 1 for v1.1: PanVK pkg21. pkg20 looked at a picture that could be gone
 already when one of its views was destroyed.
+
+v1.2: Settings' "System updates" is a page of Android 17's own (tools/update-app), made
+like Google's latest (the setup design library's expressive layout, with Google Sans
+Flex, which is open source now); the updater stays in the app (UpdateLink.java). With
+Google's apps added, Play services' page had taken its place: that one has priority 1
+and knows only Google's own updates, so it said "up to date" whatever there was. Ours
+has priority 2 and is in priv-app, without which Android ignores a priority.

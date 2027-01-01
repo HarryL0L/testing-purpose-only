@@ -85,6 +85,7 @@ public final class RuntimeService extends Service {
         }
         if (link == null) link = new PhoneLink(this);
         if (sensors == null) sensors = new PhoneSensors(this);
+        if (updates == null) updates = new UpdateLink(this);
         if (!Native.running()) {
             String dir = a17;
             new Thread(() -> startAndroid(dir), "a17-start").start();
@@ -160,7 +161,7 @@ public final class RuntimeService extends Service {
             {"shadeheader.apk", "root/product/overlay/A17ShadeHeader/A17ShadeHeader.apk"},
             // Settings > System > System updates: opens this app's updater
             // (tools/update-app)
-            {"sysupdate.apk", "root/system_ext/app/A17Update/A17Update.apk"},
+            {"sysupdate.apk", "root/system_ext/priv-app/A17Update/A17Update.apk"},
             // the keyboard: a fork of the image's own (native/keyboard), an APK
             // under another name so that the build compresses it
             {KEYBOARD, "root/product/app/LatinIME/LatinIME.apk"},
@@ -189,6 +190,15 @@ public final class RuntimeService extends Service {
         started.delete();
         Updater.restart = false;
         if (Updater.state == Updater.State.RESTART) Updater.state = Updater.State.IDLE;
+        // not in priv-app until v1.1: Google Play services' page came first
+        java.io.File page = new java.io.File(dir, "root/system_ext/app/A17Update");
+        if (page.exists()) {
+            try {
+                RootBuilder.deleteTree(page);  // (with what ART compiled of it)
+            } catch (java.io.IOException e) {
+                android.util.Log.e("a17", "can't remove " + page, e);
+            }
+        }
         // v0.67 had the keyboard's look as an overlay
         java.io.File overlay = new java.io.File(dir, "root/product/overlay/A17Keyboard");
         new java.io.File(overlay, "A17Keyboard.apk").delete();
@@ -314,6 +324,7 @@ public final class RuntimeService extends Service {
     private BroadcastReceiver battery;
     private PhoneLink link;
     private PhoneSensors sensors;
+    private UpdateLink updates;
 
     private android.net.ConnectivityManager.NetworkCallback network;
     private android.net.LinkProperties links;
@@ -936,6 +947,7 @@ public final class RuntimeService extends Service {
         if (battery != null) unregisterReceiver(battery);
         if (link != null) link.stop();
         if (sensors != null) sensors.stop();
+        if (updates != null) updates.stop();
         if (network != null) {
             getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(network);
             network = null;

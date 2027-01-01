@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.harryl0l.a17.update" android:versionCode="1" android:versionName="1">
+    package="io.github.harryl0l.a17.update" android:versionCode="2" android:versionName="2">
     <application android:label="@string/name" android:hasCode="true"
-        android:icon="@android:drawable/stat_sys_download_done">
+        android:icon="@drawable/icon">
         <activity android:name=".UpdateActivity" android:exported="true"
-            android:excludeFromRecents="true" android:label="@string/name"
-            android:theme="@android:style/Theme.NoDisplay">
-            <intent-filter>
+            android:excludeFromRecents="true" android:label="@string/name" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:theme="@style/Page">
+            <!-- Google Play services has a page for this too, with priority 1, which only
+                 knows Google's own updates. Android heeds a priority only of apps in
+                 priv-app. -->
+            <intent-filter android:priority="2">
                 <action android:name="android.settings.SYSTEM_UPDATE_SETTINGS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>

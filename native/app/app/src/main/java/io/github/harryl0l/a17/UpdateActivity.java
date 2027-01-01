@@ -64,13 +64,18 @@ public final class UpdateActivity extends Activity {
         getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels * 9 / 10, 480 * dp), -2);
         getSystemService(NotificationManager.class).cancel(Updater.NOTIFICATION);
         // begin() leaves work under way alone
-        if (saved == null && !result(getIntent())) Updater.check(this);
+        if (saved == null) opened(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
+        opened(i);
+    }
+
+    private void opened(Intent i) {
         if (!result(i)) Updater.check(this);
+        else if (UpdateLink.open()) finish();  // Android 17's own page shows it
     }
 
     // The installer's answer: ask the user, or why not. (Success ends this app.)

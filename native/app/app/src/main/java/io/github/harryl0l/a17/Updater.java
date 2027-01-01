@@ -92,6 +92,13 @@ final class Updater {
         }
     }
 
+    private static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("update", Context.MODE_PRIVATE);
+    }
+
+    /** When GitHub last answered (ms), or 0. */
+    static long checked(Context c) { return prefs(c).getLong("looked", 0); }
+
     private static synchronized boolean begin(State s) {
         // INSTALLING may have been left without an answer: that can start over
         if (state == State.CHECKING || state == State.DOWNLOADING) return false;
@@ -126,6 +133,7 @@ final class Updater {
             if (!app) new File(c.getCacheDir(), "update.apk").delete();
             boolean system = r.code == code && r.system.version > SystemUpdate.version(systemDir(c), code);
             size = app ? r.size : system ? r.system.download(systemDir(c)) : 0;
+            prefs(c).edit().putLong("looked", System.currentTimeMillis()).apply();
             state = app || system ? State.AVAILABLE : restart ? State.RESTART : State.CURRENT;
         } catch (Exception e) {
             fail(e);
@@ -135,7 +143,7 @@ final class Updater {
     /** At Android 17's start, twice a day at most: a notification if there is a newer version. */
     static void checkQuietly(Context context) {
         Context c = context.getApplicationContext();
-        SharedPreferences p = c.getSharedPreferences("update", Context.MODE_PRIVATE);
+        SharedPreferences p = prefs(c);
         long now = System.currentTimeMillis(), last = p.getLong("checked", 0);
         if (now >= last && now - last < EVERY || !begin(State.CHECKING)) return;
         look(c);
