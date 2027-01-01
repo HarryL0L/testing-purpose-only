@@ -478,3 +478,15 @@ test Android) or its power menu, ninput says "asleep" on "nphone" and the app
 locks the phone as for two taps. Cuttlefish's "Stay awake" while charging is
 switched off once. Android 17 dims before its timeout; PhoneLink.light keeps that
 from becoming the phone's brightness.
+
+v0.93: our own build instead of Cuttlefish's names. ourBuild: ro.product.name
+a17_RMX3031, fingerprint a17/a17_RMX3031/<device>:17/<AOSP's ID and number>:userdebug/
+test-keys; board, platform and an app's memory limits are the phone's own;
+ro.hardware.virtual_device 0 (only ART reads it, for its collector). A new fingerprint counts as a system update, whose
+dexopt at boot replaced the compiled apps with verified ones, which DEXOPT (its
+list unchanged) wouldn't have compiled again: pm.dexopt.boot-after-ota=skip.
+features.xml no longer lists what isn't so here (hardware keystore, attestation,
+verified boot, the compatible security model, virtual machines, IPsec) and lists
+audio output, which works, and with the phone's own screen five and more fingers.
+AppNeeds: after a start, needs.log says what each added app requires and Android 17
+doesn't list (Google Play doesn't offer it then: Aurora's "version 0").

@@ -355,6 +355,7 @@ public final class RuntimeService extends Service {
             "# The system's apps, compiled once, and the user's (ART Service; /data/local/tmp/dexopt.log)\n"
             + "(until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 2; done\n"
             + "touch /data/local/tmp/nstarted\n"  // STARTED
+            + "pm list features >/data/local/tmp/features.list\n"  // AppNeeds
             // v0.50 switched window blur off: on again, once
             + "b=/data/local/tmp/blur.done\n"
             + "[ ! -e $b ] || { settings put global disable_window_blurs 0 && rm $b; }\n"
@@ -611,6 +612,50 @@ public final class RuntimeService extends Service {
             props.add(name + "=" + value);
     }
 
+    private static String phoneProp(String name) {
+        try {
+            Process p = new ProcessBuilder("/system/bin/getprop", name).start();
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()))) {
+                String v = r.readLine();
+                return v == null ? "" : v.trim();
+            }
+        } catch (java.io.IOException e) {
+            return "";
+        }
+    }
+
+    /**
+     * The build's name: this app's own for this phone (a17_RMX3031), neither the
+     * image's (Google's virtual phone) nor the phone maker's. What it is made of
+     * stays said: AOSP's build ID and number, a userdebug build with test keys,
+     * and the partitions' own fingerprints (ro.system.build.fingerprint, ...).
+     */
+    private void ourBuild(String dir, java.util.List<String> props) {
+        java.util.Map<String, String> is = new java.util.HashMap<>();
+        try {
+            for (String l : java.nio.file.Files.readAllLines(
+                    new java.io.File(dir, "root/system/build.prop").toPath())) {
+                int eq = l.indexOf('=');
+                if (eq > 0) is.putIfAbsent(l.substring(0, eq), l.substring(eq + 1).trim());
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            android.util.Log.w("a17", "build.prop", e);
+        }
+        String release = is.get("ro.build.version.release"), id = is.get("ro.build.id"),
+                number = is.get("ro.build.version.incremental"), type = is.get("ro.build.type"),
+                tags = is.get("ro.build.tags");
+        if (release == null || id == null || number == null || type == null || tags == null) return;
+        String name = "a17_" + android.os.Build.MODEL.replaceAll("[^A-Za-z0-9_]+", "_");
+        props.add("ro.product.name=" + name);
+        props.add("ro.build.flavor=" + name + "-" + type);
+        props.add("ro.build.description=" + name + "-" + type + " " + release + " " + id + " " + number
+                + " " + tags);
+        props.add("ro.build.display.id=" + name + " " + Updater.version(this) + " (" + id + ")");
+        props.add("ro.build.fingerprint=a17/" + name + "/" + android.os.Build.DEVICE + ":" + release + "/"
+                + id + "/" + number + ":" + type + "/" + tags);
+    }
+
     private void startAndroid(String dir) {
         installUpdates(dir);
         // v0.47's boot animation; the image has none, only the built-in logo
@@ -676,8 +721,8 @@ public final class RuntimeService extends Service {
         // compiling apps in the background: on the four small cores only
         props.add("dalvik.vm.background-dex2oat-cpu-set=0,1,2,3");
         props.add("dalvik.vm.background-dex2oat-threads=4");
-        // The phone Android 17 runs on, instead of the image's virtual one. The
-        // build stays the image's own (ro.build.fingerprint, ro.product.name).
+        // The phone Android 17 runs on, instead of the image's virtual one: what
+        // the phone itself says. The build is ours, and says so (ourBuild).
         phone(props, "ro.product.brand", android.os.Build.BRAND);
         phone(props, "ro.product.manufacturer", android.os.Build.MANUFACTURER);
         phone(props, "ro.product.model", android.os.Build.MODEL);
@@ -686,6 +731,16 @@ public final class RuntimeService extends Service {
             phone(props, "ro.soc.manufacturer", android.os.Build.SOC_MANUFACTURER);
             phone(props, "ro.soc.model", android.os.Build.SOC_MODEL);
         }
+        phone(props, "ro.product.board", android.os.Build.BOARD);
+        phone(props, "ro.board.platform", phoneProp("ro.board.platform"));
+        props.add("ro.hardware.virtual_device=0");
+        // how much memory one app may use: as on the phone
+        phone(props, "dalvik.vm.heapgrowthlimit", phoneProp("dalvik.vm.heapgrowthlimit"));
+        phone(props, "dalvik.vm.heapsize", phoneProp("dalvik.vm.heapsize"));
+        ourBuild(dir, props);
+        // A new build name counts as a system update, after which every app was
+        // verified before the start went on: DEXOPT compiles them after it.
+        props.add("pm.dexopt.boot-after-ota=skip");
         // the phone's time zone (the clock is the phone's already)
         props.add("persist.sys.timezone=" + java.util.TimeZone.getDefault().getID());
         // Zygote hides other apps' data by mounting a tmpfs over /data/data
@@ -710,6 +765,8 @@ public final class RuntimeService extends Service {
         if (!watching) {
             watching = true;
             new Thread(() -> watchPower(dir), "a17-power").start();
+            long now = System.currentTimeMillis();
+            new Thread(() -> AppNeeds.log(this, new java.io.File(dir), now), "a17-needs").start();
             new Thread(() -> Updater.checkQuietly(this), "a17-update-check").start();
             new Thread(() -> new CpuLog(dir).run(() -> watching), "a17-cpu").start();
         }

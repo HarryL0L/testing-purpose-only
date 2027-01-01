@@ -3,6 +3,7 @@ package io.github.harryl0l.a17;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageManager;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -33,6 +34,7 @@ final class PhoneSensors implements SensorEventListener {
     private static final String LIST = "root/data/local/tmp/nsensors";
     private static final String MANIFEST = "root/vendor/etc/vintf/manifest/native-sensors.xml";
     private static final String FEATURES = "root/vendor/etc/permissions/native-sensors.xml";
+    private static final String JAZZHAND = PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND;
     // More than 200 readings a second take a permission of its own
     private static final int FASTEST_US = 5000;
 
@@ -130,6 +132,9 @@ final class PhoneSensors implements SensorEventListener {
                 has.append("    <feature").append(name);
                 not = not.replace("    <unavailable-feature" + name, "");
             }
+            // as many fingers as the phone's screen feels (MainActivity passes on every one)
+            if (c.getPackageManager().hasSystemFeature(JAZZHAND))
+                has.append("    <feature name=\"" + JAZZHAND + "\" />\n");
             write(features, has.append("</permissions>\n").toString());
             write(missing, not);
         } catch (IOException e) {

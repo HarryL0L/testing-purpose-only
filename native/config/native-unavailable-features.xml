@@ -36,6 +36,16 @@
     <unavailable-feature name="android.hardware.sensor.relative_humidity" />
     <unavailable-feature name="android.hardware.location" />
     <unavailable-feature name="android.hardware.location.network" />
-    <unavailable-feature name="android.hardware.audio.output" />
     <unavailable-feature name="android.hardware.consumerir" />
+    <!-- What the image says and isn't so here: the keys are kept by software (its
+         "nonsecure" KeyMint), nothing verified the boot, SELinux doesn't enforce,
+         there are no virtual machines and no IPsec in an app's kernel -->
+    <unavailable-feature name="android.hardware.hardware_keystore" />
+    <unavailable-feature name="android.hardware.keystore.app_attest_key" />
+    <unavailable-feature name="android.software.device_id_attestation" />
+    <unavailable-feature name="android.software.verified_boot" />
+    <unavailable-feature name="android.hardware.security.model.compatible" />
+    <unavailable-feature name="android.software.virtualization_framework" />
+    <unavailable-feature name="android.software.ipsec_tunnels" />
+    <unavailable-feature name="android.software.ipsec_tunnel_migration" />
 </permissions>
