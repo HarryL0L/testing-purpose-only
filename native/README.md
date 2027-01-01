@@ -423,3 +423,11 @@ On the phone Panfrost (v0.86) passed its check and started Android 17.
 System update 2 for v0.86: Android 17 tells apps Vulkan 1.4, PanVK's version
 (android.hardware.vulkan.version in features.xml). The image's own file says 1.3,
 its virtual phone's; SystemConfig keeps the higher of the two.
+
+System update 3 for v0.86: games of Vulkan 1.0 (Payback 3) no longer crash at the
+start. Android 17's libvulkan asks the driver about 24-bit window colour through
+a Vulkan 1.1 function without checking for it (SupportsSurfaceFormat); Mesa, as
+the specification says, doesn't have it for a 1.0 app. It only asks when the
+allocator says such buffers can be drawn to: nalloc no longer does.
+gfx/nvkformats.c asks as the game does; with a driver lacking the function it
+crashed before and passes now.

@@ -291,6 +291,13 @@ class Allocator : public BnAllocator {
     nmem::Layout l;
     *out = nmem::layout(static_cast<int32_t>(d.format), static_cast<uint64_t>(d.usage), d.width,
                         d.height, d.layerCount, &l);
+    // Not 24-bit colour for drawing. If it is, libvulkan also asks the driver,
+    // through a Vulkan 1.1 function it doesn't check for: Mesa doesn't have it
+    // for an app that asked for Vulkan 1.0, and the app crashed (Payback 3).
+    // Such a buffer can still be had.
+    if (static_cast<int32_t>(d.format) == nmem::RGB_888 &&
+        (static_cast<uint64_t>(d.usage) & (1 << 9 /* GPU_RENDER_TARGET */)))
+      *out = false;
     return ndk::ScopedAStatus::ok();
   }
 
