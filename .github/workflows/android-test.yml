@@ -40,6 +40,11 @@ jobs:
           sudo rm /opt/img.zip
           R=$A/root
           for f in nbinder nprops nlogd; do sudo cp b/$f $R/system/bin/$f; done
+          # what the app keeps newer than the mini root's
+          for f in nalloc:vendor/bin ncomposer:system/bin nsensors:system/bin mapper.native.so:vendor/lib64/hw napexd.jar:system/framework; do sudo cp $N/${f%:*} $R/${f#*:}/; done
+          for n in NBOOT NZYGOTE; do (cd native/tools; python3 -c "import mini_root,sys; sys.stdout.write(mini_root.$n)") > n.sh; f=$(echo $n | tr A-Z a-z); sudo cp n.sh $R/system/bin/$f; done
+          # (the stand-in below isn't for the vendor's programs)
+          sudo sed -i 's#^/vendor/bin/nalloc#LD_PRELOAD= &#' $R/system/bin/nzygote; sudo chmod 755 $R/system/bin/n* $R/vendor/bin/nalloc
           clang --target=aarch64-linux-android35 -O1 -fPIC -fno-builtin -c native/bionic-paths/test/selshim.c -o s.o
           ld.lld -shared -soname libselshim.so s.o b/libc.so -o libselshim.so
           sudo cp libselshim.so $R/system/lib64/
