@@ -111,6 +111,17 @@ jobs:
           says "the release for an app" "$(grep -c 'release \[17\]' a2)" 1
           says "the serial number for an app" "$(grep -c 'serial \[\]' a2)" 1
           says "an app refused our graphics mapper" "$(sudo grep -c mapper/ $A/root/data/misc/nbox/refused)" 0
+          # a program started with nothing in its environment, as Termux starts its shell, and
+          # by another: still in the box
+          cat > in.sh <<X
+          cat /system/etc/hosts > /dev/null && echo "own ok"
+          cat /data/system/packages.list > /dev/null 2>&1 && echo "OUT list"
+          ls /data/data/com.android.calendar > /dev/null 2>&1 && echo "OUT folder"
+          cat "/dev/__properties__/u:object_r:serialno_prop:s0" > /dev/null 2>&1 && echo "OUT serial"
+          echo done
+          X
+          sudo setpriv --reuid=10264 --regid=10264 --clear-groups timeout 60 $A/run.sh /system/xbin/su $u env -i /system/bin/sh -c "/system/bin/env -i PATH=/system/bin /system/bin/sh -c '$(cat in.sh)'; true" > a3 2>&1; grep -v "linker: W" a3
+          says "a program with an empty environment is in the box" "$(grep -cE '^(own ok|done)$' a3) $(grep -c '^OUT' a3)" "2 0"
           echo "== refused by Android's policy"; sudo grep -a " service " $A/root/data/misc/nbox/refused | sort | uniq -c | sort -rn | head -80
           sudo grep -a "Access denied finding property" $L | grep -o 'property ".*' | sort | uniq -c | sort -rn | head -30
           echo "== processes in a box"
