@@ -220,6 +220,26 @@ def patch_debuggerd(path):
         f.write(s.replace(DEBUGGERD_OLD, DEBUGGERD_NEW))
 
 
+# raise() and abort() signal without libc's own calls. In a box (native_nbox.cpp) the
+# filter refuses that to a process the app forked; its helper does it.
+RAISE_OLD = """  if (result < 0) {
+    errno = -result;
+"""
+RAISE_NEW = """  if (result == -133) return tgkill(pid, tid, sig);  // NBOX_REFUSED
+""" + RAISE_OLD
+
+
+def patch_raise(path):
+    with open(path) as f:
+        s = f.read()
+    if RAISE_NEW in s:
+        return
+    if s.count(RAISE_OLD) != 1 or s.count("#include <unistd.h>\n") != 1:
+        sys.exit("bionic_inline_raise.h: not as expected")
+    with open(path, "w") as f:
+        f.write(s.replace(RAISE_OLD, RAISE_NEW).replace("#include <unistd.h>\n", "#include <signal.h>\n#include <unistd.h>\n"))
+
+
 def main():
     bionic = sys.argv[1]
     here = os.path.dirname(os.path.abspath(__file__))
@@ -231,6 +251,7 @@ def main():
     shutil.copy(os.path.join(here, "..", "nbinder", "nbinder_proto.h"),
                 os.path.join(bionic, "libc", "bionic", "nbinder_proto.h"))
     patch_android_bp(os.path.join(bionic, "libc", "Android.bp"))
+    patch_raise(os.path.join(bionic, "libc", "private", "bionic_inline_raise.h"))
     patch_owner_check(os.path.join(bionic, "libc", "system_properties", "prop_area.cpp"))
     patch_owner_check(os.path.join(os.path.dirname(os.path.abspath(bionic)), "system", "core",
                                    "property_service", "libpropertyinfoparser",

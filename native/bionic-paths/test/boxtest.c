@@ -35,6 +35,7 @@ int getpid(void);
 int fork(void);
 int kill(int, int);
 int raise(int);
+void abort(void);
 int waitpid(int, int*, int);
 int execve(const char*, char* const*, char* const*);
 void* opendir(const char*);
@@ -191,6 +192,9 @@ int main(int argc, char** argv) {
     _exit(1);
   }
   is("a child signals itself", waitpid(kid, &ws, 0) == kid && ws == 10);
+  kid = fork();
+  if (kid == 0) abort();
+  is("a child aborts", waitpid(kid, &ws, 0) == kid && (ws & 127) == 6);
   kid = fork();
   if (kid == 0) for (;;) sleep(100);
   is("ends a child", kill(kid, 9) == 0 && waitpid(kid, &ws, 0) == kid && ws == 9);

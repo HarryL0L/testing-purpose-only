@@ -427,7 +427,8 @@ long nbx_syscall(long number, const long* a) {
     case __NR_inotify_add_watch: return nbx_inotify_add_watch(i(0), s(1), static_cast<uint32_t>(a[2]));
     case __NR_socket: return nbx_socket(i(0), i(1), i(2));
     case __NR_kill: return nbx_kill(i(0), i(1));
-    case __NR_tgkill: return nbx_tgkill(i(0), i(1), i(2));
+    case __NR_tgkill:
+    case __NR_rt_tgsigqueueinfo: return nbx_tgkill(i(0), i(1), i(2));
     default: errno = ENOSYS; return -1;  // (newer calls: programs then use the older)
   }
 }
@@ -1186,7 +1187,7 @@ int shut() {
       NEVER(__NR_move_pages), NEVER(__NR_mq_open), NEVER(__NR_mq_unlink), NEVER(__NR_shmget), NEVER(__NR_shmat),
       NEVER(__NR_msgget), NEVER(__NR_semget),
       ONLY0(__NR_kill, 0, NBOX_REFUSED), ONLY0(__NR_tgkill, 0, NBOX_REFUSED), ONLY0(__NR_rt_sigqueueinfo, 0, EPERM),
-      ONLY0(__NR_rt_tgsigqueueinfo, 0, EPERM), ONLY0(__NR_prlimit64, 0, EPERM),
+      ONLY0(__NR_rt_tgsigqueueinfo, 0, NBOX_REFUSED), ONLY0(__NR_prlimit64, 0, EPERM),
       ONLY0(__NR_process_vm_readv, 0, EPERM),  // (how a stack is read safely: one's own)
       // local sockets by name; a pair may not be of datagrams (those go to any name too)
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 4), ARG0,

@@ -209,6 +209,7 @@ static int app(pid_t other, pid_t mate) {
     return nbx_kill(-k, SIGKILL) == 0 && waitpid(k, &ws, 0) == k && WIFSIGNALED(ws);
   }());
   is("a child signals itself", [] { int ws, k = fork(); if (k == 0) { nbx_kill(getpid(), SIGUSR1); _exit(0); } return waitpid(k, &ws, 0) == k && WIFSIGNALED(ws) && WTERMSIG(ws) == SIGUSR1; }());
+  is("a child signals itself by the bare call", [] { int ws, k = fork(); if (k == 0) { long a[6] = {getpid(), getpid(), SIGUSR1, 0}; nbx_syscall(__NR_rt_tgsigqueueinfo, a); _exit(0); } return waitpid(k, &ws, 0) == k && WIFSIGNALED(ws) && WTERMSIG(ws) == SIGUSR1; }());
   is("another's group", no(nbx_kill(-getpgid(other), 0), ESRCH));
   is("reads its own memory safely", [] { int x = 5, y = 0; struct iovec a = {&y, 4}, b = {&x, 4}; return syscall(__NR_process_vm_readv, getpid(), &a, 1, &b, 1, 0) == 4 && y == 5; }());
   is("a pipe by name, its two ends", [] {
