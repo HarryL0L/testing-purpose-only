@@ -460,6 +460,8 @@ struct Helper {
   size_t root_len;
   char package[kMaxPackages][256];  // more than one: they share the uid
   int packages;                     // 0: a process without an app's rights
+  char context[96];                 // its SELinux context by Android's policy, "": no answers from it
+  char props[16384];                // "\nLABEL\nLABEL...\n": the properties that policy lets it read
   uid_t uid;
   ino_t box;    // the app's end of our socket: what all in the box have at NBOX_FD
   pid_t from;  // who asks: the kernel says so
@@ -545,6 +547,17 @@ bool known_socket(const char* p) {
   return false;
 }
 
+// May it read the properties in `name`, a file of /dev/__properties__ ("u:object_r:LABEL:s0")?
+bool property(const char* name) {
+  if (!H->context[0] || strncmp(name, "u:object_r:", 11) != 0) return true;
+  char want[128];
+  int n = snprintf(want, sizeof(want), "\n%s", name + 11);
+  char* end = n < static_cast<int>(sizeof(want)) - 1 ? strchr(want, ':') : nullptr;
+  if (!end) return false;
+  strcpy(end, "\n");
+  return strstr(H->props, want) != nullptr;
+}
+
 Right image_right(const char* p) {
   static const char* const kRead[] = {
       "/system", "/system_ext", "/product", "/vendor", "/odm", "/apex", "/linkerconfig",
@@ -557,6 +570,7 @@ Right image_right(const char* p) {
     return WRITE;
   if (Right r = shared_right(p)) return r;
   if (Right r = module_right(p)) return r;
+  if (strncmp(p, "/dev/__properties__/", 20) == 0 && !property(p + 20)) return NONE;
   for (const char* k : kRead) if (under(p, k)) return READ;
   return on_the_way(p) || known_socket(p) ? LOOK : NONE;  // (access() on /dev/binder asks for nbinder's)
 }
@@ -736,7 +750,8 @@ int make_socket(Op op, const Place& at, int type, int* fd) {
   if (binder) {
     // who this connection is for: not for the app to say
     nb_hdr h = {NB_ATTEST, sizeof(nb_attest)};
-    nb_attest who = {H->from, H->uid};
+    nb_attest who = {H->from, H->uid, {}};
+    strcpy(who.context, H->context);
     char b[sizeof(h) + sizeof(who)];
     memcpy(b, &h, sizeof(h)), memcpy(b + sizeof(h), &who, sizeof(who));
     if (write_all(s, b, sizeof(b)) != 0) { RAW(close, s); return EACCES; }
@@ -1299,6 +1314,7 @@ int shut() {
 struct Who {
   char package[kMaxPackages][256];
   int n;
+  int sdk;  // the Android version they're made for (the oldest of them)
 };
 
 // The lines of a file under root, each to `each` until that says true. -1: no such
@@ -1336,6 +1352,7 @@ constexpr int kUnknown = -3;
 // its key, or "privapp": Settings, Play services, the launcher...).
 int who_is(uid_t uid, const char* root, Who* who) {
   who->n = 0;
+  who->sdk = INT_MAX;
   uid_t app = uid % 100000;
   bool isolated = app >= 90000;
   if (!isolated && (app < 10000 || app >= 20000)) return 0;
@@ -1358,6 +1375,9 @@ int who_is(uid_t uid, const char* root, Who* who) {
           else if (!*f[0] || f[0][0] == '.' || strchr(f[0], '/') || strlen(f[0]) >= sizeof(who->package[0]) ||
                    who->n == kMaxPackages) more = true;
           else strcpy(who->package[who->n++], f[0]);
+          const char* sdk = strstr(f[4], ":targetSdkVersion=");
+          int v = sdk ? atoi(sdk + 18) : 0;
+          if (v < who->sdk) who->sdk = v;
           return false;
         }) != 0) {
       r = -1;
@@ -1372,6 +1392,45 @@ int who_is(uid_t uid, const char* root, Who* who) {
   }
   RAW(close, dir);
   return r;
+}
+
+// What Android's own policy says of this app (npolicy wrote it down at the start): its
+// context, and the properties it may read. Nothing of it, if that file isn't whole.
+void policy(int root, const Who& who) {
+  char domain[64] = "";
+  int best = -1;
+  size_t n = 1;
+  bool whole = false, fits = true;
+  strcpy(H->props, "\n");
+  lines(root, NBOX_POLICY, [&](char* l) {
+    if (strcmp(l, "end") == 0) return whole = true;
+    char* a = strchr(l, ' ');
+    if (!a) return false;
+    *a++ = '\0';
+    char* b = strchr(a, ' ');
+    if (b) *b++ = '\0';
+    // "isolated DOMAIN" and "sdk N DOMAIN" are first
+    if (!b && who.n == 0 && strcmp(l, "isolated") == 0) {
+      snprintf(domain, sizeof(domain), "%s", a);
+    } else if (b && who.n && strcmp(l, "sdk") == 0) {
+      int v = atoi(a);
+      if (v <= who.sdk && v > best) best = v, snprintf(domain, sizeof(domain), "%s", b);
+    } else if (b && strcmp(a, "read") == 0 && strcmp(l, domain) == 0) {
+      size_t k = strlen(b);
+      if (n + k + 2 > sizeof(H->props)) return fits = false, false;
+      memcpy(H->props + n, b, k);
+      n += k;
+      H->props[n++] = '\n', H->props[n] = '\0';
+    }
+    return false;
+  });
+  if (!whole || !fits || !*domain) return;
+  unsigned app = H->uid % 100000 % 10000, user = H->uid / 100000;
+  if (who.n && who.sdk >= 28)
+    snprintf(H->context, sizeof(H->context), "u:r:%s:s0:c%u,c%u,c%u,c%u", domain, app & 0xff, 256 + (app >> 8),
+             512 + (user & 0xff), 768 + (user >> 8));
+  else
+    snprintf(H->context, sizeof(H->context), "u:r:%s:s0:c%u,c%u", domain, 512 + (user & 0xff), 768 + (user >> 8));
 }
 
 }  // namespace
@@ -1407,6 +1466,7 @@ int nbx_enter(uid_t uid, const char* root) {
     int fd = static_cast<int>(RAW(openat, AT_FDCWD, root, O_PATH | O_DIRECTORY | O_CLOEXEC, 0));
     if (fd < 0 || fd_name(fd, h.root, sizeof(h.root)) != 0) _exit(1);
     h.root_len = strlen(h.root);
+    policy(fd, who);
     help(pair[0]);
   }
   RAW(close, pair[0]);

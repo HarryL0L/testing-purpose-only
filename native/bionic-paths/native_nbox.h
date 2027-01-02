@@ -31,6 +31,7 @@
 #define NBOX_EXCEPT "/data/misc/nbox/except"
 #define NBOX_ISOLATED "(isolated)"
 #define NBOX_PACKAGES "/data/system/packages.list"  // Android's own, of all installed apps
+#define NBOX_POLICY "/data/misc/nbox/policy"  // what Android's SELinux policy lets apps do (npolicy)
 #define NBOX_SAID_NO "/data/misc/nbox/refused"  // what helpers refused: "PACKAGE CALL PATH"
 // A boxed app's log packets reach nlogd as the helper's: this, the app's pid, the packet.
 #define NBOX_LOG_MAGIC "\xfenbx"

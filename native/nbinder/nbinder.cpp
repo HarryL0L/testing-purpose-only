@@ -53,8 +53,9 @@ namespace {
 
 bool g_verbose = false;
 
-// When a process's SELinux context can't be read (no SELinux on the host).
-constexpr char kFallbackSecctx[] = "u:r:untrusted_app:s0";
+// The SELinux context of all but the apps in a box (whose helper says theirs): Android
+// 17's name for what may do anything. Not the phone's, which is an app's for them all.
+constexpr char kFreeSecctx[] = "u:r:su:s0";
 
 // Freeze notifications (newer than some uapi headers; the values are fixed).
 constexpr uint32_t kBcRequestFreezeNotification = _IOW('c', 19, struct binder_handle_cookie);
@@ -239,6 +240,7 @@ struct Conn {
   uid_t uid = 0;
   pid_t pid = 0;
   bool attested = false;  // pid and uid are what an app's helper said (nbox)
+  std::string secctx;     // and its SELinux context
 };
 
 std::map<int, Conn*> g_conns;
@@ -333,21 +335,6 @@ Work* dequeue(WorkList& list) {
     delete w;
   }
   return nullptr;
-}
-
-std::string read_secctx(int pid) {
-  char path[64];
-  snprintf(path, sizeof(path), "/proc/%d/attr/current", pid);
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd == -1) return "";
-  char buf[256];
-  ssize_t n = read(fd, buf, sizeof(buf) - 1);
-  close(fd);
-  if (n <= 0) return "";
-  buf[n] = '\0';
-  std::string s(buf);
-  while (!s.empty() && (s.back() == '\n' || s.back() == '\0')) s.pop_back();
-  return s;
 }
 
 // ------------------------------------------------------------ nodes and refs
@@ -892,7 +879,7 @@ void do_transaction(Thread* th, const struct binder_transaction_data& tr, const 
   std::string secctx;
   if (target_node && target_node->txn_security_ctx) {
     // As the driver, always give one: servicemanager aborts without it.
-    secctx = proc->secctx.empty() ? kFallbackSecctx : proc->secctx;
+    secctx = proc->secctx;
     secctx.push_back('\0');
   }
   bool async = !reply && (tr.flags & TF_ONE_WAY);
@@ -1509,6 +1496,8 @@ void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
       memcpy(&who, p, sizeof(who));
       c->pid = who.pid;
       c->uid = who.euid;
+      who.context[sizeof(who.context) - 1] = '\0';
+      c->secctx = who.context;
       c->attested = true;
       return;
     }
@@ -1522,6 +1511,11 @@ void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
       nb_hello_proc hello;
       memcpy(&hello, p, sizeof(hello));
       hello.device[sizeof(hello.device) - 1] = '\0';
+      if (c->attested && strcmp(hello.device, "vndbinder") == 0) {  // not for apps (the same policy)
+        rep.error = EACCES;
+        reply(c, &rep, sizeof(rep));
+        return;
+      }
       Proc* proc = new Proc;
       proc->todo.owner = proc;
       proc->id = g_next_id++;
@@ -1530,7 +1524,7 @@ void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
       // driver reports the caller's euid.
       proc->uid = c->attested ? c->uid : hello.euid;
       proc->device = hello.device;
-      proc->secctx = read_secctx(proc->pid);
+      proc->secctx = c->secctx.empty() ? kFreeSecctx : c->secctx;
       proc->main = c;
       g_procs[proc->id] = proc;
       c->type = C_MAIN;
@@ -1626,6 +1620,10 @@ void handle_message(Conn* c, uint32_t type, const uint8_t* p, size_t len) {
         }
         case BINDER_SET_CONTEXT_MGR:
         case BINDER_SET_CONTEXT_MGR_EXT: {
+          if (proc->secctx != kFreeSecctx) {
+            reply_status(c, EPERM);
+            return;
+          }
           if (g_ctx_mgr.count(proc->device)) {
             reply_status(c, EBUSY);
             return;

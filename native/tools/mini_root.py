@@ -53,7 +53,11 @@ nbinder -v 2> /data/local/tmp/nbinder.log || { cat /data/local/tmp/nbinder.log; 
     > /data/local/tmp/bpfloader.log 2>&1
 # netbpfload says so when it's done; services wait for it either way.
 [ "$(getprop bpf.progs_loaded)" = 1 ] || setprop bpf.progs_loaded 1
-servicemanager > /data/local/tmp/servicemanager.log 2>&1 &
+# What Android's own SELinux policy lets apps do, and servicemanager going by it (npolicy/)
+mkdir -p /data/misc/nbox; rm -f /data/misc/nbox/policy
+[ -x /system/bin/npolicy ] && npolicy "" /data/misc/nbox/policy
+p=; [ -f /system/lib64/libnpolicy.so ] && p="env LD_PRELOAD=/system/lib64/libnpolicy.so${LD_PRELOAD:+:$LD_PRELOAD}"
+$p servicemanager > /data/local/tmp/servicemanager.log 2>&1 &
 i=0
 while [ "$(getprop servicemanager.ready)" != true ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 r=$(getprop servicemanager.ready)

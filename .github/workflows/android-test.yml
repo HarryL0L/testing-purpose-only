@@ -5,7 +5,7 @@ name: android test (all of Android 17 with its apps locked in, arm64)
 # alive, and on the screen?
 on:
   push:
-    paths: [".github/workflows/android-test.yml", "native/bionic-paths/test/selshim.c"]
+    paths: [".github/workflows/android-test.yml", "native/bionic-paths/test/selshim.c", "native/npolicy/**"]
   workflow_dispatch:
 
 jobs:
@@ -41,7 +41,7 @@ jobs:
           R=$A/root
           for f in nbinder nprops nlogd; do sudo cp b/$f $R/system/bin/$f; done
           # what the app keeps newer than the mini root's
-          for f in nalloc:vendor/bin ncomposer:system/bin nsensors:system/bin mapper.native.so:vendor/lib64/hw napexd.jar:system/framework; do sudo cp $N/${f%:*} $R/${f#*:}/; done
+          for f in nalloc:vendor/bin ncomposer:system/bin nsensors:system/bin mapper.native.so:vendor/lib64/hw napexd.jar:system/framework npolicy:system/bin libnpolicy.so:system/lib64; do sudo cp $N/${f%:*} $R/${f#*:}/; done
           for n in NBOOT NZYGOTE; do (cd native/tools; python3 -c "import mini_root,sys; sys.stdout.write(mini_root.$n)") > n.sh; f=$(echo $n | tr A-Z a-z); sudo cp n.sh $R/system/bin/$f; done
           # (the stand-in below isn't for the vendor's programs)
           sudo sed -i 's#^/vendor/bin/nalloc#LD_PRELOAD= &#' $R/system/bin/nzygote; sudo chmod 755 $R/system/bin/n* $R/vendor/bin/nalloc
@@ -89,6 +89,27 @@ jobs:
           ./r.sh /system/bin/am start -n com.android.htmlviewer/.HTMLViewerActivity -d file:///sdcard/Download/t.html -t text/html > /dev/null
           try webpage com.android.htmlviewer
           try webpage-process com.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+          # what Android's own policy lets them have: the same questions by uid 10264's shell
+          # (not in a box) and by an app's. Its answers are on servicemanager's side.
+          P=$A/root/data/misc/nbox/policy; sudo wc -l $P
+          says() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "WRONG $1: $2, not $3"; bad=$((bad+1)); fi; }
+          says "all of the policy's answers" "$(sudo tail -1 $P)" end
+          says "servicemanager goes by them" "$(sudo grep -ac "npolicy: apps in a box get" $L)" 1
+          u=$(sudo grep "^com.android.deskclock " $A/root/data/system/packages.list | cut -d' ' -f2)
+          cat > ask.sh <<X
+          for s in activity installd; do echo "\$s \$(/system/bin/service check \$s)"; done
+          echo "serial [\$(getprop ro.serialno)] release [\$(getprop ro.build.version.release)]"
+          X
+          sudo cp ask.sh $A/root/data/local/tmp/; sudo chmod a+r $A/root/data/local/tmp/ask.sh
+          asks() { sudo setpriv --reuid=10264 --regid=10264 --clear-groups timeout 60 $A/run.sh /system/xbin/su $1 sh -c "$(cat ask.sh)" 2>&1; }
+          echo "-- not in a box"; asks 2000 | tee a1; echo "-- as the clock ($u)"; asks $u | tee a2
+          says "installd for what isn't in a box" "$(grep -c '^installd.*: found' a1)" 1
+          says "activity for an app" "$(grep -c '^activity.*: found' a2)" 1
+          says "installd for an app" "$(grep -c '^installd.*: not found' a2)" 1
+          says "the release for an app" "$(grep -c 'release \[17\]' a2)" 1
+          says "the serial number for an app" "$(grep -c 'serial \[\]' a2)" 1
+          echo "== refused by Android's policy"; sudo grep -a " service " $A/root/data/misc/nbox/refused | sort | uniq -c | sort -rn | head -80
+          sudo grep -a "Access denied finding property" $L | grep -o 'property ".*' | sort | uniq -c | sort -rn | head -30
           echo "== processes in a box"
           for p in /proc/[0-9]*; do
             sudo grep -q "^Seccomp:.*2" $p/status 2>/dev/null && echo "$(basename $p) $(sudo cat $p/comm)"

@@ -116,6 +116,14 @@ public final class RuntimeService extends Service {
             + "  [ -x \"$hal\" ] && $k \"$hal\" </dev/null";
     private static final String GUARD = "g=" + NGUARD.substring(4)
             + "; [ -f $g ] && g=\"env LD_PRELOAD=$g${LD_PRELOAD:+:$LD_PRELOAD}\" || g=\n$g ";
+    // nboot: what Android's own SELinux policy lets apps do, and servicemanager going by it
+    private static final String SERVICES = "\nservicemanager > ";
+    private static final String NPOLICY =
+            "\n# What Android's own SELinux policy lets apps do, and servicemanager going by it (npolicy/)\n"
+            + "mkdir -p /data/misc/nbox; rm -f /data/misc/nbox/policy\n"
+            + "[ -x /system/bin/npolicy ] && npolicy \"\" /data/misc/nbox/policy\n"
+            + "p=; [ -f /system/lib64/libnpolicy.so ] && p=\"env LD_PRELOAD=/system/lib64/libnpolicy.so${LD_PRELOAD:+:$LD_PRELOAD}\"\n"
+            + "$p servicemanager > ";
     private static final String GATEKEEPER = "gatekeeperd /data/misc/gatekeeper </dev/null";
     private static final String PANVK = "root/apex/com.google.cf.vulkan/lib64/hw/vulkan.panvk.so";
 
@@ -133,6 +141,9 @@ public final class RuntimeService extends Service {
             {"nprops", "root/system/bin/nprops"},
             // the log (it has the sandboxed apps' own process numbers)
             {"nlogd", "root/system/bin/nlogd"},
+            // what Android's own SELinux policy lets apps in a sandbox do (native/npolicy)
+            {"npolicy", "root/system/bin/npolicy"},
+            {"libnpolicy.so", "root/system/lib64/libnpolicy.so"},
             // our bionic (one build: libc, libdl, libm and the linker together)
             {"libc.so", "root/apex/com.android.runtime/lib64/bionic/libc.so"},
             {"libdl.so", "root/apex/com.android.runtime/lib64/bionic/libdl.so"},
@@ -663,6 +674,17 @@ public final class RuntimeService extends Service {
         }
     }
 
+    private static void patchNboot(String dir) {
+        java.io.File f = new java.io.File(dir, "root/system/bin/nboot");
+        try {
+            String s = new String(java.nio.file.Files.readAllBytes(f.toPath()));
+            String t = s.replace(SERVICES, NPOLICY);
+            if (!t.equals(s)) java.nio.file.Files.write(f.toPath(), t.getBytes());
+        } catch (java.io.IOException e) {
+            android.util.Log.e("a17", "can't update nboot", e);
+        }
+    }
+
     /** Test apps of the image that are of no use here (PackageManager forgets them at boot). */
     private static void removeTestApps(String dir) {
         for (String f : new String[] {
@@ -756,6 +778,7 @@ public final class RuntimeService extends Service {
         new java.io.File(dir, "root/product/media/bootanimation.zip").delete();
         LogSaver.trim(LogTail.file(this));
         removeTestApps(dir);
+        patchNboot(dir);
         PhoneSensors.install(this, dir, patchNzygote(dir));
         SettingsPatch.apply(dir);
         linkSharedStorage(dir);

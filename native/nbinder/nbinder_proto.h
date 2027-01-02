@@ -43,6 +43,7 @@ struct nb_hello_proc {
 struct nb_attest {
   int32_t pid;
   uint32_t euid;
+  char context[96];  // the SELinux context Android's policy has for it; "": not known
 };
 
 struct nb_hello_thread {

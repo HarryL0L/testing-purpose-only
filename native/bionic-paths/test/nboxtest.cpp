@@ -125,6 +125,8 @@ static int app(pid_t other, pid_t mate) {
   is("system file", get(op("/system/lib/x.so")) == "lib");
   is("system file by a link", get(op("/etc/h")) == "etc");
   is("its new context's check", [] { int a = op("/sys/fs/selinux/context", O_RDWR); bool r = a >= 0 && write(a, "u:r", 4) == 4; nbx_close(a); return r && get(op("/sys/fs/selinux/context")) == "old" && no(op("/sys/fs/selinux/enforce", O_RDWR), EACCES); }());
+  is("a property its policy lets it read", get(op("/dev/__properties__/u:object_r:ok_prop:s0")) == "ok" && get(op("/dev/__properties__/u:object_r:last_prop:s0")) == "last" && get(op("/dev/__properties__/property_info")) == "info");
+  is("and others", no(op("/dev/__properties__/u:object_r:serialno_prop:s0"), EACCES) && no(op("/dev/__properties__/u:object_r:ok_pro:s0"), EACCES) && no(op("/dev/__properties__/u:object_r:k_prop:s0"), EACCES) && no(op("/dev/__properties__/u:object_r:new_prop:s0"), EACCES) && no(nbx_faccessat(AT_FDCWD, P("/dev/__properties__/u:object_r:serialno_prop:s0"), R_OK), EACCES));
   is("system file, to write", no(op("/system/lib/x.so", O_RDWR), EACCES));
   is("system, O_CREAT alone", no(op("/system/lib/made", O_CREAT | O_RDONLY), EACCES));
   is("system, O_TRUNC alone", no(op("/system/lib/x.so", O_RDONLY | O_TRUNC), EACCES));
@@ -195,7 +197,7 @@ static int app(pid_t other, pid_t mate) {
   auto con = [&](const std::string& p, int type = SOCK_STREAM) { struct sockaddr_un a = un(p); int s = nbx_socket(AF_UNIX, type | SOCK_CLOEXEC, 0); if (nbx_connect(s, reinterpret_cast<struct sockaddr*>(&a), sizeof(a)) == 0) return s; int e = errno; nbx_close(s); errno = e; return -1; };
   int b = con("/dev/socket/nbinder");
   char buf[100] = {};
-  is("nbinder gets who it is first", b >= 0 && write(b, "hi", 2) == 2 && read(b, buf, 100) > 0 && atoi(buf) == getpid() && strstr(buf, " 10123 hi"));
+  is("nbinder gets who it is first", b >= 0 && write(b, "hi", 2) == 2 && read(b, buf, 100) > 0 && atoi(buf) == getpid() && strstr(buf, " 10123 u:r:app_29:s0:c123,c256,c512,c768 hi"));
   is("nbinder is there", nbx_faccessat(AT_FDCWD, P("/dev/socket/nbinder"), R_OK | W_OK) == 0 && no(op("/dev/socket/nbinder", O_RDWR), EACCES) && no(nbx_unlinkat(AT_FDCWD, P("/dev/socket/nbinder"), 0), EACCES));
   is("zygote's socket", no(con("/dev/socket/zygote"), EACCES));
   is("property service", no(con("/dev/socket/property_service"), EACCES));
@@ -298,7 +300,7 @@ int main() {
   char t[] = "/tmp/nboxtest.XXXXXX";
   std::string base = mkdtemp(t);
   R = base + "/root";
-  for (const char* d : {"", "/data", "/data/data", "/data/data/a.one", "/data/data/a.two", "/data/data/a.one.more", "/data/data/a.on", "/data/user", "/data/misc", "/data/misc/nbox", "/data/system", "/sys", "/sys/fs", "/sys/fs/selinux", "/system", "/system/lib", "/system/etc", "/dev", "/dev/socket", "/data/data/a.shared", "/data/data/a.priv", "/storage", "/storage/emulated", "/storage/emulated/0", "/storage/emulated/10", "/storage/emulated/0/Download", "/storage/emulated/0/Android", "/storage/emulated/0/Android/data", "/storage/emulated/0/Android/data/a.two", "/data/user_de", "/data/user_de/0", "/data/user_de/0/com.google.android.gms", "/data/user_de/0/com.google.android.gms/app_chimera"}) mkdir(P(d), 0700);
+  for (const char* d : {"", "/data", "/data/data", "/data/data/a.one", "/data/data/a.two", "/data/data/a.one.more", "/data/data/a.on", "/data/user", "/data/misc", "/data/misc/nbox", "/data/system", "/sys", "/sys/fs", "/sys/fs/selinux", "/system", "/system/lib", "/system/etc", "/dev", "/dev/socket", "/dev/__properties__", "/data/data/a.shared", "/data/data/a.priv", "/storage", "/storage/emulated", "/storage/emulated/0", "/storage/emulated/10", "/storage/emulated/0/Download", "/storage/emulated/0/Android", "/storage/emulated/0/Android/data", "/storage/emulated/0/Android/data/a.two", "/data/user_de", "/data/user_de/0", "/data/user_de/0/com.google.android.gms", "/data/user_de/0/com.google.android.gms/app_chimera"}) mkdir(P(d), 0700);
   put("/data/data/a.one/f", "one"), put("/data/data/a.two/f", "two"), put("/data/data/a.one.more/f", "x"), put("/data/data/a.on/f", "x");
   put("/data/system/secret", "s"), put("/system/lib/x.so", "lib"), put("/sys/fs/selinux/context", "old"), put("/sys/fs/selinux/enforce", "0"), put("/system/etc/h", "etc"), put("/../outside", "o");
   put("/data/data/a.shared/f", "sh"), put("/storage/emulated/0/Download/f", "dl"), put("/storage/emulated/10/f", "x"), put("/storage/emulated/0/Android/data/a.two/f", "x");
@@ -313,6 +315,10 @@ int main() {
       "a.out 10127 0 /data/user/0/a.out default:targetSdkVersion=30 none 0 1 1 @null\n"
       "a.last 10128 0 /data/user/0/a.last default:targetSdkVersion=30 none 0 1 1 @null\n").c_str());
   put("/data/misc/nbox/except", "a.out\na.las\n");
+  for (const char* n : {"ok", "last", "serialno", "ok_pro", "k", "new"}) put(std::string("/dev/__properties__/u:object_r:") + n + (strcmp(n, "ok_pro") ? "_prop:s0" : ":s0"), n);
+  put("/dev/__properties__/property_info", "info");
+  const char* rules = "isolated isolated_app\nsdk 34 app_new\nsdk 29 app_29\nsdk 0 app_old\napp_new find a_service\napp_29 read ok_prop\napp_new read new_prop\nisolated_app read new_prop\napp_29 read last_prop\n";
+  put("/data/misc/nbox/policy", rules);
   auto enters = [](uid_t u) { int st, p = fork(); if (p == 0) _exit(nbx_enter(u, R.c_str()) + 1); waitpid(p, &st, 0); return WEXITSTATUS(st) - 1; };
   is("switched off: nobody", enters(10123) == 0 && enters(99001) == 0);
   put("/data/misc/nbox/on", "");
@@ -339,6 +345,13 @@ int main() {
     waitpid(p, &st, 0);
     is("a web page's process: the system's files only", WEXITSTATUS(st) == 7);
   }
+  {
+    // without all of the answers nothing is refused for them
+    auto reads = [](uid_t u) { int st, p = fork(); if (p == 0) _exit(nbx_enter(u, R.c_str()) != 1 ? 9 : (get(op("/dev/__properties__/u:object_r:serialno_prop:s0")) == "serialno") + 2 * (get(op("/dev/__properties__/u:object_r:new_prop:s0")) == "new")); waitpid(p, &st, 0); return WEXITSTATUS(st); };
+    is("answers cut short aren't used", reads(99001) == 3 && reads(10123) == 3);
+    put("/data/misc/nbox/policy", (std::string(rules) + "end\n").c_str());
+    is("whole ones are", reads(99001) == 2 && reads(10123) == 0);
+  }
   put("/data/misc/nbox/except", "a.out\n(isolated)\n");
   is("web pages' processes as an exception", enters(99001) == 0 && enters(10123) == 1);
   {
@@ -362,7 +375,7 @@ int main() {
     struct { nb_hdr h; nb_attest a; } m;
     char b[100] = {}, o[200];
     if (recv(c, &m, sizeof(m), MSG_WAITALL) != sizeof(m) || m.h.type != NB_ATTEST || read(c, b, 99) < 0) _exit(1);
-    int n = snprintf(o, sizeof(o), "%d %u %s", m.a.pid, m.a.euid, b);
+    int n = snprintf(o, sizeof(o), "%d %u %s %s", m.a.pid, m.a.euid, m.a.context, b);
     if (write(c, o, n) < 0) _exit(1);
     for (;;) pause();
   }
