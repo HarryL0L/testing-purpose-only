@@ -300,6 +300,16 @@ public final class RuntimeService extends Service {
         java.io.File media = new java.io.File(dir, "root/data/media/0");
         java.io.File user = new java.io.File(dir, "root/storage/emulated/0");
         java.nio.file.Path mp = media.toPath(), up = user.toPath();
+        // and where /sdcard leads (on a phone, a mount of vold's)
+        java.nio.file.Path card = new java.io.File(dir, "root/storage/self/primary").toPath();
+        try {
+            if (!java.nio.file.Files.exists(card, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                java.nio.file.Files.createDirectories(card.getParent());
+                java.nio.file.Files.createSymbolicLink(card, java.nio.file.Paths.get("../emulated/0"));
+            }
+        } catch (Exception e) {
+            android.util.Log.e("a17", "/sdcard", e);
+        }
         try {
             if (java.nio.file.Files.isSymbolicLink(mp)) return;  // done already
             if (java.nio.file.Files.isSymbolicLink(up)) {

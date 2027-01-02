@@ -587,3 +587,4 @@ shared storage, whatever their permissions. ptrace is refused, so no proot in th
 native crash dumps. What was refused is in the saved log. ANGLE uses
 multisampled_render_to_single_sampled again: PanVK has it right since pkg21. The log
 says which version of this app it is from.
+/sdcard led nowhere (nothing made /storage/self/primary, which vold mounts on a phone).
