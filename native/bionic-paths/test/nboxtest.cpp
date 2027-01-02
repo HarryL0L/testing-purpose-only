@@ -2,6 +2,7 @@
 //   g++ -std=c++20 -DNBOX_HOST_TEST -I../../nbinder -I.. nboxtest.cpp ../native_nbox.cpp && ./a.out
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -52,6 +53,8 @@ static void* many(void*) {
 }
 
 // (native_root.cpp's)
+static int hop(const char* p, int f) { return nbx_openat(AT_FDCWD, p, f, 0); }
+static char g_tty[64];  // one made outside the box
 static pid_t g_mate;  // the same app in a box of its own, or so its record says
 bool nr_recorded_uid(pid_t pid, uid_t* uid) { *uid = 10123; return pid == g_mate; }
 
@@ -210,6 +213,23 @@ static int app(pid_t other, pid_t mate) {
   }());
   is("a child signals itself", [] { int ws, k = fork(); if (k == 0) { nbx_kill(getpid(), SIGUSR1); _exit(0); } return waitpid(k, &ws, 0) == k && WIFSIGNALED(ws) && WTERMSIG(ws) == SIGUSR1; }());
   is("a child signals itself by the bare call", [] { int ws, k = fork(); if (k == 0) { long a[6] = {getpid(), getpid(), SIGUSR1, 0}; nbx_syscall(__NR_rt_tgsigqueueinfo, a); _exit(0); } return waitpid(k, &ws, 0) == k && WIFSIGNALED(ws) && WTERMSIG(ws) == SIGUSR1; }());
+  is("a terminal is its session's", [] {
+    int m = hop("/dev/ptmx", O_RDWR | O_NOCTTY), ws, no_lock = 0;
+    char* s = m < 0 ? nullptr : ptsname(m);
+    if (!s || ioctl(m, TIOCSPTLCK, &no_lock)) return false;
+    int k = fork();
+    if (k == 0) {
+      if (hop("/dev/tty", O_RDWR) >= 0 || errno != ENXIO) _exit(1);
+      setsid();
+      int t = hop(s, O_RDWR), own;
+      if (t < 0 || tcsetpgrp(t, getpid())) _exit(2);
+      own = hop("/dev/tty", O_RDWR);
+      _exit(own >= 0 && tcgetpgrp(own) == getpid() ? 7 : 3);
+    }
+    waitpid(k, &ws, 0);
+    return WEXITSTATUS(ws) == 7;
+  }());
+  is("not another's terminal", g_tty[0] && no(hop(g_tty, O_RDWR), EACCES));
   is("another's group", no(nbx_kill(-getpgid(other), 0), ESRCH));
   is("reads its own memory safely", [] { int x = 5, y = 0; struct iovec a = {&y, 4}, b = {&x, 4}; return syscall(__NR_process_vm_readv, getpid(), &a, 1, &b, 1, 0) == 4 && y == 5; }());
   is("a pipe by name, its two ends", [] {
@@ -325,6 +345,10 @@ int main() {
     int n = snprintf(o, sizeof(o), "%d %u %s", m.a.pid, m.a.euid, b);
     if (write(c, o, n) < 0) _exit(1);
     for (;;) pause();
+  }
+  {
+    int m = open("/dev/ptmx", O_RDWR | O_NOCTTY), no_lock = 0;
+    if (m >= 0 && !ioctl(m, TIOCSPTLCK, &no_lock)) snprintf(g_tty, sizeof(g_tty), "%s", ptsname(m));
   }
   g_mate = fork();
   if (g_mate == 0) { setpgid(0, 0); prctl(PR_SET_PDEATHSIG, SIGKILL); for (;;) pause(); }

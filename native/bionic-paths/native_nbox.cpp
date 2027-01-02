@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -225,6 +226,12 @@ int nbx_openat(int dir, const char* path, int flags, int mode) {
   c.q.op = OPEN, c.p1 = path, c.dir1 = dir, c.fd = &fd, c.q.a[0] = flags, c.q.a[1] = mode;
   if (ask(c) == -1) return -1;
   if (!(flags & O_CLOEXEC)) fcntl(fd, F_SETFD, 0);
+  // the first terminal a session's leader opens is the session's (the helper did the open)
+  if (!(flags & (O_NOCTTY | O_PATH)) && path && strncmp(path, "/dev/pts/", 9) == 0 && RAW(getsid, 0) == RAW(getpid)) {
+    int e = errno;
+    RAW(ioctl, fd, TIOCSCTTY, 0);
+    errno = e;
+  }
   return fd;
 }
 int nbx_faccessat(int dir, const char* path, int mode) {
@@ -767,6 +774,48 @@ long signal_ours(pid_t pid, int sig, pid_t tid) {
   return sent ? 0 : (errno = ESRCH, -1);
 }
 
+// The terminals made in this box, each held by name only: once it's gone it has no links,
+// and another app's may have its number.
+int g_ttys[32], g_ttys_n;
+bool our_terminal(const char* path) {
+  struct stat want, st;
+  if (RAW(newfstatat, AT_FDCWD, path, &want, 0) != 0) return true;  // (then the open fails)
+  for (int i = 0; i < g_ttys_n; i++)
+    if (RAW(fstat, g_ttys[i], &st) == 0 && st.st_nlink && st.st_ino == want.st_ino && st.st_dev == want.st_dev) return true;
+  return false;
+}
+void made_terminal(int master) {
+  unsigned n;
+  char p[32];
+  if (RAW(ioctl, master, TIOCGPTN, &n) != 0) return;
+  snprintf(p, sizeof(p), "/dev/pts/%u", n);
+  int fd = static_cast<int>(RAW(openat, AT_FDCWD, p, O_PATH | O_CLOEXEC, 0)), i = 0;
+  if (fd < 0) return;
+  struct stat st;
+  while (i < g_ttys_n && RAW(fstat, g_ttys[i], &st) == 0 && st.st_nlink) i++;
+  if (i == 32) i = 0;
+  if (i < g_ttys_n) RAW(close, g_ttys[i]); else g_ttys_n++;
+  g_ttys[i] = fd;
+}
+
+// The name of the terminal that the asker's session has
+bool terminal(char* out, size_t n) {
+  char p[48], b[512];
+  snprintf(p, sizeof(p), "/proc/%d/stat", H->from);
+  int fd = static_cast<int>(RAW(openat, AT_FDCWD, p, O_RDONLY | O_CLOEXEC, 0));
+  if (fd < 0) return false;
+  long k = RAW(read, fd, b, sizeof(b) - 1);
+  RAW(close, fd);
+  b[k > 0 ? k : 0] = '\0';
+  const char* c = strrchr(b, ')');  // (a name may have spaces) state ppid group session tty
+  int dev;
+  if (!c || sscanf(c + 1, " %*c %*d %*d %*d %d", &dev) != 1 || !dev) return false;
+  unsigned major = (static_cast<unsigned>(dev) >> 8) & 0xfff, minor = (dev & 0xff) | ((static_cast<unsigned>(dev) >> 12) & 0xfff00);
+  if (major < 136 || major > 143) return false;
+  snprintf(out, n, "/dev/pts/%u", (major - 136) * 256 + minor);
+  return true;
+}
+
 // A socket by an abstract name. Anyone may have taken a name, so whose it is counts.
 int make_abstract(Op op, const char* name, size_t n, int type, int* fd) {
   struct sockaddr_un a = {};
@@ -863,6 +912,12 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
     default: break;
   }
   Place at;
+  char tty[32];
+  if (q.op == OPEN && p1 && strcmp(p1, "/dev/tty") == 0) {  // the asker's, not ours
+    if (!terminal(tty, sizeof(tty))) return errno = ENXIO, -1;
+    p1 = tty;
+  }
+  if (q.op == OPEN) flags |= O_NOCTTY;
   int e = find(&at, 0, dir1, p1, follow);
   if (e) return errno = e, -1;
 #define NEED(right) do { if ((e = allow(at, right)) != 0) return errno = e, -1; } while (0)
@@ -878,6 +933,8 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
       writes = writes || (flags & O_TMPFILE) == O_TMPFILE;
 #endif
       NEED((flags & O_PATH) ? LOOK : writes ? WRITE : READ);
+      if (strncmp(at.canon, "/dev/pts/", 9) == 0 && at.canon[9] >= '0' && at.canon[9] <= '9' && !our_terminal(at.canon))
+        return errno = EACCES, -1;
       long r;
       struct stat st;
       if (!(flags & (O_PATH | O_NONBLOCK)) && at.name[0] &&
@@ -889,6 +946,7 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
         r = RAW(openat, at.parent, ".", flags | O_CLOEXEC, static_cast<int>(q.a[1]));
       }
       if (r < 0) return -1;
+      if (strcmp(at.canon, "/dev/ptmx") == 0 || strcmp(at.canon, "/dev/pts/ptmx") == 0) made_terminal(static_cast<int>(r));
       *fd = static_cast<int>(r);
       return 0;
     }
