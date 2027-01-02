@@ -588,3 +588,10 @@ native crash dumps. What was refused is in the saved log. ANGLE uses
 multisampled_render_to_single_sampled again: PanVK has it right since pkg21. The log
 says which version of this app it is from.
 /sdcard led nowhere (nothing made /storage/self/primary, which vold mounts on a phone).
+
+v1.6.1: with the switch on, no app started on the phone in v1.6. Zygote has an app's new
+SELinux context checked by writing it to /sys/fs/selinux/context after setresuid(), and
+the box refused that; the test machine's stand-in for libselinux had skipped the call.
+And web pages' processes would have ended: Chromium opens /proc, then self/fd in it.
+.github/workflows/android-test.yml now starts all of Android 17 on a real arm64 kernel with
+the switch on and opens apps.
