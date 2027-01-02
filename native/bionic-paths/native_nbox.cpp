@@ -1013,6 +1013,7 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
 // For the saved log: each thing refused once, the first of them. (An app that breaks in
 // the box mostly does so for one of these.)
 void said_no(const char* call, const char* what) {
+  if (strncmp(what, H->root, H->root_len) == 0) what += H->root_len;
   static uint32_t seen[48];
   static int n;
   uint32_t h = 5381;
@@ -1089,7 +1090,7 @@ bool one(int sock) {
     if (a.err == NBOX_REFUSED) a.err = EIO;
     if (a.err == EACCES && p1)
       said_no(q.op == OPEN ? (q.a[0] & O_ACCMODE) ? "write" : "open" : q.op == CONNECT ? "connect" : "use",
-              H->canon[0][0] ? H->canon[0] : p1);
+              *p1 == '/' || !H->canon[0][0] ? p1 : H->canon[0]);
     struct iovec w[2] = {{&a, sizeof(a)}, {H->out, a.len}};
     struct msghdr r = {};
     r.msg_iov = w, r.msg_iovlen = 2;
