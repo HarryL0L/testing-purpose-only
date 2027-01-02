@@ -52,7 +52,7 @@ jobs:
           sudo mkdir -p $R/data/misc/nbox; sudo touch $R/data/misc/nbox/on
           sudo mkdir -p $R/storage/self $R/storage/emulated/0/Download; sudo ln -sfn ../emulated/0 $R/storage/self/primary
           echo '<h1>Hello box</h1>' | sudo tee $R/storage/emulated/0/Download/t.html > /dev/null
-          sudo chown -hR 10264:10264 $A
+          sudo find $A ! -uid 10264 -exec chown -h 10264:10264 {} +  # (not all: chown takes set-uid bits away)
           # the boot image again, where it can tell why not
           cat > odr.sh <<'X'
           nlogd >/dev/null 2>&1 & nprops >/dev/null 2>&1 & sleep 1
