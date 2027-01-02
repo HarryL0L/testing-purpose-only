@@ -123,6 +123,7 @@ static int app(pid_t other, pid_t mate) {
   // the system's
   is("system file", get(op("/system/lib/x.so")) == "lib");
   is("system file by a link", get(op("/etc/h")) == "etc");
+  is("its new context's check", [] { int a = op("/sys/fs/selinux/context", O_RDWR); bool r = a >= 0 && write(a, "u:r", 4) == 4; nbx_close(a); return r && get(op("/sys/fs/selinux/context")) == "old" && no(op("/sys/fs/selinux/enforce", O_RDWR), EACCES); }());
   is("system file, to write", no(op("/system/lib/x.so", O_RDWR), EACCES));
   is("system, O_CREAT alone", no(op("/system/lib/made", O_CREAT | O_RDONLY), EACCES));
   is("system, O_TRUNC alone", no(op("/system/lib/x.so", O_RDONLY | O_TRUNC), EACCES));
@@ -278,9 +279,9 @@ int main() {
   char t[] = "/tmp/nboxtest.XXXXXX";
   std::string base = mkdtemp(t);
   R = base + "/root";
-  for (const char* d : {"", "/data", "/data/data", "/data/data/a.one", "/data/data/a.two", "/data/data/a.one.more", "/data/data/a.on", "/data/user", "/data/misc", "/data/misc/nbox", "/data/system", "/system", "/system/lib", "/system/etc", "/dev", "/dev/socket", "/data/data/a.shared", "/data/data/a.priv", "/storage", "/storage/emulated", "/storage/emulated/0", "/storage/emulated/10", "/storage/emulated/0/Download", "/storage/emulated/0/Android", "/storage/emulated/0/Android/data", "/storage/emulated/0/Android/data/a.two", "/data/user_de", "/data/user_de/0", "/data/user_de/0/com.google.android.gms", "/data/user_de/0/com.google.android.gms/app_chimera"}) mkdir(P(d), 0700);
+  for (const char* d : {"", "/data", "/data/data", "/data/data/a.one", "/data/data/a.two", "/data/data/a.one.more", "/data/data/a.on", "/data/user", "/data/misc", "/data/misc/nbox", "/data/system", "/sys", "/sys/fs", "/sys/fs/selinux", "/system", "/system/lib", "/system/etc", "/dev", "/dev/socket", "/data/data/a.shared", "/data/data/a.priv", "/storage", "/storage/emulated", "/storage/emulated/0", "/storage/emulated/10", "/storage/emulated/0/Download", "/storage/emulated/0/Android", "/storage/emulated/0/Android/data", "/storage/emulated/0/Android/data/a.two", "/data/user_de", "/data/user_de/0", "/data/user_de/0/com.google.android.gms", "/data/user_de/0/com.google.android.gms/app_chimera"}) mkdir(P(d), 0700);
   put("/data/data/a.one/f", "one"), put("/data/data/a.two/f", "two"), put("/data/data/a.one.more/f", "x"), put("/data/data/a.on/f", "x");
-  put("/data/system/secret", "s"), put("/system/lib/x.so", "lib"), put("/system/etc/h", "etc"), put("/../outside", "o");
+  put("/data/system/secret", "s"), put("/system/lib/x.so", "lib"), put("/sys/fs/selinux/context", "old"), put("/sys/fs/selinux/enforce", "0"), put("/system/etc/h", "etc"), put("/../outside", "o");
   put("/data/data/a.shared/f", "sh"), put("/storage/emulated/0/Download/f", "dl"), put("/storage/emulated/10/f", "x"), put("/storage/emulated/0/Android/data/a.two/f", "x");
   put("/data/user_de/0/com.google.android.gms/app_chimera/m", "mod"), put("/data/user_de/0/com.google.android.gms/f", "x");
   put("/data/system/packages.list", ("a.long 10001 0 /data/user/0/a.long default:targetSdkVersion=30 " + std::string(9000, '1') + " 0\n"
@@ -314,7 +315,7 @@ int main() {
     if (p == 0) {
       struct stat s;
       if (nbx_enter(99001, R.c_str()) != 1 || nbx_enter(99002, R.c_str()) != 1) _exit(1);
-      _exit(get(op("/system/lib/x.so")) == "lib" && no(op("/data/data/a.one/f"), EACCES) && no(op("/storage/emulated/0/Download/f"), EACCES) && nbx_fstatat64(AT_FDCWD, P("/data/data"), &s, 0) == 0 ? 7 : 2);
+      _exit(get(op("/system/lib/x.so")) == "lib" && op("/sys/fs/selinux/context", O_RDWR) >= 0 && no(op("/data/data/a.one/f"), EACCES) && no(op("/storage/emulated/0/Download/f"), EACCES) && nbx_fstatat64(AT_FDCWD, P("/data/data"), &s, 0) == 0 ? 7 : 2);
     }
     waitpid(p, &st, 0);
     is("a web page's process: the system's files only", WEXITSTATUS(st) == 7);

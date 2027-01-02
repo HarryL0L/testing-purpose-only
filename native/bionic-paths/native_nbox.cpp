@@ -939,6 +939,15 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
 #ifdef O_TMPFILE
       writes = writes || (flags & O_TMPFILE) == O_TMPFILE;
 #endif
+      // libselinux has every app's new context checked by writing it here (zygote, right
+      // after setresuid()). The file is all processes', so the app gets none to keep.
+      if (writes && !(flags & O_PATH) && strncmp(at.canon, H->root, H->root_len) == 0 &&
+          strcmp(at.canon + H->root_len, "/sys/fs/selinux/context") == 0) {
+        long n = RAW(openat, AT_FDCWD, "/dev/null", (flags & O_ACCMODE) | O_CLOEXEC, 0);
+        if (n < 0) return -1;
+        *fd = static_cast<int>(n);
+        return 0;
+      }
       NEED((flags & O_PATH) ? LOOK : writes ? WRITE : READ);
       if (strncmp(at.canon, "/dev/pts/", 9) == 0 && at.canon[9] >= '0' && at.canon[9] <= '9' && !our_terminal(at.canon))
         return errno = EACCES, -1;

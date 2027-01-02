@@ -24,7 +24,7 @@ jobs:
           mkdir -p $R/system/{bin,lib64} $D/data/a.{one,two} $D/misc/{nbox,keystore} $R/dev/socket
           cp b/{linker64,nbinder} $R/system/bin/; cp b/lib{c,dl,m}.so $R/system/lib64/; chmod 755 $R/system/bin/*
           printf one > $D/data/a.one/f; printf two > $D/data/a.two/f; printf k > $D/misc/keystore/k
-          mkdir -p $D/system; touch $D/misc/nbox/on
+          mkdir -p $D/system $R/sys/fs/selinux; printf old > $R/sys/fs/selinux/context; touch $D/misc/nbox/on
           echo "a.one 10123 0 /data/user/0/a.one default:targetSdkVersion=30 none 0 1 1 @null" > $D/system/packages.list
           clang --target=aarch64-linux-android35 -O1 -fPIC -fno-builtin -I/usr/include -I/usr/include/aarch64-linux-gnu \
             -c native/bionic-paths/test/boxtest.c -o t.o

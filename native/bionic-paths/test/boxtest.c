@@ -152,6 +152,9 @@ int main(int argc, char** argv) {
   is("bare ptrace", no(syscall(__NR_ptrace, 16, other, 0, 0), EPERM));
   is("bare io_uring", syscall(425, 1, 0) == -1);
 
+  // zygote's selinux_android_setcontext(), the first thing after setresuid()
+  is("its context's check", (f = open("/sys/fs/selinux/context", O_RDWR)) >= 0 && write(f, "u:r:a:s0", 9) == 9 && close(f) == 0 && has("/sys/fs/selinux/context", "old"));
+  is("its context", (f = open("/proc/thread-self/attr/current", O_RDWR)) >= 0 && write(f, "u:r:a:s0", 9) == 9 && close(f) == 0);
   is("own file", has("/data/data/a.one/f", "one"));
   is("another's", no(open("/data/data/a.two/f", 0), EACCES));
   is("another's, by ..", no(open("/data/data/a.one/../a.two/f", 0), EACCES));
