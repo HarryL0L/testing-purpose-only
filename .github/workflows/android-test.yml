@@ -60,14 +60,16 @@ jobs:
           sudo grep -aE " [EFW] |ABORT|Abort" $R/data/local/tmp/log.txt | cut -c1-240 | tail -30 || true; df -h / | tail -1
       - name: Start it
         run: |
+          set +e; mkdir -p out; trap 'sudo cp $A/root/data/local/tmp/log.txt $A/nboot.log /tmp/boot.out out/; sudo chmod -R a+r out' EXIT
           cat > r.sh <<'X'
           #!/bin/sh
           exec sudo setpriv --reuid=10264 --regid=10264 --clear-groups timeout 60 /opt/a17/run.sh "$@" 2>&1
           X
           chmod +x r.sh; L=$A/root/data/local/tmp/log.txt
           (cd /opt; sudo setsid setpriv --reuid=10264 --regid=10264 --clear-groups python3 /opt/tools/nstart.py $A native.display.width=720 native.display.height=1440 native.display.dpi=280 persist.zygote.app_data_isolation=false persist.zygote.vold_app_data_isolation=false debug.sf.nobootanimation=1 pm.dexopt.boot-after-ota=skip > /tmp/boot.out 2>&1 < /dev/null &)
-          for i in $(seq 90); do [ "$(./r.sh /system/bin/getprop sys.boot_completed)" = 1 ] && echo "booted after $((i*4)) s or so" && break; sleep 4; done
-          mkdir -p out; n=0
+          for i in $(seq 50); do [ "$(./r.sh /system/bin/getprop sys.boot_completed)" = 1 ] && echo "booted after $((i*4)) s or so" && break; sleep 4; done
+          n=0
+          [ "$(./r.sh /system/bin/getprop sys.boot_completed)" = 1 ] || { cat /tmp/boot.out; tail -20 $A/nboot.log; sudo grep -aE " [EF] " $L | cut -c1-240 | tail -60; exit 1; }
           for c in com.android.deskclock/com.android.deskclock.DeskClock com.android.calendar/com.android.calendar.AllInOneActivity; do
             ./r.sh /system/bin/am start -n $c; sleep 20; n=$((n+1))
             sudo rm -f $A/root/data/local/tmp/s.png; ./r.sh /system/bin/screencap -p /data/local/tmp/s.png; sudo cp $A/root/data/local/tmp/s.png out/$n.png || true
@@ -81,7 +83,7 @@ jobs:
           echo "== dead apps, failures"
           sudo grep -aE "JNI FatalError|FATAL EXCEPTION|Fatal signal|has died|exited due|setcontext" $L | cut -c1-260 | tail -40 || true
           echo "== refused"; sudo grep -av "anon:\|aconfig" $A/root/data/misc/nbox/refused | sort | uniq -c | sort -rn | head -60 || true
-          tail -5 /tmp/boot.out; sudo cp $L out/log.txt; sudo cp $A/nboot.log out/; sudo chmod -R a+r out
+          tail -5 /tmp/boot.out
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: android-test, path: out, retention-days: 5}
