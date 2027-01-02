@@ -1,0 +1,78 @@
+name: android test (all of Android 17 with its apps locked in, arm64)
+
+# Google's image with the newest whole build of our libc, started as on the phone (one
+# ordinary uid) on a real arm64 kernel, so with the real filter: are the apps in their boxes
+# alive, and on the screen?
+on:
+  push:
+    paths: [".github/workflows/android-test.yml", "native/bionic-paths/test/selshim.c"]
+  workflow_dispatch:
+
+jobs:
+  android-test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    permissions: {actions: read, contents: read}
+    env:
+      IMG_URL: https://ci.android.com/builds/submitted/16644040/aosp_cf_arm64_only_phone-userdebug/latest/raw/aosp_cf_arm64_only_phone-img-16644040.zip
+      A: /opt/a17
+    steps:
+      - uses: actions/checkout@v4
+      - name: Android 17
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          (sudo apt-get update -qq && sudo apt-get install -y -qq clang lld > /dev/null) & 
+          curl -sSfL -o img.zip "$IMG_URL" & 
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=bionic-android17-arm64&per_page=30" --jq '[.artifacts[]|select(.size_in_bytes>2000000)]|max_by(.created_at).id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" --jq '.workflow_run.head_sha'
+          mkdir b && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > b.zip && unzip -q b.zip -d b
+          wait
+          N=native/app/app/src/main/assets
+          mkdir m && tar xzf $N/a17-mini.tar.gz -C m; MINI=$(dirname $(find m -name root -maxdepth 2 | head -1)); ls $MINI
+          sudo useradd -u 10264 -m a17app; sudo mkdir -p $A; sudo chown 10264:10264 $A
+          chmod -R a+rX . m; chmod a+rx ~
+          sudo cp -r $MINI /opt/mini; sudo cp -r native/tools /opt/tools; sudo mv img.zip /opt/img.zip
+          R=/opt/mini/root
+          for f in libc.so libdl.so libm.so; do sudo cp b/$f $R/apex/com.android.runtime/lib64/bionic/; done
+          sudo cp b/linker64 $R/apex/com.android.runtime/bin/
+          sudo chown -R 10264:10264 /opt/mini
+          sudo setpriv --reuid=10264 --regid=10264 --clear-groups env HOME=/home/a17app python3 /opt/tools/a17root.py /opt/img.zip /opt/mini $A 2>&1 | tail -15
+          sudo rm /opt/img.zip
+          R=$A/root
+          for f in nbinder nprops nlogd; do sudo cp b/$f $R/system/bin/$f; done
+          sudo cp $N/nlmkd $R/system/bin/
+          clang --target=aarch64-linux-android35 -O1 -fPIC -fno-builtin -c native/bionic-paths/test/selshim.c -o s.o
+          ld.lld -shared -soname libselshim.so s.o b/libc.so -o libselshim.so
+          sudo cp libselshim.so $R/system/lib64/
+          echo 'export LD_PRELOAD=/system/lib64/libselshim.so' | sudo tee -a $R/system/etc/native-env.sh > /dev/null
+          sudo mkdir -p $R/data/misc/nbox; sudo touch $R/data/misc/nbox/on
+          sudo mkdir -p $R/storage/self $R/storage/emulated/0/Download; sudo ln -sfn ../emulated/0 $R/storage/self/primary
+          echo '<h1>Hello box</h1>' | sudo tee $R/storage/emulated/0/Download/t.html > /dev/null
+          sudo chown -hR 10264:10264 $A; df -h / | tail -1
+      - name: Start it
+        run: |
+          cat > r.sh <<'X'
+          #!/bin/sh
+          exec sudo setpriv --reuid=10264 --regid=10264 --clear-groups timeout 60 /opt/a17/run.sh "$@" 2>&1
+          X
+          chmod +x r.sh; L=$A/root/data/local/tmp/log.txt
+          (cd /opt; sudo setsid setpriv --reuid=10264 --regid=10264 --clear-groups python3 /opt/tools/nstart.py $A native.display.width=720 native.display.height=1440 native.display.dpi=280 persist.zygote.app_data_isolation=false persist.zygote.vold_app_data_isolation=false debug.sf.nobootanimation=1 pm.dexopt.boot-after-ota=skip > /tmp/boot.out 2>&1 < /dev/null &)
+          for i in $(seq 90); do [ "$(./r.sh /system/bin/getprop sys.boot_completed)" = 1 ] && echo "booted after $((i*4)) s or so" && break; sleep 4; done
+          mkdir -p out; n=0
+          for c in com.android.deskclock/com.android.deskclock.DeskClock com.android.calendar/com.android.calendar.AllInOneActivity; do
+            ./r.sh /system/bin/am start -n $c; sleep 20; n=$((n+1))
+            sudo rm -f $A/root/data/local/tmp/s.png; ./r.sh /system/bin/screencap -p /data/local/tmp/s.png; sudo cp $A/root/data/local/tmp/s.png out/$n.png || true
+          done
+          ./r.sh /system/bin/am start -n com.android.htmlviewer/.HTMLViewerActivity -d file:///sdcard/Download/t.html -t text/html; sleep 20
+          sudo rm -f $A/root/data/local/tmp/s.png; ./r.sh /system/bin/screencap -p /data/local/tmp/s.png; sudo cp $A/root/data/local/tmp/s.png out/3.png || true
+          echo "== processes in a box"
+          for p in /proc/[0-9]*; do
+            sudo grep -q "^Seccomp:.*2" $p/status 2>/dev/null && echo "$(basename $p) $(sudo cat $p/comm)"
+          done | sort -k2 | uniq -f1 -c | head -60
+          echo "== dead apps, failures"
+          sudo grep -aE "JNI FatalError|FATAL EXCEPTION|Fatal signal|has died|exited due|setcontext" $L | cut -c1-260 | tail -40 || true
+          echo "== refused"; sudo grep -av "anon:\|aconfig" $A/root/data/misc/nbox/refused | sort | uniq -c | sort -rn | head -60 || true
+          tail -5 /tmp/boot.out; sudo cp $L out/log.txt; sudo cp $A/nboot.log out/; sudo chmod -R a+r out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: android-test, path: out, retention-days: 5}
