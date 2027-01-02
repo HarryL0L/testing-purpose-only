@@ -595,3 +595,13 @@ the box refused that; the test machine's stand-in for libselinux had skipped the
 And web pages' processes would have ended: Chromium opens /proc, then self/fd in it.
 .github/workflows/android-test.yml now starts all of Android 17 on a real arm64 kernel with
 the switch on and opens apps.
+
+v1.7: apps in a sandbox get only the services and properties that Android 17's own SELinux
+policy lets them. npolicy/npolicy.c reads the image's compiled policy at each start with
+Android's libsepol (LGPL 2.1, unchanged; npolicy/build.sh fetches it) and writes the answers
+to /data/misc/nbox/policy. libnpolicy.so, in servicemanager, goes by them for services (a
+normal app may have 273 of the 565 named, a web page's process 4), and each app's helper for
+the files of /dev/__properties__ (136 of 393 kinds: not the serial number). nbinder gives
+servicemanager each boxed app's context by that policy, and "su" for all else. Android still
+says "Permissive", which is true: calls to a service an app already holds, files' labels and
+all outside the sandbox aren't checked against the policy.

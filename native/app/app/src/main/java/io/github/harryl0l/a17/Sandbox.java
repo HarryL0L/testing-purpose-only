@@ -92,7 +92,12 @@ final class Sandbox {
     static void describe(Context c, StringBuilder sb) {
         sb.append("== sandbox: ").append(on(c) ? "on" : "off").append("; outside it: ").append(exceptions(c))
                 .append("\n== what it refused\n");
-        for (String l : LogTail.lines(new File(dir(c), "refused"), 12288)) sb.append(l).append('\n');
+        File refused = new File(dir(c), "refused");
+        for (String l : LogTail.lines(refused, 12288)) if (!l.contains(" service ")) sb.append(l).append('\n');
+        // (libnpolicy.so's: at most 512 lines)
+        File policy = new File(dir(c), "policy");
+        sb.append("== by Android's own policy (").append(policy.exists() ? policy.length() + " bytes" : "missing").append(")\n");
+        for (String l : LogTail.lines(refused, 1 << 20)) if (l.contains(" service ")) sb.append(l).append('\n');
     }
 
     private Sandbox() {}
