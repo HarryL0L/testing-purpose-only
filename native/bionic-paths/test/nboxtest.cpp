@@ -227,6 +227,7 @@ static int app(pid_t other, pid_t mate) {
   is("another user's", no(op("/storage/emulated/10/f"), EACCES));
   is("Play services' modules", get(op("/data/user_de/0/com.google.android.gms/app_chimera/m")) == "mod" && no(op("/data/user_de/0/com.google.android.gms/app_chimera/m", O_RDWR), EACCES) && no(op("/data/user_de/0/com.google.android.gms/f"), EACCES));
   is("the second package of its uid", get(op("/data/data/a.shared/f")) == "sh");
+  is("what was refused is on record, and not for the app", no(op("/data/misc/nbox/refused"), EACCES));
   is("bare calls by number", [] { char b[40]; long a[6] = {AT_FDCWD, reinterpret_cast<long>(P("/data/data/a.one/f")), 0, 0}, l[6] = {AT_FDCWD, reinterpret_cast<long>("/proc/self/exe"), reinterpret_cast<long>(b), 40}; return get(static_cast<int>(nbx_syscall(__NR_openat, a))) == "one" && nbx_syscall(__NR_readlinkat, l) > 3 && no(nbx_syscall(437, a), ENOSYS); }());
   is("a child is in it too", waitpid(kid, &ws, 0) == kid && WEXITSTATUS(ws) == 7);
   is("no other child", waitpid(-1, &ws, WNOHANG) == -1 && errno == ECHILD);
@@ -323,6 +324,13 @@ int main() {
   int st;
   waitpid(p, &st, 0);
   if (WIFSIGNALED(st)) printf("ended by %s\n", strsignal(WTERMSIG(st)));
+  {
+    FILE* f = fopen(P("/data/misc/nbox/refused"), "r");
+    char l[600];
+    int n = 0, had = 0;
+    while (f && fgets(l, sizeof(l), f)) n++, had += strstr(l, "a.one open ") == l && strstr(l, "/data/misc/nbox/refused\n");
+    if (had != 1 || n > 200) printf("WRONG: the record of what was refused (%d lines, %d)\n", n, had), st = 1 << 8;
+  }
   kill(other, SIGKILL), kill(srv, SIGKILL), kill(g_mate, SIGKILL);
   usleep(200000);
   int left = system("for p in $(pgrep -x nbox); do echo \"a helper is left: $p\"; done");

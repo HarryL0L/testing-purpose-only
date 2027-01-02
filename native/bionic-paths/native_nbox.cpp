@@ -1010,6 +1010,30 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
 #undef NAMED
 }
 
+// For the saved log: each thing refused once, the first of them. (An app that breaks in
+// the box mostly does so for one of these.)
+void said_no(const char* call, const char* what) {
+  static uint32_t seen[48];
+  static int n;
+  uint32_t h = 5381;
+  for (const char* c = what; *c; c++) h = h * 33 + static_cast<unsigned char>(*c);
+  for (int i = 0; i < n; i++) if (seen[i] == h) return;
+  if (n == 48) return;
+  seen[n++] = h;
+  char line[512];
+  int k = snprintf(line, sizeof(line) - 1, "%.100s %s %.380s", H->packages ? H->package[0] : NBOX_ISOLATED, call, what);
+  if (k > static_cast<int>(sizeof(line)) - 2) k = sizeof(line) - 2;
+  for (int i = 0; i < k; i++) if (static_cast<unsigned char>(line[i]) < ' ') line[i] = '?';
+  line[k++] = '\n';
+  int dir = static_cast<int>(RAW(openat, AT_FDCWD, H->root, O_PATH | O_DIRECTORY | O_CLOEXEC, 0));
+  int fd = static_cast<int>(RAW(openat, dir, &NBOX_SAID_NO[1], O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+  if (dir >= 0) RAW(close, dir);
+  if (fd < 0) return;
+  struct stat st;
+  if (RAW(fstat, fd, &st) == 0 && st.st_size < (256 << 10) && RAW(write, fd, line, k) < 0) {}
+  RAW(close, fd);
+}
+
 bool one(int sock) {
   struct iovec v = {H->in, sizeof(H->in)};
   alignas(struct cmsghdr) char ctl[CMSG_SPACE(4 * sizeof(int)) + CMSG_SPACE(sizeof(struct ucred))];
@@ -1048,6 +1072,7 @@ bool one(int sock) {
   }
   if (ok) {
     H->tid = q.tid;
+    H->canon[0][0] = '\0';
     const char* p1 = q.len1 ? H->in + sizeof(q) : nullptr;
     const char* p2 = q.len2 ? H->in + sizeof(q) + q.len1 : nullptr;
     bool needs2 = q.op == LINK || q.op == RENAME || q.op == SYMLINK || q.op == SETXATTR || q.op == GETXATTR || q.op == REMOVEXATTR;
@@ -1062,6 +1087,9 @@ bool one(int sock) {
     }
     if (a.ret == -1) a.err = errno, a.len = 0;
     if (a.err == NBOX_REFUSED) a.err = EIO;
+    if (a.err == EACCES && p1)
+      said_no(q.op == OPEN ? (q.a[0] & O_ACCMODE) ? "write" : "open" : q.op == CONNECT ? "connect" : "use",
+              H->canon[0][0] ? H->canon[0] : p1);
     struct iovec w[2] = {{&a, sizeof(a)}, {H->out, a.len}};
     struct msghdr r = {};
     r.msg_iov = w, r.msg_iovlen = 2;
