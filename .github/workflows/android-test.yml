@@ -85,7 +85,7 @@ jobs:
           open clock com.android.deskclock/com.android.deskclock.DeskClock
           open calendar com.android.calendar/com.android.calendar.AllInOneActivity
           open gallery com.android.gallery3d/com.android.gallery3d.app.GalleryActivity
-          open camera com.android.camera2/com.android.camera.CameraActivity
+          open search com.android.quicksearchbox/com.android.quicksearchbox.SearchActivity  # (no camera here: Camera closes itself)
           ./r.sh /system/bin/am start -n com.android.htmlviewer/.HTMLViewerActivity -d file:///sdcard/Download/t.html -t text/html > /dev/null
           try webpage com.android.htmlviewer
           try webpage-process com.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
