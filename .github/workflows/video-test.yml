@@ -39,6 +39,7 @@ jobs:
           (emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emu.log 2>&1 &)
           sleep 5; pgrep -f "avd t" > /dev/null || { cat emu.log; exit 1; }
           timeout 200 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -20 emu.log; exit 1; }
+          adb root; sleep 3; adb wait-for-device  # (its shell may make no sockets otherwise)
           set +e; bad=0; D=/data/local/tmp
           adb push hostcheck describe.jar v/*.mp4 v/*.webm $D > /dev/null
           adb shell "cd $D; CLASSPATH=$D/describe.jar app_process / io.github.harryl0l.a17.Describe $D; cat c2phone.conf media_codecs_c2.xml"
