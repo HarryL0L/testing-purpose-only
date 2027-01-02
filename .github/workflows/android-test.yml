@@ -95,6 +95,7 @@ jobs:
           says() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "WRONG $1: $2, not $3"; bad=$((bad+1)); fi; }
           says "all of the policy's answers" "$(sudo tail -1 $P)" end
           says "servicemanager goes by them" "$(sudo grep -ac "npolicy: apps in a box get" $L)" 1
+          says "Android's own refused" "$(sudo grep -aEc '^uid=[0-9]{1,4} .* service ' $A/root/data/misc/nbox/refused)" 0
           u=$(sudo grep "^com.android.deskclock " $A/root/data/system/packages.list | cut -d' ' -f2)
           cat > ask.sh <<X
           for s in activity installd; do echo "\$s \$(/system/bin/service check \$s)"; done

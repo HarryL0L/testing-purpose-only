@@ -57,6 +57,13 @@ __attribute__((constructor)) static void load(void) {
                       g_policy ? "apps in a box get the services Android's policy lets them" : "no answers, nothing is refused");
 }
 
+// servicemanager asks this only for a call without a context: one of its own, to itself
+// (it registers as "manager"). The phone's answer would be that of an app.
+EXPORT int getpidcon(int pid, char** context) {
+  (void)pid;
+  return (*context = strdup("u:r:su:s0")) ? 0 : -1;
+}
+
 // The type in "u:r:TYPE:s0..."
 static bool type_of(const char* context, char* out, size_t size) {
   const char* p = context ? strchr(context, ':') : NULL;
