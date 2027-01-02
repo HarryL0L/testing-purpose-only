@@ -1113,6 +1113,8 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
 // the box mostly does so for one of these.)
 void said_no(const char* call, const char* what) {
   if (strncmp(what, H->root, H->root_len) == 0) what += H->root_len;
+  // (libc tries every kind of property as the app starts; most aren't for apps)
+  if (strncmp(what, "/dev/__properties__/", 20) == 0) return;
   static uint32_t seen[48];
   static int n;
   uint32_t h = 5381;
