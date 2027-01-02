@@ -118,6 +118,24 @@ static unsigned ask(int s) {
   return u;
 }
 
+struct dent { unsigned long ino, off; unsigned short len; unsigned char type; char name[256]; };
+int openat(int, const char*, int, ...);
+int fstatat(int, const char*, void*, int);
+static int chromium_looks(void) {
+  int p = open("/proc", 040000), f = openat(p, "self/fd/", 040000), n = 0;
+  long st[40];
+  if (p < 0 || f < 0) return 0;
+  void* d = opendir("/proc/self/fd");
+  struct dent* e;
+  while (d && (e = readdir(d)) != 0) {
+    if (e->name[0] == '.') continue;
+    if (fstatat(f, e->name, st, 0) != 0) return 0;
+    n++;
+  }
+  if (d) closedir(d);
+  close(f), close(p);
+  return n > 3;
+}
 int main(int argc, char** argv) {
   setvbuf(stdout, 0, 2, 0);
   if (argc > 2) {  // a web page's process, then the program named (sandboxtest)
@@ -157,6 +175,8 @@ int main(int argc, char** argv) {
   is("its context's check", (f = open("/sys/fs/selinux/context", O_RDWR)) >= 0 && write(f, "u:r:a:s0", 9) == 9 && close(f) == 0 && has("/sys/fs/selinux/context", "old"));
   is("its context", (f = open("/proc/thread-self/attr/current", O_RDWR)) >= 0 && write(f, "u:r:a:s0", 9) == 9 && close(f) == 0);
   is("own file", has("/data/data/a.one/f", "one"));
+  // Chromium, before its own filter: its open files, by an open /proc
+  is("its open files", chromium_looks());
   is("another's", no(open("/data/data/a.two/f", 0), EACCES));
   is("another's, by ..", no(open("/data/data/a.one/../a.two/f", 0), EACCES));
   is("another's, by a link", symlink("../a.two/f", "/data/data/a.one/l") == 0 && no(open("/data/data/a.one/l", 0), EACCES));

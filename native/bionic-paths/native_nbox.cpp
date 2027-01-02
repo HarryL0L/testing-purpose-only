@@ -563,7 +563,7 @@ Right image_right(const char* p) {
 
 Right host_right(const char* p) {
   if (under(p, "/proc")) {
-    if (p[5] == '\0') return LOOK;
+    if (p[5] == '\0') return READ;  // (who is there, not what they do: programs want it open to look at themselves)
     char* end;
     unsigned long pid = strtoul(p + 6, &end, 10);
     if (end != p + 6) return pid == static_cast<unsigned long>(H->from) ? WRITE : NONE;
@@ -629,6 +629,15 @@ int find(Place* at, int slot, int dir, const char* path, bool follow) {
   for (int links = 0;; links++) {
     if (links > 40) { err = ELOOP; break; }
     // the asker's own /proc, not ours
+    // ("self/fd" in an open /proc as well: so Chromium looks at its own)
+    if ((under(p, "self") || under(p, "thread-self")) && base >= 0 && fd_name(base, H->proc, sizeof(H->proc)) == 0 &&
+        strcmp(H->proc, "/proc") == 0) {
+      size_t pn = strlen(p);
+      if (pn + 7 > sizeof(H->walk)) { err = ENAMETOOLONG; break; }
+      memmove(H->walk + 6, p, pn + 1);
+      memcpy(H->walk, "/proc/", 6);
+      p = H->walk;
+    }
     size_t skip = under(p, "/proc/self") ? 10 : under(p, "/proc/thread-self") ? 17 : 0;
     if (skip) {
       if (skip == 10) snprintf(H->proc, sizeof(H->proc), "/proc/%d%s", H->from, p + skip);
@@ -656,7 +665,7 @@ int find(Place* at, int slot, int dir, const char* path, bool follow) {
     if (at->parent < 0) { err = errno; break; }
     if (fd_name(at->parent, canon, kCanon) != 0) { err = errno; break; }
     // no telling what's there from an error, if the folder isn't to be seen
-    if (right_of(canon) == NONE) { err = EACCES; break; }
+    if (right_of(canon) == NONE && !(canon[1] == '\0' && strcmp(at->name, "proc") == 0)) { err = EACCES; break; }
     if (whole) break;
     size_t cl = strlen(canon);
     snprintf(canon + cl, kCanon - cl, "%s%s", cl == 1 ? "" : "/", at->name);
@@ -982,12 +991,12 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
       return RAW(fchownat, at.parent, at.name, static_cast<uid_t>(q.a[0]), static_cast<gid_t>(q.a[1]),
                  nofollow | empty);
     case STAT:
-      NEED(LOOK);
+      if (!at.magic) NEED(LOOK);  // (what it has open it can look at: fstat())
       if (room < sizeof(struct stat)) return errno = EFAULT, -1;
       *out_len = sizeof(struct stat);
       return RAW(newfstatat, at.parent, at.name, H->out, nofollow | empty);
     case STATX:
-      NEED(LOOK);
+      if (!at.magic) NEED(LOOK);  // (what it has open it can look at: fstat())
       if (room < sizeof(struct statx)) return errno = EFAULT, -1;
       *out_len = sizeof(struct statx);
       return RAW(statx, at.parent, at.name, nofollow | empty | (flags & AT_STATX_SYNC_TYPE),

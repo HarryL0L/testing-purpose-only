@@ -63,6 +63,7 @@ static int app(pid_t other, pid_t mate) {
   is("an exception: no box", nbx_enter(10127, R.c_str()) == 0 && open(P("/data/data/a.two/f"), O_RDONLY) >= 0);
   // (libc's own, in native_root.cpp, records the new process's ids in a file)
   pthread_atfork(nullptr, nullptr, [] { nbx_close(nbx_openat(AT_FDCWD, "/dev/null", O_RDWR, 0)); });
+  const int before = open(P("/data/data/a.two/f"), O_RDONLY);
   is("enters", nbx_enter(10123, R.c_str()) == 1);
   struct stat st;
   // by itself
@@ -158,6 +159,24 @@ static int app(pid_t other, pid_t mate) {
   is("outside, by /proc/self/root", no(nbx_openat(AT_FDCWD, "/proc/self/root/etc/passwd", O_RDONLY, 0), EACCES));
   // /proc and devices
   is("its own /proc/self", [] { std::string s = get(nbx_openat(AT_FDCWD, "/proc/self/stat", O_RDONLY, 0)); return atoi(s.c_str()) == getpid(); }());
+  is("\"self\" in an open /proc", [] {
+    int p = nbx_openat(AT_FDCWD, "/proc", O_RDONLY | O_DIRECTORY, 0), f = nbx_openat(p, "self/fd/", O_RDONLY | O_DIRECTORY, 0);
+    return p >= 0 && f >= 0 && atoi(get(nbx_openat(p, "self/stat", O_RDONLY, 0)).c_str()) == getpid() && get(nbx_openat(p, "thread-self/comm", O_RDONLY, 0)).size() > 1;
+  }());
+  is("looks at all it has open, what it had before too", [&] {
+    int f = nbx_openat(AT_FDCWD, "/proc/self/fd", O_RDONLY | O_DIRECTORY, 0), n = 0;
+    for (int i = 0; i < 1024; i++) {
+      char b[12];
+      struct stat s, r;
+      snprintf(b, sizeof(b), "%d", i);
+      if (fstat(i, &r) != 0) continue;
+      if (nbx_fstatat64(f, b, &s, 0) != 0 || s.st_ino != r.st_ino) return false;
+      n++;
+    }
+    char b[40];
+    snprintf(b, sizeof(b), "/proc/self/fd/%d", before);
+    return n > 4 && before >= 0 && no(nbx_openat(AT_FDCWD, b, O_RDWR, 0), EACCES);
+  }());
   is("/proc/thread-self", get(nbx_openat(AT_FDCWD, "/proc/thread-self/comm", O_RDONLY, 0)).size() > 1);
   char pp[64];
   snprintf(pp, sizeof(pp), "/proc/%d/stat", other);
