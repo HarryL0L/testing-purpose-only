@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
   int m = memfd_create("shared", 1);
   Check(m >= 0 && ftruncate(m, 4096) == 0, "shared memory made");
   Check(fstat(m, st) == 0 && *(long*)(st + 48) == 4096, "fstat");
-  Check(*(unsigned*)(st + 24) == me, "its owner");
+  Check(*(unsigned*)(st + 24) == 0, "its owner");  // (whoever asks: no owner is recorded)
   Check(fstatat(-100, file, st, 0) == 0, "stat of a file");
   Check(fchown(m, 1, 1) == -1 && *__errno() == 1, "fchown refused, not fatal");
   int fd = open(file, 02000000);

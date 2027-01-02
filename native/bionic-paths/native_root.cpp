@@ -1656,10 +1656,19 @@ static bool nr_elf_interp(int fd, const Ehdr* eh, char* out, size_t out_size) {
   return false;
 }
 
+#if defined(__LP64__)
+static bool nr_has(char* const* envp, const char* name) {
+  size_t n = strlen(name);
+  for (; envp != nullptr && *envp != nullptr; envp++)
+    if (strncmp(*envp, name, n) == 0 && (*envp)[n] == '=') return true;
+  return false;
+}
+#endif
+
 // envp, with ANDROID_NATIVE_ROOT added if the caller dropped it, so that the
 // new program keeps looking up paths under the root.
 // envp with ANDROID_NATIVE_ROOT and the current virtual ids (ANDROID_NATIVE_IDS),
-// replacing any earlier values. `out` has room for envc + 3 entries.
+// replacing any earlier values. `out` has room for envc + 4 entries.
 static char* const* nr_env(char* const* envp, char** out, char* root_var, char* ids_var) {
   size_t rl;
   const char* root = nr_root(&rl);
@@ -1681,6 +1690,11 @@ static char* const* nr_env(char* const* envp, char** out, char* root_var, char* 
     }
   }
   out[k++] = root_var;
+#if defined(__LP64__)
+  // (tests, where no kernel keeps a box shut: native_nbox.cpp)
+  static char pretend[] = NBOX_PRETEND_VAR "=1";
+  if (getenv(NBOX_PRETEND_VAR) != nullptr && !nr_has(envp, NBOX_PRETEND_VAR)) out[k++] = pretend;
+#endif
   if (nr_ids()) {
     // "ANDROID_NATIVE_IDS=" + 6 numbers of up to 10 digits and commas
     char* p = ids_var;
@@ -1729,7 +1743,7 @@ static int nr_execve(const char* path, char* const* argv, char* const* envp, int
     errno = E2BIG;
     return -1;
   }
-  char** env_store = static_cast<char**>(alloca((envc + 3) * sizeof(char*)));
+  char** env_store = static_cast<char**>(alloca((envc + 4) * sizeof(char*)));
   char* root_var = static_cast<char*>(alloca(sizeof(kRootVar) + rl + 1));
   char ids_var[sizeof(kIdsVar) + 6 * 11 + 1];
   char* const* env = nr_env(envp, env_store, root_var, ids_var);

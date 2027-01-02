@@ -22,6 +22,7 @@
 #include <time.h>
 
 #define NBOX_FD 1000
+#define NBOX_PRETEND_VAR "ANDROID_NATIVE_NBOX_PRETEND"
 #define NBOX_REFUSED 133  // EHWPOISON: what the filter answers, and nothing else here does
 // The switch: while this file is there, apps get a box (which ones: who_is()). In
 // NBOX_EXCEPT, one a line, are the packages that don't, and maybe NBOX_ISOLATED for the

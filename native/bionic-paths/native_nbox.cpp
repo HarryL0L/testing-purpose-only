@@ -74,7 +74,7 @@ bool pretend() {
   static int state;  // 0: not looked, 1: no, 2: yes
   if (state == 0) {
     if (environ == nullptr) return false;
-    state = getenv("ANDROID_NATIVE_NBOX_PRETEND") ? 2 : 1;
+    state = getenv(NBOX_PRETEND_VAR) ? 2 : 1;
   }
   if (state == 1) return false;
   int saved = errno;
@@ -84,12 +84,19 @@ bool pretend() {
 }
 #define TRY(name, ...) (pretend() ? (errno = NBOX_REFUSED, -1L) : RAW(name, ##__VA_ARGS__))
 
-bool refused(long r) { return r == -1 && errno == NBOX_REFUSED; }
+bool g_boxed;  // once in a box, always
+bool refused(long r) {
+  if (r != -1 || errno != NBOX_REFUSED) return false;
+  __atomic_store_n(&g_boxed, true, __ATOMIC_RELAXED);
+  return true;
+}
 
 // An app in a box can't look at its own fd table by path cheaply; this asks the filter.
 bool boxed() {
   int saved = errno;
-  bool b = TRY(faccessat, -1, "", 0) == -1 && errno == NBOX_REFUSED;
+  // (with a filter of the app's own on top, as Chromium's, its answer is what shows for
+  // the calls that both refuse; openat() is none of those, see syscall() in native_root.cpp)
+  bool b = __atomic_load_n(&g_boxed, __ATOMIC_RELAXED) || refused(TRY(openat, -1, "", 0, 0));
   errno = saved;
   return b;
 }
