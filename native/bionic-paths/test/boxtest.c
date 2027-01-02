@@ -152,6 +152,7 @@ int main(int argc, char** argv) {
   is("bare ptrace", no(syscall(__NR_ptrace, 16, other, 0, 0), EPERM));
   is("bare io_uring", syscall(425, 1, 0) == -1);
 
+  int f;
   // zygote's selinux_android_setcontext(), the first thing after setresuid()
   is("its context's check", (f = open("/sys/fs/selinux/context", O_RDWR)) >= 0 && write(f, "u:r:a:s0", 9) == 9 && close(f) == 0 && has("/sys/fs/selinux/context", "old"));
   is("its context", (f = open("/proc/thread-self/attr/current", O_RDWR)) >= 0 && write(f, "u:r:a:s0", 9) == 9 && close(f) == 0);
@@ -162,7 +163,7 @@ int main(int argc, char** argv) {
   is("the keys' folder", no(open("/data/misc/keystore/k", 0), EACCES));
   char st[256];
   is("stat", stat("/data/data/a.one/f", st) == 0 && no(stat("/data/data/a.two/f", st), EACCES));
-  int f = open("/data/data/a.one/n", O_CREAT | O_RDWR, 0600);
+  f = open("/data/data/a.one/n", O_CREAT | O_RDWR, 0600);
   is("makes, fchmod", f >= 0 && write(f, "new", 3) == 3 && fchmod(f, 0640) == 0 && fstat(f, st) == 0);
   close(f);
   is("mkdir, rename, unlink", mkdir("/data/data/a.one/d", 0700) == 0 && rename("/data/data/a.one/n", "/data/data/a.one/d/n") == 0 && has("/data/data/a.one/d/n", "new") && unlink("/data/data/a.one/d/n") == 0);

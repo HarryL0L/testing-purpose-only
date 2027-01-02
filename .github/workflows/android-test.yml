@@ -40,7 +40,6 @@ jobs:
           sudo rm /opt/img.zip
           R=$A/root
           for f in nbinder nprops nlogd; do sudo cp b/$f $R/system/bin/$f; done
-          sudo cp $N/nlmkd $R/system/bin/
           clang --target=aarch64-linux-android35 -O1 -fPIC -fno-builtin -c native/bionic-paths/test/selshim.c -o s.o
           ld.lld -shared -soname libselshim.so s.o b/libc.so -o libselshim.so
           sudo cp libselshim.so $R/system/lib64/
@@ -48,7 +47,17 @@ jobs:
           sudo mkdir -p $R/data/misc/nbox; sudo touch $R/data/misc/nbox/on
           sudo mkdir -p $R/storage/self $R/storage/emulated/0/Download; sudo ln -sfn ../emulated/0 $R/storage/self/primary
           echo '<h1>Hello box</h1>' | sudo tee $R/storage/emulated/0/Download/t.html > /dev/null
-          sudo chown -hR 10264:10264 $A; df -h / | tail -1
+          sudo chown -hR 10264:10264 $A
+          # the boot image again, where it can tell why not
+          cat > odr.sh <<'X'
+          nlogd >/dev/null 2>&1 & nprops >/dev/null 2>&1 & sleep 1
+          export LD_PRELOAD=/system/lib64/libselshim.so
+          /apex/com.android.art/bin/odrefresh --force-compile; echo "odrefresh: $?"
+          kill %1 %2
+          X
+          sudo cp odr.sh $R/data/local/tmp/odr.sh; sudo chmod a+r $R/data/local/tmp/odr.sh
+          [ -n "$(sudo find $R/data/misc/apexdata/com.android.art -name boot.oat)" ] || sudo setpriv --reuid=10264 --regid=10264 --clear-groups timeout 500 $A/run.sh /system/bin/sh /data/local/tmp/odr.sh 2>&1 | grep -v "linker: Warn" | tail -5 || true
+          sudo grep -aE " [EFW] |ABORT|Abort" $R/data/local/tmp/log.txt | cut -c1-240 | tail -30 || true; df -h / | tail -1
       - name: Start it
         run: |
           cat > r.sh <<'X'
