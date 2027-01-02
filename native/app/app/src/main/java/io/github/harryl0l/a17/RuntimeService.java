@@ -120,6 +120,9 @@ public final class RuntimeService extends Service {
     private static final String SERVICES = "\nservicemanager > ";
     private static final String NPOLICY =
             "\n# What Android's own SELinux policy lets apps do, and servicemanager going by it (npolicy/)\n"
+            + "# (our graphics mapper gets the label of the image's own, which apps may use)\n"
+            + "c=/vendor/etc/selinux/vendor_service_contexts\n"
+            + "[ -f $c ] && ! grep -q \"^mapper/native \" $c && echo \"mapper/native u:object_r:hal_graphics_mapper_service:s0\" >> $c\n"
             + "mkdir -p /data/misc/nbox; rm -f /data/misc/nbox/policy\n"
             + "[ -x /system/bin/npolicy ] && npolicy \"\" /data/misc/nbox/policy\n"
             + "p=; [ -f /system/lib64/libnpolicy.so ] && p=\"env LD_PRELOAD=/system/lib64/libnpolicy.so${LD_PRELOAD:+:$LD_PRELOAD}\"\n"

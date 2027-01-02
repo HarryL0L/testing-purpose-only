@@ -54,6 +54,9 @@ nbinder -v 2> /data/local/tmp/nbinder.log || { cat /data/local/tmp/nbinder.log; 
 # netbpfload says so when it's done; services wait for it either way.
 [ "$(getprop bpf.progs_loaded)" = 1 ] || setprop bpf.progs_loaded 1
 # What Android's own SELinux policy lets apps do, and servicemanager going by it (npolicy/)
+# (our graphics mapper gets the label of the image's own, which apps may use)
+c=/vendor/etc/selinux/vendor_service_contexts
+[ -f $c ] && ! grep -q "^mapper/native " $c && echo "mapper/native u:object_r:hal_graphics_mapper_service:s0" >> $c
 mkdir -p /data/misc/nbox; rm -f /data/misc/nbox/policy
 [ -x /system/bin/npolicy ] && npolicy "" /data/misc/nbox/policy
 p=; [ -f /system/lib64/libnpolicy.so ] && p="env LD_PRELOAD=/system/lib64/libnpolicy.so${LD_PRELOAD:+:$LD_PRELOAD}"
