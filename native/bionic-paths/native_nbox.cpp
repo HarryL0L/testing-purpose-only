@@ -46,7 +46,7 @@ namespace {
 enum Op : uint32_t {
   OPEN = 1, ACCESS, CHMOD, CHOWN, STAT, LINK, MKDIR, MKNOD, READLINK, RENAME, SYMLINK, UNLINK,
   UTIMENS, TRUNCATE, STATFS, CHDIR, SETXATTR, GETXATTR, LISTXATTR, REMOVEXATTR, STATX, WATCH,
-  BIND, CONNECT,
+  BIND, CONNECT, KILL,
 };
 
 enum : uint32_t { DIR1 = 1, DIR2 = 2, EXTRA = 4 };  // fds that came along, in this order
@@ -197,16 +197,20 @@ int named_socket(Op op, int fd, const struct sockaddr* addr, socklen_t len) {
   const auto* un = reinterpret_cast<const struct sockaddr_un*>(addr);
   constexpr size_t kOff = offsetof(struct sockaddr_un, sun_path);
   char path[sizeof(un->sun_path) + 1] = {};
-  if (len <= kOff || len > sizeof(*un) || un->sun_path[0] != '/') {
-    errno = op == BIND ? EACCES : ECONNREFUSED;  // abstract names are everyone's
+  // (a name that is no path is everyone's: "abstract", and only between an app's own)
+  bool abstract = len > kOff + 1 && len <= sizeof(*un) && un->sun_path[0] == '\0';
+  if (!abstract && (len <= kOff || len > sizeof(*un) || un->sun_path[0] != '/')) {
+    errno = op == BIND ? EACCES : ECONNREFUSED;
     return -1;
   }
-  memcpy(path, un->sun_path, len - kOff);
+  if (!abstract) memcpy(path, un->sun_path, len - kOff);
   int type = SOCK_STREAM, got = -1;
   socklen_t tl = sizeof(type);
   getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tl);
   Call c;
-  c.q.op = op, c.p1 = path, c.q.a[0] = type, c.fd = &got;
+  c.q.op = op, c.q.a[0] = type, c.fd = &got;
+  if (abstract) c.value = un->sun_path + 1, c.q.len3 = static_cast<uint32_t>(len - kOff - 1);
+  else c.p1 = path;
   if (ask(c) != 0) return -1;
   return take_place(fd, got);
 }
@@ -392,6 +396,42 @@ int nbx_close(int fd) {
   return static_cast<int>(RAW(close, fd));
 }
 
+// (the filter lets a process signal itself only, and not one it started)
+int nbx_kill(pid_t pid, int sig) {
+  long r = TRY(kill, pid, sig);
+  return static_cast<int>(refused(r) ? simple(KILL, -1, nullptr, pid, sig) : r);
+}
+int nbx_tgkill(pid_t pid, pid_t tid, int sig) {
+  long r = TRY(tgkill, pid, tid, sig);
+  return static_cast<int>(refused(r) ? simple(KILL, -1, nullptr, pid, sig, tid) : r);
+}
+long nbx_syscall(long number, const long* a) {
+  auto s = [&](int i) { return reinterpret_cast<const char*>(a[i]); };
+  auto out = [&](int i) { return reinterpret_cast<void*>(a[i]); };
+  auto i = [&](int k) { return static_cast<int>(a[k]); };
+  switch (number) {
+    case __NR_openat: return nbx_openat(i(0), s(1), i(2), i(3));
+    case __NR_faccessat: return nbx_faccessat(i(0), s(1), i(2));
+    case __NR_fchmodat: return nbx_fchmodat(i(0), s(1), static_cast<mode_t>(a[2]));
+    case __NR_fchmod: return nbx_fchmod(i(0), static_cast<mode_t>(a[1]));
+    case __NR_newfstatat: return nbx_fstatat64(i(0), s(1), static_cast<struct stat*>(out(2)), i(3));
+    case __NR_statx: return nbx_statx(i(0), s(1), i(2), static_cast<unsigned>(a[3]), static_cast<struct statx*>(out(4)));
+    case __NR_readlinkat: return nbx_readlinkat(i(0), s(1), static_cast<char*>(out(2)), static_cast<size_t>(a[3]));
+    case __NR_mkdirat: return nbx_mkdirat(i(0), s(1), static_cast<mode_t>(a[2]));
+    case __NR_unlinkat: return nbx_unlinkat(i(0), s(1), i(2));
+    case __NR_linkat: return nbx_linkat(i(0), s(1), i(2), s(3), i(4));
+    case __NR_symlinkat: return nbx_symlinkat(s(0), i(1), s(2));
+    case __NR_renameat: return nbx_renameat2(i(0), s(1), i(2), s(3), 0);
+    case __NR_renameat2: return nbx_renameat2(i(0), s(1), i(2), s(3), static_cast<unsigned>(a[4]));
+    case __NR_utimensat: return nbx_utimensat(i(0), s(1), static_cast<struct timespec*>(out(2)), i(3));
+    case __NR_inotify_add_watch: return nbx_inotify_add_watch(i(0), s(1), static_cast<uint32_t>(a[2]));
+    case __NR_socket: return nbx_socket(i(0), i(1), i(2));
+    case __NR_kill: return nbx_kill(i(0), i(1));
+    case __NR_tgkill: return nbx_tgkill(i(0), i(1), i(2));
+    default: errno = ENOSYS; return -1;  // (newer calls: programs then use the older)
+  }
+}
+
 // ------------------------------------------------------------------ the helper
 #if defined(NBOX_ARCH)
 namespace {
@@ -399,11 +439,14 @@ namespace {
 // One thread, its own process: fixed buffers (bionic allows small frames only).
 // One thread also means that between the check of a name and its use here nothing
 // in the app's folders changes: the app can change them only through this helper.
+constexpr int kMaxPackages = 8;
 struct Helper {
   char root[PATH_MAX];  // as the kernel names it
   size_t root_len;
-  char package[256];
+  char package[kMaxPackages][256];  // more than one: they share the uid
+  int packages;                     // 0: a process without an app's rights
   uid_t uid;
+  ino_t box;    // the app's end of our socket: what all in the box have at NBOX_FD
   pid_t from;  // who asks: the kernel says so
   int tid;
   char canon[2][PATH_MAX + 256];
@@ -432,17 +475,48 @@ bool own(const char* p, const char* dir, bool user) {
     if (end == p || *end != '/' || u != H->uid / 100000) return false;
     p = end + 1;
   }
-  return under(p, H->package);
+  for (int i = 0; i < H->packages; i++) if (under(p, H->package[i])) return true;
+  return false;
+}
+// The files all apps share (Download, DCIM...): Android's permissions for them aren't
+// checked here. What apps have to themselves in there stays theirs.
+Right shared_right(const char* p) {
+  static const char* const kShared[] = {"/storage/emulated", "/data/media"};
+  static const char* const kOwn[] = {"/Android/data", "/Android/media", "/Android/obb"};
+  for (const char* dir : kShared) {
+    size_t n = strlen(dir);
+    if (strncmp(p, dir, n) != 0 || p[n] != '/') continue;
+    char* end;
+    unsigned long u = strtoul(p + n + 1, &end, 10);
+    if (end == p + n + 1 || (*end && *end != '/') || u != H->uid / 100000 || !H->packages) return NONE;
+    if (*end == '\0') return READ;  // (the folder itself stays)
+    if (!under(end, "/Android")) return WRITE;
+    if (strcmp(end, "/Android") == 0) return READ;
+    for (const char* d : kOwn) {
+      if (strcmp(end, d) == 0) return LOOK;
+      if (under(end, d)) return own(end, d, false) ? WRITE : NONE;
+    }
+    return WRITE;
+  }
+  return NONE;
+}
+// Code that Play services has for the apps using it ("dynamite modules")
+Right module_right(const char* p) {
+  static const char kUserDe[] = "/data/user_de/", kGms[] = "/com.google.android.gms";
+  if (strncmp(p, kUserDe, sizeof(kUserDe) - 1) != 0) return NONE;
+  char* end;
+  unsigned long u = strtoul(p + sizeof(kUserDe) - 1, &end, 10);
+  if (u != H->uid / 100000 || !under(end, kGms)) return NONE;
+  end += sizeof(kGms) - 1;
+  return *end == '\0' ? LOOK : under(end, "/app_chimera") ? READ : NONE;
 }
 // p is a folder on the way to one of the app's
 bool on_the_way(const char* p) {
   static const char* const kWay[] = {
       "/", "/data", "/data/data", "/data/user", "/data/user/0", "/data/user_de", "/data/user_de/0",
       "/data/app", "/data/misc", "/data/misc/profiles", "/data/misc/profiles/cur",
-      "/data/misc/profiles/cur/0", "/storage", "/storage/self", "/storage/self/primary", "/storage/emulated",
-      "/storage/emulated/0", "/storage/emulated/0/Android", "/storage/emulated/0/Android/data",
-      "/storage/emulated/0/Android/media", "/storage/emulated/0/Android/obb", "/mnt", "/mnt/user",
-      "/mnt/user/0", "/mnt/expand", "/sdcard", "/dev", "/dev/socket", "/data/local", "/data/local/tmp", "/data/cache"};
+      "/data/misc/profiles/cur/0", "/data/media", "/storage", "/storage/self", "/storage/self/primary",
+      "/storage/emulated", "/mnt", "/mnt/user", "/mnt/user/0", "/mnt/expand", "/sdcard", "/dev", "/dev/socket", "/data/local", "/data/local/tmp", "/data/cache"};
   for (const char* k : kWay) if (strcmp(p, k) == 0) return true;
   return false;
 }
@@ -464,9 +538,10 @@ Right image_right(const char* p) {
       "/data/misc/textclassifier", "/data/misc/zoneinfo", "/data/misc/fontconfig", "/dev/socket/.nids",
       "/sys/fs/selinux", "/proc", "/etc", "/bin", "/init", "/cache", "/d", "/adb_keys"};
   if (own(p, "/data/data", false) || own(p, "/data/user", true) || own(p, "/data/user_de", true) ||
-      own(p, "/data/misc/profiles/cur", true) || own(p, "/storage/emulated/0/Android/data", false) ||
-      own(p, "/storage/emulated/0/Android/media", false) || own(p, "/storage/emulated/0/Android/obb", false))
+      own(p, "/data/misc/profiles/cur", true))
     return WRITE;
+  if (Right r = shared_right(p)) return r;
+  if (Right r = module_right(p)) return r;
   for (const char* k : kRead) if (under(p, k)) return READ;
   return on_the_way(p) || known_socket(p) ? LOOK : NONE;  // (access() on /dev/binder asks for nbinder's)
 }
@@ -646,8 +721,79 @@ int make_socket(Op op, const Place& at, int type, int* fd) {
   return 0;
 }
 
+// Is `pid` the app's too: in this box, or the app's in a box of its own?
+bool ours(pid_t pid) {
+  if (pid <= 1 || pid == RAW(getpid)) return false;
+  if (pid == H->from) return true;
+  char p[48], l[64], want[64];
+  snprintf(p, sizeof(p), "/proc/%d/fd/%d", pid, NBOX_FD);
+  snprintf(want, sizeof(want), "socket:[%lu]", static_cast<unsigned long>(H->box));
+  long n = RAW(readlinkat, AT_FDCWD, p, l, sizeof(l) - 1);
+  if (n > 0 && (l[n] = '\0', strcmp(l, want) == 0)) return true;
+  uid_t u;
+  return H->packages && nr_recorded_uid(pid, &u) && u == H->uid;
+}
+
+// kill(), and tgkill() if tid isn't 0, on the app's own processes
+long signal_ours(pid_t pid, int sig, pid_t tid) {
+  if (tid) {
+    if (!ours(pid)) return errno = EPERM, -1;
+    return RAW(tgkill, pid, tid, sig);
+  }
+  if (pid > 0) {
+    if (ours(pid)) return RAW(kill, pid, sig);
+    return errno = RAW(kill, pid, 0) == -1 && errno == ESRCH ? ESRCH : EPERM, -1;
+  }
+  if (pid == -1) return errno = EPERM, -1;
+  long group = pid ? -pid : RAW(getpgid, H->from), sent = 0;
+  int dir = static_cast<int>(RAW(openat, AT_FDCWD, "/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0));
+  long n;
+  while (group > 1 && (n = RAW(getdents64, dir, H->out, sizeof(H->out))) > 0) {
+    for (long at = 0; at < n;) {
+      // struct linux_dirent64: ino (8), off (8), length (2), type (1), name
+      unsigned short len;
+      memcpy(&len, H->out + at + 16, sizeof(len));
+      char* end;
+      const char* name = H->out + at + 19;
+      long p = strtol(name, &end, 10);
+      if (end != name && *end == '\0' && RAW(getpgid, p) == group && ours(static_cast<pid_t>(p)) &&
+          RAW(kill, p, sig) == 0)
+        sent++;
+      at += len;
+    }
+  }
+  RAW(close, dir);
+  return sent ? 0 : (errno = ESRCH, -1);
+}
+
+// A socket by an abstract name. Anyone may have taken a name, so whose it is counts.
+int make_abstract(Op op, const char* name, size_t n, int type, int* fd) {
+  struct sockaddr_un a = {};
+  a.sun_family = AF_UNIX;
+  if (n == 0 || n > sizeof(a.sun_path) - 1) return EINVAL;
+  memcpy(a.sun_path + 1, name, n);
+  // the names of native mode's own programs
+  static const char* const kTaken[] = {"ndisplay", "nscreen", "nphone", "nsensors", "nupdate", "nkeys", "ninput"};
+  if (op == BIND)
+    for (const char* k : kTaken)
+      if (strlen(k) == n && memcmp(k, name, n) == 0) return EADDRINUSE;
+  int s = static_cast<int>(RAW(socket, AF_UNIX, type | SOCK_CLOEXEC, 0));
+  if (s < 0) return errno;
+  socklen_t len = static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+  int e = 0;
+  if ((op == BIND ? RAW(bind, s, &a, len) : RAW(connect, s, &a, len)) != 0) {
+    e = errno;
+  } else if (op == CONNECT) {
+    struct ucred c = {};
+    socklen_t cl = sizeof(c);
+    if (RAW(getsockopt, s, SOL_SOCKET, SO_PEERCRED, &c, &cl) != 0 || !ours(c.pid)) e = ECONNREFUSED;
+  }
+  if (e) RAW(close, s); else *fd = s;
+  return e;
+}
+
 // Log packets: the app's end carries whole packets; ours goes on to the log.
-struct Relay { int from, to; };
+struct Relay { int from, to; pid_t pid; };
 Relay g_relay[16];
 int g_relays;
 
@@ -659,10 +805,23 @@ int relay(int* fd) {
     g_relays--;
   }
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) return errno;
-  g_relay[g_relays++] = {pair[0], *fd};
+  g_relay[g_relays++] = {pair[0], *fd, H->from};
   *fd = pair[1];
   return 0;
 }
+
+// A named pipe waits for its other end to be opened, which may be the next request: a
+// process of its own does that one.
+bool g_apart;
+bool go_apart() {  // true: the other process has it now
+  pid_t me = static_cast<pid_t>(RAW(getpid)), p = fork();
+  if (p != 0) return p > 0;
+  g_apart = true;
+  prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+  if (RAW(getppid) != me) _exit(0);
+  return false;
+}
+constexpr long kLater = -2;
 
 // Does one request. Returns the answer; *fd: an fd that goes with it.
 long serve(const Ask& q, const char* p1, const char* p2, const char* value, const int* fds, int* fd,
@@ -680,6 +839,12 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
     if (cwd < 0) return errno = EACCES, -1;
     if (rel1 && !(q.fds & DIR1)) dir1 = cwd;
     if (rel2 && !(q.fds & DIR2)) dir2 = cwd;
+  }
+  if (q.op == KILL)
+    return signal_ours(static_cast<pid_t>(q.a[0]), static_cast<int>(q.a[1]), static_cast<pid_t>(q.a[2]));
+  if (!p1 && (q.op == BIND || q.op == CONNECT)) {
+    int e = make_abstract(static_cast<Op>(q.op), value, q.len3, static_cast<int>(q.a[0]), fd);
+    return e ? (errno = e, -1) : 0;
   }
   if (!p1 && !(q.fds & DIR1)) return errno = EFAULT, -1;
   size_t room = q.len3 < sizeof(H->out) ? q.len3 : sizeof(H->out);
@@ -713,6 +878,10 @@ long serve(const Ask& q, const char* p1, const char* p2, const char* value, cons
 #endif
       NEED((flags & O_PATH) ? LOOK : writes ? WRITE : READ);
       long r;
+      struct stat st;
+      if (!(flags & (O_PATH | O_NONBLOCK)) && at.name[0] &&
+          RAW(newfstatat, at.parent, at.name, &st, nofollow) == 0 && S_ISFIFO(st.st_mode) && go_apart())
+        return kLater;
       if (at.name[0]) {
         r = RAW(openat, at.parent, at.name, flags | O_CLOEXEC | (at.magic ? 0 : O_NOFOLLOW), static_cast<int>(q.a[1]));
       } else {  // a folder (or, by an empty path, nothing openat() takes)
@@ -874,7 +1043,7 @@ bool one(int sock) {
          (!q.len1 || !p[q.len1 - 1]) && (!q.len2 || !p[q.len1 + q.len2 - 1]) &&
          nfds == 1 + !!(q.fds & DIR1) + !!(q.fds & DIR2) + !!(q.fds & EXTRA);
     size_t vlen = ok ? left - q.len1 - q.len2 : 0;
-    bool has_value = q.op == SETXATTR || q.op == UTIMENS;
+    bool has_value = q.op == SETXATTR || q.op == UTIMENS || q.op == BIND || q.op == CONNECT;
     ok = ok && vlen == (has_value ? q.len3 : 0);
   }
   if (ok) {
@@ -887,6 +1056,10 @@ bool one(int sock) {
     errno = 0;
     if (needs2 && !p2) a.ret = -1, errno = EFAULT;
     else a.ret = serve(q, p1, p2, H->in + sizeof(q) + q.len1 + q.len2, fds + 1, &fd, &a.len);
+    if (a.ret == kLater) {
+      for (int i = 0; i < nfds; i++) RAW(close, fds[i]);
+      return true;
+    }
     if (a.ret == -1) a.err = errno, a.len = 0;
     if (a.err == NBOX_REFUSED) a.err = EIO;
     struct iovec w[2] = {{&a, sizeof(a)}, {H->out, a.len}};
@@ -900,6 +1073,7 @@ bool one(int sock) {
       memcpy(CMSG_DATA(h), &fd, sizeof(int));
     }
     sendmsg(fds[0], &r, MSG_NOSIGNAL | MSG_DONTWAIT);
+    if (g_apart) _exit(0);
     if (fd >= 0) RAW(close, fd);
   }
   for (int i = 0; i < nfds; i++) RAW(close, fds[i]);
@@ -909,6 +1083,8 @@ bool one(int sock) {
 [[noreturn]] void help(int sock) {
   prctl(PR_SET_NAME, "nbox", 0, 0, 0);
   prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+  setsid();  // not in the app's group: what ends that isn't for us
+  signal(SIGCHLD, SIG_IGN);  // (go_apart()'s)
   // nothing of the app's stays open here
   for (int fd = 0; fd < 4096; fd++) if (fd != sock) RAW(close, fd);
   RAW(openat, AT_FDCWD, "/dev/null", O_RDWR, 0), RAW(dup3, 0, 1, 0), RAW(dup3, 0, 2, 0);
@@ -921,7 +1097,12 @@ bool one(int sock) {
       if (!p[1 + i].revents) continue;
       ssize_t k = recv(g_relay[i].from, H->out, sizeof(H->out), MSG_DONTWAIT);
       if (k > 0) {
-        send(g_relay[i].to, H->out, static_cast<size_t>(k), MSG_NOSIGNAL | MSG_DONTWAIT);
+        char magic[4];
+        memcpy(magic, NBOX_LOG_MAGIC, 4);
+        struct iovec v[3] = {{magic, 4}, {&g_relay[i].pid, sizeof(pid_t)}, {H->out, static_cast<size_t>(k)}};
+        struct msghdr m = {};
+        m.msg_iov = v, m.msg_iovlen = 3;
+        sendmsg(g_relay[i].to, &m, MSG_NOSIGNAL | MSG_DONTWAIT);
       } else if (k == 0 || errno != EAGAIN) {
         RAW(close, g_relay[i].from), RAW(close, g_relay[i].to);
         g_relay[i] = g_relay[--g_relays];
@@ -938,10 +1119,10 @@ bool one(int sock) {
 #define HELP(nr) IS(nr), SAY(NBOX_REFUSED)
 #define NEVER(nr) IS(nr), SAY(EPERM)
 #define ARG0 BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args))
-#define ONLY0(nr, v)                                                                  \
+#define ONLY0(nr, v, e)                                                                 \
   BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 4), ARG0,                                \
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, static_cast<uint32_t>(v), 0, 1),            \
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), SAY(EPERM)
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), SAY(e)
 
 int shut() {
   const uint32_t me = static_cast<uint32_t>(RAW(getpid));
@@ -967,7 +1148,7 @@ int shut() {
       NEVER(463), NEVER(464), NEVER(465), NEVER(466),  // setxattrat and its like
       NEVER(467), NEVER(468), NEVER(469),  // open_tree_attr, file_getattr, file_setattr
       // other programs
-      NEVER(__NR_ptrace), NEVER(__NR_process_vm_readv), NEVER(__NR_process_vm_writev), NEVER(__NR_tkill),
+      NEVER(__NR_ptrace), NEVER(__NR_process_vm_writev), NEVER(__NR_tkill),
       NEVER(434 /* pidfd_open */), NEVER(438 /* pidfd_getfd */), NEVER(424 /* pidfd_send_signal */),
       NEVER(440 /* process_madvise */), NEVER(448 /* process_mrelease */), NEVER(__NR_kcmp),
       NEVER(__NR_perf_event_open), NEVER(__NR_bpf), NEVER(__NR_unshare), NEVER(__NR_setns),
@@ -975,8 +1156,9 @@ int shut() {
       NEVER(__NR_add_key), NEVER(__NR_request_key), NEVER(__NR_keyctl), NEVER(__NR_migrate_pages),
       NEVER(__NR_move_pages), NEVER(__NR_mq_open), NEVER(__NR_mq_unlink), NEVER(__NR_shmget), NEVER(__NR_shmat),
       NEVER(__NR_msgget), NEVER(__NR_semget),
-      ONLY0(__NR_kill, 0), ONLY0(__NR_tgkill, 0), ONLY0(__NR_rt_sigqueueinfo, 0), ONLY0(__NR_rt_tgsigqueueinfo, 0),
-      ONLY0(__NR_prlimit64, 0),
+      ONLY0(__NR_kill, 0, NBOX_REFUSED), ONLY0(__NR_tgkill, 0, NBOX_REFUSED), ONLY0(__NR_rt_sigqueueinfo, 0, EPERM),
+      ONLY0(__NR_rt_tgsigqueueinfo, 0, EPERM), ONLY0(__NR_prlimit64, 0, EPERM),
+      ONLY0(__NR_process_vm_readv, 0, EPERM),  // (how a stack is read safely: one's own)
       // local sockets by name; a pair may not be of datagrams (those go to any name too)
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 4), ARG0,
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 0, 1), SAY(NBOX_REFUSED), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
@@ -987,7 +1169,7 @@ int shut() {
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
   constexpr size_t n = sizeof(f) / sizeof(f[0]);
   // signals only to itself (pid 0 is its group: everyone's here)
-  const uint32_t signals[] = {__NR_kill, __NR_tgkill, __NR_rt_sigqueueinfo, __NR_rt_tgsigqueueinfo};
+  const uint32_t signals[] = {__NR_process_vm_readv, __NR_kill, __NR_tgkill, __NR_rt_sigqueueinfo, __NR_rt_tgsigqueueinfo};
   for (size_t i = 0; i + 2 < n; i++)
     for (uint32_t s : signals)
       if (f[i].code == (BPF_JMP | BPF_JEQ | BPF_K) && f[i].k == s && f[i].jf == 4) f[i + 2].k = me;
@@ -1001,51 +1183,94 @@ int shut() {
   return static_cast<int>(r);
 }
 
-// The package of `uid` in the list. 1: there, 0: not, -1: can't tell
-int listed(uid_t uid, const char* root, char* package, size_t size) {
-  char buf[1024];
-  int dir = static_cast<int>(RAW(openat, AT_FDCWD, root, O_PATH | O_DIRECTORY | O_CLOEXEC, 0));
-  if (dir < 0) return -1;
-  int fd = static_cast<int>(RAW(openat, dir, &NBOX_LIST[1], O_RDONLY | O_CLOEXEC, 0));
-  int e = errno;
-  RAW(close, dir);
-  if (fd < 0) return e == ENOENT ? 0 : -1;
-  char want[16];
-  int wn = snprintf(want, sizeof(want), "%u ", uid), found = 0;
+struct Who {
+  char package[kMaxPackages][256];
+  int n;
+};
+
+// The lines of a file under root, each to `each` until that says true. -1: no such
+// file (or none that can be read), else 0.
+template <typename F>
+int lines(int root, const char* path, F each) {
+  static char buf[8192];
+  int fd = static_cast<int>(RAW(openat, root, path + 1, O_RDONLY | O_CLOEXEC, 0));
+  if (fd < 0) return -1;
   size_t have = 0;
+  bool skip = false, done = false;
   ssize_t n;
-  while (!found && (n = read(fd, buf + have, sizeof(buf) - 1 - have)) > 0) {
+  while (!done && (n = read(fd, buf + have, sizeof(buf) - 1 - have)) > 0) {
     have += static_cast<size_t>(n);
     buf[have] = '\0';
     char *line = buf, *nl;
-    while ((nl = strchr(line, '\n')) != nullptr) {
+    while (!done && (nl = strchr(line, '\n')) != nullptr) {
       *nl = '\0';
-      if (strncmp(line, want, static_cast<size_t>(wn)) == 0) {
-        size_t l = strlen(line + wn);
-        found = l == 0 || l >= size || strchr(line + wn, '/') || line[wn] == '.' ? -1 : 1;
-        if (found == 1) strcpy(package, line + wn);
-        break;
-      }
+      if (!skip) done = each(line);
+      skip = false;
       line = nl + 1;
     }
     have = strlen(line);
     memmove(buf, line, have + 1);
-    if (have >= sizeof(buf) - 1) found = -1;
+    if (have >= sizeof(buf) - 1) have = 0, skip = true;  // (not one of ours)
   }
+  if (!done && !skip && have) each(buf);
   RAW(close, fd);
-  return found;
+  return 0;
+}
+
+// Is `uid` to have a box? 1: yes, 0: no, -1: can't tell.
+// The apps that do: all but Android's own with more rights than apps have (signed with
+// its key, or "privapp": Settings, Play services, the launcher...).
+int who_is(uid_t uid, const char* root, Who* who) {
+  who->n = 0;
+  uid_t app = uid % 100000;
+  bool isolated = app >= 90000;
+  if (!isolated && (app < 10000 || app >= 20000)) return 0;
+  int dir = static_cast<int>(RAW(openat, AT_FDCWD, root, O_PATH | O_DIRECTORY | O_CLOEXEC, 0));
+  if (dir < 0) return -1;
+  int r = 0;
+  if (RAW(faccessat, dir, &NBOX_ON[1], F_OK) == 0) {
+    r = isolated;
+    bool more = false;
+    if (!isolated && lines(dir, NBOX_PACKAGES, [&](char* l) {
+          // PACKAGE UID DEBUGGABLE FOLDER SEINFO GIDS ...
+          char* f[5];
+          int n = 0;
+          for (char* p = l; p && n < 5; n++) {
+            f[n] = p;
+            if ((p = strchr(p, ' ')) != nullptr) *p++ = '\0';
+          }
+          if (n < 5 || strtoul(f[1], nullptr, 10) != app) return false;
+          if (strncmp(f[4], "default:", 8) != 0 || strstr(f[4], ":privapp")) more = true;
+          else if (!*f[0] || f[0][0] == '.' || strchr(f[0], '/') || strlen(f[0]) >= sizeof(who->package[0]) ||
+                   who->n == kMaxPackages) more = true;
+          else strcpy(who->package[who->n++], f[0]);
+          return false;
+        }) != 0) {
+      r = -1;
+    }
+    if (who->n && !more) r = 1;
+    if (r == 1) lines(dir, NBOX_EXCEPT, [&](char* l) {
+        if (isolated) r = strcmp(l, NBOX_ISOLATED) != 0;
+        for (int i = 0; i < who->n; i++) if (strcmp(l, who->package[i]) == 0) r = 0;
+        return r == 0;
+      });
+  }
+  RAW(close, dir);
+  return r;
 }
 
 }  // namespace
 
 int nbx_enter(uid_t uid, const char* root) {
-  char package[256];
-  int l = listed(uid, root, package, sizeof(package));
+  static Who who;  // (one thread: zygote's new process)
+  int l = who_is(uid, root, &who);
   if (l <= 0) return l;
   int pair[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return -1;
   int on = 1;
   if (setsockopt(pair[0], SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) != 0) return -1;
+  struct stat end;
+  if (RAW(fstat, pair[1], &end) != 0) return -1;
   // Not the app's child: it would see it end, or wait for it.
   pid_t mid = fork();
   if (mid < 0) return -1;
@@ -1054,7 +1279,9 @@ int nbx_enter(uid_t uid, const char* root) {
     if (p != 0) _exit(p < 0);
     static Helper h;
     H = &h;
-    strcpy(h.package, package);
+    memcpy(h.package, who.package, sizeof(h.package));
+    h.packages = who.n;
+    h.box = end.st_ino;
     h.uid = uid;
     int fd = static_cast<int>(RAW(openat, AT_FDCWD, root, O_PATH | O_DIRECTORY | O_CLOEXEC, 0));
     if (fd < 0 || fd_name(fd, h.root, sizeof(h.root)) != 0) _exit(1);

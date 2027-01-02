@@ -23,8 +23,15 @@
 
 #define NBOX_FD 1000
 #define NBOX_REFUSED 133  // EHWPOISON: what the filter answers, and nothing else here does
-// "UID PACKAGE" lines: the apps that get a box. No app in one can write it.
-#define NBOX_LIST "/data/misc/nbox/apps"
+// The switch: while this file is there, apps get a box (which ones: who_is()). In
+// NBOX_EXCEPT, one a line, are the packages that don't, and maybe NBOX_ISOLATED for the
+// processes without an app's rights (web pages'). No app in a box can write either.
+#define NBOX_ON "/data/misc/nbox/on"
+#define NBOX_EXCEPT "/data/misc/nbox/except"
+#define NBOX_ISOLATED "(isolated)"
+#define NBOX_PACKAGES "/data/system/packages.list"  // Android's own, of all installed apps
+// A boxed app's log packets reach nlogd as the helper's: this, the app's pid, the packet.
+#define NBOX_LOG_MAGIC "\xfenbx"
 
 int nbx_openat(int, const char*, int, int);
 int nbx_faccessat(int, const char*, int);
@@ -59,7 +66,14 @@ int nbx_socket(int, int, int);
 int nbx_bind(int, const struct sockaddr*, socklen_t);
 int nbx_connect(int, const struct sockaddr*, socklen_t);
 int nbx_close(int);
+int nbx_kill(pid_t, int);
+int nbx_tgkill(pid_t, pid_t, int);
+// What libc's syscall() answers when the filter refused the call.
+long nbx_syscall(long number, const long* a);
 
-// Puts this process, for good, in the box of `uid`'s app if the list has it.
-// 1: in it, 0: not listed, -1: it should be and isn't (it must not go on).
+// native_root.cpp: the uid `pid` recorded for itself. False: none.
+bool nr_recorded_uid(pid_t pid, uid_t* uid);
+
+// Puts this process, for good, in the box of `uid`'s app if it's to have one.
+// 1: in it, 0: it isn't, -1: it should be and isn't (it must not go on).
 int nbx_enter(uid_t uid, const char* root);

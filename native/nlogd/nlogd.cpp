@@ -82,6 +82,14 @@ int main(int argc, char** argv) {
         pid = cred.pid;
       }
     }
+    // from an app in a box: its helper's packet says which (bionic-paths/native_nbox.h)
+    constexpr size_t kBox = 4 + sizeof(pid_t);
+    if (memcmp(buf, "\xfenbx", 4) == 0) {
+      if (static_cast<size_t>(n) < kBox + 11 + 2) continue;
+      memcpy(&pid, buf + 4, sizeof(pid));
+      n -= static_cast<ssize_t>(kBox);
+      memmove(buf, buf + kBox, static_cast<size_t>(n));
+    }
     uint8_t id = buf[0];
     if (id == 2 || id == 5 || id == 6) continue;  // events, stats, security: binary
     uint16_t tid;

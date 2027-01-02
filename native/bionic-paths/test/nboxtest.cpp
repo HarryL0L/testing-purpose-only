@@ -51,8 +51,11 @@ static void* many(void*) {
   return nullptr;
 }
 
-static int app(pid_t other, pid_t helperless) {
-  (void)helperless;
+// (native_root.cpp's)
+static pid_t g_mate;  // the same app in a box of its own, or so its record says
+bool nr_recorded_uid(pid_t pid, uid_t* uid) { *uid = 10123; return pid == g_mate; }
+
+static int app(pid_t other, pid_t mate) {
   setbuf(stdout, nullptr);
   is("not listed: no box", nbx_enter(10999, R.c_str()) == 0 && open(P("/data/data/a.two/f"), O_RDONLY) >= 0);
   // (libc's own, in native_root.cpp, records the new process's ids in a file)
@@ -65,9 +68,10 @@ static int app(pid_t other, pid_t helperless) {
   is("local socket refused", no(syscall(__NR_socket, AF_UNIX, SOCK_STREAM, 0), NBOX_REFUSED));
   is("datagram pair refused", [] { int p[2]; return no(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, p), EPERM); }());
   is("internet socket", [] { int s = nbx_socket(AF_INET, SOCK_STREAM, 0); return s >= 0 && nbx_close(s) == 0; }());
-  is("kill another", no(kill(other, 0), EPERM));
-  is("kill the group", no(kill(0, 0), EPERM));
-  is("kill everyone", no(kill(-1, 0), EPERM));
+  is("kill another", no(nbx_kill(other, 0), EPERM) && no(kill(other, 0), NBOX_REFUSED) && no(nbx_tgkill(other, other, 0), EPERM));
+  is("kill everyone", no(nbx_kill(-1, 0), EPERM));
+  is("kill what isn't there", no(nbx_kill(4194000, 0), ESRCH));
+  is("signal the app's other process", nbx_kill(mate, 0) == 0);
   is("signal itself", kill(getpid(), 0) == 0 && syscall(__NR_tgkill, getpid(), gettid(), 0) == 0);
   is("limits of another", no(syscall(__NR_prlimit64, other, 7, nullptr, nullptr), EPERM));
   is("read another's memory", no(syscall(__NR_process_vm_readv, other, nullptr, 0, nullptr, 0, 0), EPERM));
@@ -176,8 +180,11 @@ static int app(pid_t other, pid_t helperless) {
   int l = con("/dev/socket/logdw", SOCK_DGRAM);
   is("the log", l >= 0 && write(l, "logged", 6) == 6);
   usleep(200000);
-  is("the log arrived", get(op("/data/data/a.one/logseen")) == "logged");
-  is("abstract name", [] { struct sockaddr_un a = {}; a.sun_family = AF_UNIX; strcpy(a.sun_path + 1, "nkeys"); int s = nbx_socket(AF_UNIX, SOCK_STREAM, 0); return no(nbx_connect(s, reinterpret_cast<struct sockaddr*>(&a), 8), ECONNREFUSED); }());
+  is("the log arrived", get(op("/data/data/a.one/logseen")) == std::string(NBOX_LOG_MAGIC) + std::to_string(getpid()) + "logged");
+  auto abs = [](const char* n, bool bind, int* out = nullptr) { struct sockaddr_un a = {}; a.sun_family = AF_UNIX; strcpy(a.sun_path + 1, n); int s = nbx_socket(AF_UNIX, SOCK_STREAM, 0); socklen_t l = 3 + strlen(n); if (out) *out = s; return bind ? nbx_bind(s, reinterpret_cast<struct sockaddr*>(&a), l) : nbx_connect(s, reinterpret_cast<struct sockaddr*>(&a), l); };
+  is("abstract name: another's", no(abs("nboxtest.other", false), ECONNREFUSED) && no(abs("nboxtest.none", false), ECONNREFUSED));
+  is("abstract name: its own", [&] { int s, c; char b[2]; if (abs("nboxtest.own", true, &s) || listen(s, 1) || abs("nboxtest.own", false, &c) || write(c, "x", 1) != 1) return false; int k = accept(s, nullptr, nullptr); return read(k, b, 1) == 1 && b[0] == 'x'; }());
+  is("abstract name: native mode's", no(abs("nphone", true), EADDRINUSE));
   struct sockaddr_un own = un("/data/data/a.one/sock");
   int srv = nbx_socket(AF_UNIX, SOCK_STREAM, 0);
   is("its own socket: bind, listen, connect", nbx_bind(srv, reinterpret_cast<struct sockaddr*>(&own), sizeof(own)) == 0 && listen(srv, 1) == 0 && con("/data/data/a.one/sock") >= 0);
@@ -192,12 +199,41 @@ static int app(pid_t other, pid_t helperless) {
   pid_t kid = fork();
   if (kid == 0) _exit(get(op("/data/data/a.one/f")) == "one" && op("/data/data/a.two/f") == -1 ? 7 : 1);
   int ws;
+  is("ends what it started, and its group", [] {
+    int ws, k = fork();
+    if (k == 0) for (;;) pause();
+    if (nbx_kill(k, SIGTERM) || waitpid(k, &ws, 0) != k || !WIFSIGNALED(ws) || WTERMSIG(ws) != SIGTERM) return false;
+    k = fork();
+    if (k == 0) { setpgid(0, 0); for (;;) pause(); }
+    setpgid(k, k);
+    return nbx_kill(-k, SIGKILL) == 0 && waitpid(k, &ws, 0) == k && WIFSIGNALED(ws);
+  }());
+  is("a child signals itself", [] { int ws, k = fork(); if (k == 0) { nbx_kill(getpid(), SIGUSR1); _exit(0); } return waitpid(k, &ws, 0) == k && WIFSIGNALED(ws) && WTERMSIG(ws) == SIGUSR1; }());
+  is("another's group", no(nbx_kill(-getpgid(other), 0), ESRCH));
+  is("reads its own memory safely", [] { int x = 5, y = 0; struct iovec a = {&y, 4}, b = {&x, 4}; return syscall(__NR_process_vm_readv, getpid(), &a, 1, &b, 1, 0) == 4 && y == 5; }());
+  is("a pipe by name, its two ends", [] {
+    if (nbx_mknodat(AT_FDCWD, P("/data/data/a.one/q"), S_IFIFO | 0600, 0)) return false;
+    int ws, k = fork();
+    if (k == 0) { int w = op("/data/data/a.one/q", O_WRONLY); _exit(w >= 0 && write(w, "through", 7) == 7 ? 7 : 1); }
+    bool good = get(op("/data/data/a.one/q")) == "through";
+    return waitpid(k, &ws, 0) == k && WEXITSTATUS(ws) == 7 && good;
+  }());
+  // files all share
+  is("shared: makes, reads", [] { int a = op("/storage/emulated/0/Download/n", O_CREAT | O_RDWR); bool r = a >= 0; nbx_close(a); return r && get(op("/sdcard/Download/f")) == "dl" && nbx_unlinkat(AT_FDCWD, P("/sdcard/Download/n"), 0) == 0; }());
+  is("shared: lists", nbx_close(op("/storage/emulated/0", O_RDONLY | O_DIRECTORY)) == 0);
+  is("shared: its own", nbx_mkdirat(AT_FDCWD, P("/storage/emulated/0/Android/data/a.one"), 0700) == 0);
+  is("shared: another's own", no(op("/storage/emulated/0/Android/data/a.two/f"), EACCES) && no(op("/storage/emulated/0/Android/data", O_RDONLY | O_DIRECTORY), EACCES));
+  is("shared: not the whole", no(nbx_renameat2(AT_FDCWD, P("/storage/emulated/0/Android"), AT_FDCWD, P("/storage/emulated/0/x"), 0), EACCES) && no(nbx_unlinkat(AT_FDCWD, P("/storage/emulated/0"), AT_REMOVEDIR), EACCES));
+  is("another user's", no(op("/storage/emulated/10/f"), EACCES));
+  is("Play services' modules", get(op("/data/user_de/0/com.google.android.gms/app_chimera/m")) == "mod" && no(op("/data/user_de/0/com.google.android.gms/app_chimera/m", O_RDWR), EACCES) && no(op("/data/user_de/0/com.google.android.gms/f"), EACCES));
+  is("the second package of its uid", get(op("/data/data/a.shared/f")) == "sh");
+  is("bare calls by number", [] { char b[40]; long a[6] = {AT_FDCWD, reinterpret_cast<long>(P("/data/data/a.one/f")), 0, 0}, l[6] = {AT_FDCWD, reinterpret_cast<long>("/proc/self/exe"), reinterpret_cast<long>(b), 40}; return get(static_cast<int>(nbx_syscall(__NR_openat, a))) == "one" && nbx_syscall(__NR_readlinkat, l) > 3 && no(nbx_syscall(437, a), ENOSYS); }());
   is("a child is in it too", waitpid(kid, &ws, 0) == kid && WEXITSTATUS(ws) == 7);
   is("no other child", waitpid(-1, &ws, WNOHANG) == -1 && errno == ECHILD);
   // lies to the helper
   auto raw = [](const void* p, size_t n, bool fd) { struct iovec v = {const_cast<void*>(p), n}; struct msghdr m = {}; m.msg_iov = &v, m.msg_iovlen = 1; alignas(8) char c[CMSG_SPACE(4)] = {}; int s[2]; if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, s)) return; if (fd) { m.msg_control = c, m.msg_controllen = sizeof(c); auto* h = CMSG_FIRSTHDR(&m); h->cmsg_level = SOL_SOCKET, h->cmsg_type = SCM_RIGHTS, h->cmsg_len = CMSG_LEN(4); memcpy(CMSG_DATA(h), &s[1], 4); } sendmsg(NBOX_FD, &m, 0); close(s[0]), close(s[1]); };
   srand(1);
-  for (int i = 0; i < 20000; i++) { unsigned char j[300]; for (auto& x : j) x = rand(); if (i % 2) { memset(j, 0, 56); j[0] = rand() % 26; j[12] = rand() % 80, j[16] = rand() % 80, j[20] = rand() % 80; } raw(j, rand() % sizeof(j) + 1, i % 7); }
+  for (int i = 0; i < 20000; i++) { unsigned char j[300]; for (auto& x : j) x = rand(); if (i % 2) { memset(j, 0, 56); j[0] = rand() % 25; j[12] = rand() % 80, j[16] = rand() % 80, j[20] = rand() % 80; } raw(j, rand() % sizeof(j) + 1, i % 7); }
   is("nonsense doesn't end it", get(op("/data/data/a.one/f")) == "one");
   struct timespec a0, a1;
   clock_gettime(CLOCK_MONOTONIC, &a0);
@@ -220,11 +256,47 @@ int main() {
   char t[] = "/tmp/nboxtest.XXXXXX";
   std::string base = mkdtemp(t);
   R = base + "/root";
-  for (const char* d : {"", "/data", "/data/data", "/data/data/a.one", "/data/data/a.two", "/data/data/a.one.more", "/data/data/a.on", "/data/user", "/data/misc", "/data/misc/nbox", "/data/system", "/system", "/system/lib", "/system/etc", "/dev", "/dev/socket"}) mkdir(P(d), 0700);
+  for (const char* d : {"", "/data", "/data/data", "/data/data/a.one", "/data/data/a.two", "/data/data/a.one.more", "/data/data/a.on", "/data/user", "/data/misc", "/data/misc/nbox", "/data/system", "/system", "/system/lib", "/system/etc", "/dev", "/dev/socket", "/data/data/a.shared", "/data/data/a.priv", "/storage", "/storage/emulated", "/storage/emulated/0", "/storage/emulated/10", "/storage/emulated/0/Download", "/storage/emulated/0/Android", "/storage/emulated/0/Android/data", "/storage/emulated/0/Android/data/a.two", "/data/user_de", "/data/user_de/0", "/data/user_de/0/com.google.android.gms", "/data/user_de/0/com.google.android.gms/app_chimera"}) mkdir(P(d), 0700);
   put("/data/data/a.one/f", "one"), put("/data/data/a.two/f", "two"), put("/data/data/a.one.more/f", "x"), put("/data/data/a.on/f", "x");
   put("/data/system/secret", "s"), put("/system/lib/x.so", "lib"), put("/system/etc/h", "etc"), put("/../outside", "o");
-  put("/data/misc/nbox/apps", "10001 b\n10123 a.one\n1012 c\n");
-  int r = symlink("../data", P("/data/user/0")) | symlink("system/etc", P("/etc")) | symlink("f", P("/data/data/a.one/in")) | symlink("../a.two/f", P("/data/data/a.one/out")) | symlink("../a.two", P("/data/data/a.one/outdir")) | symlink(P("/data/data/a.two/f"), P("/data/data/a.one/abs"));
+  put("/data/data/a.shared/f", "sh"), put("/storage/emulated/0/Download/f", "dl"), put("/storage/emulated/10/f", "x"), put("/storage/emulated/0/Android/data/a.two/f", "x");
+  put("/data/user_de/0/com.google.android.gms/app_chimera/m", "mod"), put("/data/user_de/0/com.google.android.gms/f", "x");
+  put("/data/system/packages.list", ("a.long 10001 0 /data/user/0/a.long default:targetSdkVersion=30 " + std::string(9000, '1') + " 0\n"
+      "a.one 10123 0 /data/user/0/a.one default:targetSdkVersion=30 none 0 1 1 @null\n"
+      "a.shared 10123 0 /data/user/0/a.shared default:targetSdkVersion=30 none 0 1 1 @null\n"
+      "a.priv 10124 0 /data/user/0/a.priv default:privapp:targetSdkVersion=30 none 0 1 1 @null\n"
+      "a.plat 10125 0 /data/user/0/a.plat platform:targetSdkVersion=30 none 0 1 1 @null\n"
+      "a.mixed 10126 0 /data/user/0/a.mixed default:targetSdkVersion=30 none 0 1 1 @null\n"
+      "a.mixed2 10126 0 /data/user/0/a.mixed2 default:privapp:targetSdkVersion=30 none 0 1 1 @null\n"
+      "a.out 10127 0 /data/user/0/a.out default:targetSdkVersion=30 none 0 1 1 @null\n"
+      "a.last 10128 0 /data/user/0/a.last default:targetSdkVersion=30 none 0 1 1 @null\n").c_str());
+  put("/data/misc/nbox/except", "a.out\na.las\n");
+  auto enters = [](uid_t u) { int st, p = fork(); if (p == 0) _exit(nbx_enter(u, R.c_str()) + 1); waitpid(p, &st, 0); return WEXITSTATUS(st) - 1; };
+  is("switched off: nobody", enters(10123) == 0 && enters(99001) == 0);
+  put("/data/misc/nbox/on", "");
+  is("switched on: apps", enters(10123) == 1 && enters(10128) == 1 && enters(99001) == 1);
+  is("not Android's own, nor the exceptions", enters(1000) == 0 && enters(10124) == 0 && enters(10125) == 0 && enters(10126) == 0 && enters(10127) == 0 && enters(10999) == 0);
+  is("another user's", enters(1010128) == 1);
+  {
+    int st, p = fork();
+    if (p == 0) {
+      struct stat s;
+      if (nbx_enter(99001, R.c_str()) != 1) _exit(1);
+      _exit(get(op("/system/lib/x.so")) == "lib" && no(op("/data/data/a.one/f"), EACCES) && no(op("/storage/emulated/0/Download/f"), EACCES) && nbx_fstatat64(AT_FDCWD, P("/data/data"), &s, 0) == 0 ? 7 : 2);
+    }
+    waitpid(p, &st, 0);
+    is("a web page's process: the system's files only", WEXITSTATUS(st) == 7);
+  }
+  put("/data/misc/nbox/except", "a.out\n(isolated)\n");
+  is("web pages' processes as an exception", enters(99001) == 0 && enters(10123) == 1);
+  {
+    struct sockaddr_un a = {};
+    a.sun_family = AF_UNIX;
+    strcpy(a.sun_path + 1, "nboxtest.other");
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (bind(s, reinterpret_cast<struct sockaddr*>(&a), 17) || listen(s, 5)) perror("abstract"), exit(2);
+  }
+  int r = symlink("storage/emulated/0", P("/sdcard")) | symlink("../data", P("/data/user/0")) | symlink("system/etc", P("/etc")) | symlink("f", P("/data/data/a.one/in")) | symlink("../a.two/f", P("/data/data/a.one/out")) | symlink("../a.two", P("/data/data/a.one/outdir")) | symlink(P("/data/data/a.two/f"), P("/data/data/a.one/abs"));
   if (r) perror("symlink");
   int nb = listen_at("/dev/socket/nbinder", SOCK_STREAM), lg = listen_at("/dev/socket/logdw", SOCK_DGRAM);
   listen_at("/dev/socket/zygote", SOCK_STREAM), listen_at("/dev/socket/property_service", SOCK_STREAM), listen_at("/data/data/a.two/sock", SOCK_STREAM);
@@ -233,7 +305,7 @@ int main() {
   pid_t srv = fork();
   if (srv == 0) {
     prctl(PR_SET_PDEATHSIG, SIGKILL);
-    if (fork() == 0) { prctl(PR_SET_PDEATHSIG, SIGKILL); char b[100]; ssize_t n = recv(lg, b, 99, 0); b[n > 0 ? n : 0] = 0; put("/data/data/a.one/logseen", b); _exit(0); }
+    if (fork() == 0) { prctl(PR_SET_PDEATHSIG, SIGKILL); char b[100]; ssize_t n = recv(lg, b, 99, 0); b[n > 0 ? n : 0] = 0; int pid = 0; memcpy(&pid, b + 4, 4); put("/data/data/a.one/logseen", (std::string(b, 4) + std::to_string(pid) + (b + 8)).c_str()); _exit(0); }
     int c = accept(nb, nullptr, nullptr);
     struct { nb_hdr h; nb_attest a; } m;
     char b[100] = {}, o[200];
@@ -242,13 +314,16 @@ int main() {
     if (write(c, o, n) < 0) _exit(1);
     for (;;) pause();
   }
+  g_mate = fork();
+  if (g_mate == 0) { setpgid(0, 0); prctl(PR_SET_PDEATHSIG, SIGKILL); for (;;) pause(); }
+  setpgid(other, other);
   fflush(stdout);
   pid_t p = fork();
-  if (p == 0) _exit(app(other, 0));
+  if (p == 0) _exit(app(other, g_mate));
   int st;
   waitpid(p, &st, 0);
   if (WIFSIGNALED(st)) printf("ended by %s\n", strsignal(WTERMSIG(st)));
-  kill(other, SIGKILL), kill(srv, SIGKILL);
+  kill(other, SIGKILL), kill(srv, SIGKILL), kill(g_mate, SIGKILL);
   usleep(200000);
   int left = system("for p in $(pgrep -x nbox); do echo \"a helper is left: $p\"; done");
   (void)left;

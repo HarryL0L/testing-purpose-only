@@ -133,6 +133,8 @@ int __nrp_setns(int, int);
 int __nrp_close(int);
 int __nrp_fchmod(int, mode_t);
 int __nrp_fremovexattr(int, const char*);
+int __nrp_kill(pid_t, int);
+int __nrp_tgkill(pid_t, pid_t, int);
 #if defined(__LP64__)
 void* __nrp_mmap(void*, size_t, int, int, int, off_t);
 #else
@@ -175,6 +177,8 @@ void* __nrp_mmap2(void*, size_t, int, int, int, long);
 #define __nrp_connect nbx_connect
 #define __nrp_socket nbx_socket
 #define __nrp_close nbx_close
+#define __nrp_kill nbx_kill
+#define __nrp_tgkill nbx_tgkill
 #endif
 
 // native_binder.cpp
@@ -613,25 +617,36 @@ static __attribute__((noinline)) bool nr_boxed(pid_t pid) {
 }
 
 // The virtual ids of process `pid`, if it recorded any (root's otherwise).
-static void nr_peer_ids(pid_t pid, uid_t* uid, gid_t* gid) {
+static bool nr_recorded_ids(pid_t pid, uid_t* uid, gid_t* gid) {
   char path[64], rec[96];
   snprintf(path, sizeof(path), "%s/%d", kNidsDir, pid);
   int fd = open(path, O_RDONLY | O_CLOEXEC);
-  *uid = *gid = nr_boxed(pid) ? 65534 : 0;
-  if (fd < 0) return;
+  if (fd < 0) return false;
   ssize_t n = read(fd, rec, sizeof(rec) - 1);
   close(fd);
-  if (n <= 0) return;
+  if (n <= 0) return false;
   rec[n] = '\0';
   unsigned long long start;
   unsigned u, g;
   // A few clock ticks of slack; a reused pid starts later than that.
   unsigned long long now_start = nr_start_time(pid);
-  if (sscanf(rec, "%llu %u %u", &start, &u, &g) == 3 &&
-      (start > now_start ? start - now_start : now_start - start) <= 200) {
-    *uid = u;
-    *gid = g;
-  }
+  if (sscanf(rec, "%llu %u %u", &start, &u, &g) != 3 ||
+      (start > now_start ? start - now_start : now_start - start) > 200)
+    return false;
+  *uid = u;
+  *gid = g;
+  return true;
+}
+
+#if defined(__LP64__)
+bool nr_recorded_uid(pid_t pid, uid_t* uid) {
+  gid_t g;
+  return nr_recorded_ids(pid, uid, &g);
+}
+#endif
+
+static void nr_peer_ids(pid_t pid, uid_t* uid, gid_t* gid) {
+  if (!nr_recorded_ids(pid, uid, gid)) *uid = *gid = nr_boxed(pid) ? 65534 : 0;
 }
 
 static void nr_after_fork() { nr_publish_ids(); }
@@ -675,7 +690,7 @@ static int nr_setres(T* r, T* e, T* s, T nr, T ne, T ns, bool privileged) {
 
 extern "C" int setresuid(uid_t r, uid_t e, uid_t s) {
   if (!nr_ids()) return __nrp_setresuid(r, e, s);
-  bool was_root = g_ids.e == 0;
+  bool was_root = g_ids.e == 0 || g_ids.e == kWebViewZygoteUid;
   int ret = nr_setres(&g_ids.r, &g_ids.e, &g_ids.s, r, e, s, nr_may_set_ids(r, e, s));
 #if defined(__LP64__)
   // zygote's new process becomes the app here, none of whose code has run yet
@@ -994,6 +1009,9 @@ extern "C" int __faccessat(int fd, const char* path, int mode) {
   }
   return r;
 }
+
+extern "C" int kill(pid_t pid, int sig) { return __nrp_kill(pid, sig); }
+extern "C" int tgkill(pid_t pid, pid_t tid, int sig) { return __nrp_tgkill(pid, tid, sig); }
 
 extern "C" int __fchmod(int fd, mode_t mode) {
 #if defined(__LP64__)
@@ -1807,7 +1825,11 @@ extern "C" long syscall(long number, ...) {
     if (r != 0) __atomic_store_n(&g_sandboxed, was, __ATOMIC_RELAXED);
     return r;
   }
-  return __nrp_syscall(number, a[0], a[1], a[2], a[3], a[4], a[5]);
+  long r = __nrp_syscall(number, a[0], a[1], a[2], a[3], a[4], a[5]);
+#if defined(__LP64__)
+  if (r == -1 && errno == NBOX_REFUSED) return nbx_syscall(number, a);
+#endif
+  return r;
 }
 
 // The kernel version programs see: at least $ANDROID_NATIVE_KERNEL (say

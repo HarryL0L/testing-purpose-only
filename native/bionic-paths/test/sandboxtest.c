@@ -141,30 +141,34 @@ static void* OtherThread(void* arg) {
 int main(int argc, char** argv) {
   setvbuf(stdout, 0, 2, 0);
   char st[256], buf[256];
+  // in an app's box too (boxtest.c): a web page's process, which may open the system's only
+  const unsigned me = getuid();
+  const char *file = me ? "/system/etc/file" : "/data/file", *dir = me ? "/system/etc" : "/data",
+             *fresh = me ? "/system/etc/new" : "/data/new";
   g_binder = open("/dev/binder", 02000002 /* O_RDWR | O_CLOEXEC */);
   Check(g_binder >= 0, "binder opened");
   Check(mmap(0, 1 << 16, 1, 2, g_binder, 0) != (void*)-1, "binder mapped");
-  Check(chown("/data/file", 1234, 1234) == 0 && fstatat(-100, "/data/file", st, 0) == 0 &&
+  if (!me) Check(chown(file, 1234, 1234) == 0 && fstatat(-100, file, st, 0) == 0 &&
             *(unsigned*)(st + 24) == 1234, "recorded owner before the sandbox");
 
   int r = Sandbox(argc > 1 && !strcmp(argv[1], "hidden"));
   Check(r == 0, "sandbox on");
-  Check(access("/data/file", 4) == -1 && *__errno() == 1, "the sandbox denies access()");
+  Check(access(file, 4) == -1 && *__errno() == 1, "the sandbox denies access()");
 
   int m = memfd_create("shared", 1);
   Check(m >= 0 && ftruncate(m, 4096) == 0, "shared memory made");
   Check(fstat(m, st) == 0 && *(long*)(st + 48) == 4096, "fstat");
-  Check(*(unsigned*)(st + 24) == 0, "its owner");
-  Check(fstatat(-100, "/data/file", st, 0) == 0, "stat of a file");
+  Check(*(unsigned*)(st + 24) == me, "its owner");
+  Check(fstatat(-100, file, st, 0) == 0, "stat of a file");
   Check(fchown(m, 1, 1) == -1 && *__errno() == 1, "fchown refused, not fatal");
-  int fd = open("/data/file", 02000000);
+  int fd = open(file, 02000000);
   Check(fd >= 0 && read(fd, buf, 5) == 5 && !close(fd), "file read");
-  void* d = opendir("/data");
+  void* d = opendir(dir);
   Check(d && readdir(d) && !closedir(d), "directory read");
   fd = open("/proc/self/status", 02000000);
   Check(fd >= 0 && read(fd, buf, sizeof(buf)) > 0 && !close(fd), "/proc/self/status");
-  Check(mkdir("/data/new", 0700) == -1 && *__errno() == 1, "mkdir refused, not fatal");
-  Check(getuid() == 0 && uname((char[512]){0}) == 0, "uid and uname");
+  Check(mkdir(fresh, 0700) == -1 && *__errno() == 1, "mkdir refused, not fatal");
+  Check(getuid() == me && uname((char[512]){0}) == 0, "uid and uname");
   pthread_t t;
   Check(pthread_create(&t, 0, OtherThread, 0) == 0 && pthread_join(t, 0) == 0, "a new thread");
   printf("%d wrong\n", g_bad);

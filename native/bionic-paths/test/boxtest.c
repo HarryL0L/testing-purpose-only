@@ -1,6 +1,6 @@
 // An app in a box (native_nbox.cpp) with Android 17's own libc and linker, on a real
-// arm64 kernel (sandbox-test.yml): what zygote does for an app listed in
-// /data/misc/nbox/apps, then libc's calls and the bare system calls.
+// arm64 kernel (box-test.yml): what zygote does for an app in
+// packages.list while the switch is on, then libc's calls and the bare system calls.
 #include <asm/unistd.h>
 #include <linux/android/binder.h>
 #include <stddef.h>
@@ -34,6 +34,7 @@ unsigned getuid(void);
 int getpid(void);
 int fork(void);
 int kill(int, int);
+int raise(int);
 int waitpid(int, int*, int);
 int execve(const char*, char* const*, char* const*);
 void* opendir(const char*);
@@ -74,6 +75,13 @@ static int has(const char* path, const char* text) {
   b[n > 0 ? n : 0] = 0;
   return strcmp(b, text) == 0;
 }
+// past libc altogether
+static long bare(long nr, long a, long b, long c) {
+  register long x8 __asm__("x8") = nr, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c, x3 __asm__("x3") = 0;
+  __asm__ volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+  if (x0 < 0) return *__errno() = (int)-x0, -1;
+  return x0;
+}
 static void* thread(void* arg) {
   for (int i = 0; i < 500; i++) if (!has("/data/data/a.one/f", "one")) return arg;
   return 0;
@@ -111,6 +119,12 @@ static unsigned ask(int s) {
 
 int main(int argc, char** argv) {
   setvbuf(stdout, 0, 2, 0);
+  if (argc > 2) {  // a web page's process, then the program named (sandboxtest)
+    is("becomes isolated", setresgid(99001, 99001, 99001) == 0 && setresuid(99001, 99001, 99001) == 0);
+    is("isolated: an app's file", no(open("/data/data/a.one/f", 0), EACCES));
+    if (!bad) execve(argv[2], argv + 2, environ);
+    return 1;
+  }
   if (argc > 1) {  // started again by the app, in its box
     is("after exec: own file", has("/data/data/a.one/f", "one"));
     is("after exec: another's", no(open("/data/data/a.two/f", 0), EACCES));
@@ -129,10 +143,10 @@ int main(int argc, char** argv) {
 
   char p[200];
   snprintf(p, sizeof(p), "%s/data/data/a.two/f", getenv("ANDROID_NATIVE_ROOT"));
-  is("bare open of another's", no(syscall(__NR_openat, -100, p, 0, 0), REFUSED));
-  is("bare openat2", no(syscall(437, -100, p, 0, 0), REFUSED));
-  is("bare local socket", no(syscall(__NR_socket, 1, 1, 0), REFUSED));
-  is("bare kill", no(syscall(__NR_kill, other, 0), EPERM));
+  is("bare open of another's", no(bare(__NR_openat, -100, (long)p, 0), REFUSED));
+  is("bare openat2", no(bare(437, -100, (long)p, 0), REFUSED));
+  is("bare local socket", no(bare(__NR_socket, 1, 1, 0), REFUSED));
+  is("bare kill", no(bare(__NR_kill, other, 9, 0), REFUSED));
   is("bare memory read", no(syscall(__NR_process_vm_readv, other, 0, 0, 0, 0, 0), EPERM));
   is("bare ptrace", no(syscall(__NR_ptrace, 16, other, 0, 0), EPERM));
   is("bare io_uring", syscall(425, 1, 0) == -1);
@@ -171,6 +185,17 @@ int main(int argc, char** argv) {
   if (kid == 0) _exit(ask(s[0]) == 65534 ? 7 : 1);
   is("the app isn't root outside", ask(s[0]) == 10123);
   is("nor its child, which can't say", waitpid(kid, &ws, 0) == kid && ws == 7 << 8);
+  kid = fork();
+  if (kid == 0) {
+    raise(10);
+    _exit(1);
+  }
+  is("a child signals itself", waitpid(kid, &ws, 0) == kid && ws == 10);
+  kid = fork();
+  if (kid == 0) for (;;) sleep(100);
+  is("ends a child", kill(kid, 9) == 0 && waitpid(kid, &ws, 0) == kid && ws == 9);
+  is("but not another's", no(kill(other, 9), EPERM));
+  is("libc's syscall()", (f = (int)syscall(__NR_openat, -100, "/proc/self/stat", 0, 0)) >= 0 && close(f) == 0 && no(syscall(437, -100, "/proc/self/stat", 0, 0), 38));
   kid = fork();
   if (kid == 0) {
     char* a[] = {(char*)"/system/bin/boxtest", (char*)"again", 0};

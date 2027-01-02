@@ -32,6 +32,8 @@ RENAMES = [
     ("linkat", "linkat", None),
     ("__fchmod", "fchmod", None),
     ("fremovexattr", "fremovexattr", None),
+    ("kill", "kill", None),
+    ("tgkill", "tgkill", None),
     ("mkdirat", "mkdirat", None),
     ("mknodat", "mknodat", None),
     ("readlinkat", "readlinkat", None),
