@@ -1246,7 +1246,8 @@ int lines(int root, const char* path, F each) {
   return 0;
 }
 
-// Is `uid` to have a box? 1: yes, 0: no, -1: can't tell.
+// Is `uid` to have a box? 1: yes, 0: no, -1: can't tell, kUnknown: no such app.
+constexpr int kUnknown = -3;
 // The apps that do: all but Android's own with more rights than apps have (signed with
 // its key, or "privapp": Settings, Play services, the launcher...).
 int who_is(uid_t uid, const char* root, Who* who) {
@@ -1278,6 +1279,7 @@ int who_is(uid_t uid, const char* root, Who* who) {
       r = -1;
     }
     if (who->n && !more) r = 1;
+    if (r == 0 && !who->n && !more) r = kUnknown;
     if (r == 1) lines(dir, NBOX_EXCEPT, [&](char* l) {
         if (isolated) r = strcmp(l, NBOX_ISOLATED) != 0;
         for (int i = 0; i < who->n; i++) if (strcmp(l, who->package[i]) == 0) r = 0;
@@ -1292,7 +1294,13 @@ int who_is(uid_t uid, const char* root, Who* who) {
 
 int nbx_enter(uid_t uid, const char* root) {
   static Who who;  // (one thread: zygote's new process)
+  // (an app's own zygote: what it starts is in its box as it is)
+  struct stat there;
+  if (RAW(fstat, NBOX_FD, &there) == 0 && S_ISSOCK(there.st_mode) && RAW(prctl, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 1) return 1;
   int l = who_is(uid, root, &who);
+  // Android may write its list a moment after it installed an app
+  for (int i = 0; l == kUnknown && i < 30; i++) usleep(100000), l = who_is(uid, root, &who);
+  if (l == kUnknown) return -1;
   if (l <= 0) return l;
   int pair[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return -1;

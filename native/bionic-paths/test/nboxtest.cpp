@@ -57,7 +57,7 @@ bool nr_recorded_uid(pid_t pid, uid_t* uid) { *uid = 10123; return pid == g_mate
 
 static int app(pid_t other, pid_t mate) {
   setbuf(stdout, nullptr);
-  is("not listed: no box", nbx_enter(10999, R.c_str()) == 0 && open(P("/data/data/a.two/f"), O_RDONLY) >= 0);
+  is("an exception: no box", nbx_enter(10127, R.c_str()) == 0 && open(P("/data/data/a.two/f"), O_RDONLY) >= 0);
   // (libc's own, in native_root.cpp, records the new process's ids in a file)
   pthread_atfork(nullptr, nullptr, [] { nbx_close(nbx_openat(AT_FDCWD, "/dev/null", O_RDWR, 0)); });
   is("enters", nbx_enter(10123, R.c_str()) == 1);
@@ -276,13 +276,23 @@ int main() {
   is("switched off: nobody", enters(10123) == 0 && enters(99001) == 0);
   put("/data/misc/nbox/on", "");
   is("switched on: apps", enters(10123) == 1 && enters(10128) == 1 && enters(99001) == 1);
-  is("not Android's own, nor the exceptions", enters(1000) == 0 && enters(10124) == 0 && enters(10125) == 0 && enters(10126) == 0 && enters(10127) == 0 && enters(10999) == 0);
+  is("not Android's own, nor the exceptions", enters(1000) == 0 && enters(10124) == 0 && enters(10125) == 0 && enters(10126) == 0 && enters(10127) == 0);
+  is("an app not in Android's list doesn't start", enters(10999) == -1);
+  {
+    int st, p = fork();
+    if (p == 0) _exit(enters(10777) == 1 ? 7 : 1);
+    usleep(300000);
+    FILE* f = fopen(P("/data/system/packages.list"), "a");
+    fputs("a.new 10777 0 /data/user/0/a.new default:targetSdkVersion=30 none 0 1 1 @null\n", f), fclose(f);
+    waitpid(p, &st, 0);
+    is("one just installed waits for it", WEXITSTATUS(st) == 7);
+  }
   is("another user's", enters(1010128) == 1);
   {
     int st, p = fork();
     if (p == 0) {
       struct stat s;
-      if (nbx_enter(99001, R.c_str()) != 1) _exit(1);
+      if (nbx_enter(99001, R.c_str()) != 1 || nbx_enter(99002, R.c_str()) != 1) _exit(1);
       _exit(get(op("/system/lib/x.so")) == "lib" && no(op("/data/data/a.one/f"), EACCES) && no(op("/storage/emulated/0/Download/f"), EACCES) && nbx_fstatat64(AT_FDCWD, P("/data/data"), &s, 0) == 0 ? 7 : 2);
     }
     waitpid(p, &st, 0);
