@@ -99,14 +99,21 @@ public final class LogActivity extends Activity {
                 "panfrost_gl", panfrost(this), on -> restartNote()));
         switches.addView(toggle("GPU compression", "May speed up games, from Android 17's next start",
                 "gpu_compression", compression(this), on -> restartNote()));
+        switches.addView(toggle("Sandbox all apps", "No app opens another's files, from each app's next start",
+                "sandbox", Sandbox.on(this), on -> {
+                    if (!Sandbox.set(this, on)) toast("Couldn't change this: is Android 17 set up?");
+                }));
         // All but the last row scrolls; the log takes the whole of what is visible
         // once it is reached (it scrolls too: first the log, then the page).
         LinearLayout page = column();
         page.addView(switches, below(8));
 
+        page.addView(button("Apps in the sandbox", tone, words,
+                v -> startActivity(new Intent(this, SandboxActivity.class))),
+                height(below(12), 48));
         page.addView(button("Add an app from this phone", tone, words,
                 v -> startActivity(new Intent(this, AppsActivity.class))),
-                height(below(12), 48));
+                height(below(8), 48));
         page.addView(button(new GoogleApps(MainActivity.Paths.a17(this)).installed()
                         ? "Google apps" : "Add Google apps", tone, words,
                 v -> startActivity(new Intent(this, GoogleAppsActivity.class))),
@@ -350,7 +357,7 @@ public final class LogActivity extends Activity {
     }
 
     private String collect(int bytes) {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder("== this app: version ").append(version()).append('\n');
         // The screen Android 17 was given (MainActivity: size, cutout, status bar)
         for (String l : LogTail.lines(new File(MainActivity.Paths.a17(this), "screen.txt"), 1024)) {
             sb.append("== screen: ").append(l).append('\n');
@@ -500,6 +507,7 @@ public final class LogActivity extends Activity {
         android.view.Display d = getWindowManager().getDefaultDisplay();
         sb.append("== Vulkan UI: ").append(vulkan(this) ? "on" : "off").append('\n');
         sb.append("== GPU compression: ").append(compression(this) ? "on" : "off").append('\n');
+        Sandbox.describe(this, sb);
         sb.append("== Android 17's keys: ").append(KeyVault.status).append('\n');
         sb.append("== 120 Hz: ").append(highRate(this) ? "on" : "off").append('\n');
         sb.append("== the phone's screen: now ").append(d.getRefreshRate()).append(" Hz; has");

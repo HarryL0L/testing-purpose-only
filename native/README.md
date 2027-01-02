@@ -572,3 +572,18 @@ or trace them. It keeps out a program that reads memory, not one written against
 app: Android 17's files and the phone's keystore are still open to every program in it.
 /proc hides such programs from the app too, so its stop looks for them by pid (stopall.h).
 What would separate the apps themselves: tools/sandcheck tries it.
+
+v1.6: a sandbox for Android 17's apps (bionic-paths/native_nbox.cpp), behind one switch on
+the Log screen, off at first. To the phone all of Android 17 is one user, so any app in
+it could open any other's files, and this app's. With the switch on, a new app process
+gets a kernel filter (seccomp; it can't be taken off) that refuses all calls with a path
+in them, and a helper process that does those the app may do: its own folders, the
+system's files to read, the shared storage but for other apps' Android/data, sockets of
+native mode's services. Which apps: packages.list, so new ones are in by themselves; also
+the processes of web pages. Not: Android's own parts with more rights than an app has
+(signed with its key or "privapp": Settings, SystemUI, Play services), and the exceptions
+("Apps in the sandbox"). An app outside can still read everyone's files, and all apps the
+shared storage, whatever their permissions. ptrace is refused, so no proot in there and no
+native crash dumps. What was refused is in the saved log. ANGLE uses
+multisampled_render_to_single_sampled again: PanVK has it right since pkg21. The log
+says which version of this app it is from.

@@ -131,6 +131,8 @@ public final class RuntimeService extends Service {
             {"ncomposer", "root/system/bin/ncomposer"},
             // the property service (it reports sys.powerctl: Power off, Restart)
             {"nprops", "root/system/bin/nprops"},
+            // the log (it has the sandboxed apps' own process numbers)
+            {"nlogd", "root/system/bin/nlogd"},
             // our bionic (one build: libc, libdl, libm and the linker together)
             {"libc.so", "root/apex/com.android.runtime/lib64/bionic/libc.so"},
             {"libdl.so", "root/apex/com.android.runtime/lib64/bionic/libdl.so"},
@@ -739,6 +741,7 @@ public final class RuntimeService extends Service {
     private void startAndroid(String dir) {
         googleApps(dir);
         installUpdates(dir);
+        Sandbox.begin(this);
         // v0.47's boot animation; the image has none, only the built-in logo
         new java.io.File(dir, "root/product/media/bootanimation.zip").delete();
         LogSaver.trim(LogTail.file(this));
@@ -791,11 +794,7 @@ public final class RuntimeService extends Service {
         // The small masks that cut out icons and digits, in textures used again
         // and again, had wrong 16x16 squares on the Mali (PanVK's tiles), most
         // likely from that (ngltest.log tells). Now the GPU copies them from a buffer.
-        // Multisampled drawing (Google's sign-in page, a WebView) went straight into
-        // a single-sampled buffer by VK_EXT_multisampled_render_to_single_sampled;
-        // PanVK had no multisampled image for it and crashed. ANGLE makes its own now.
-        props.add("debug.angle.feature_overrides_disabled=supportsHostImageCopy"
-                + ":supportsMultisampledRenderToSingleSampled");
+        props.add("debug.angle.feature_overrides_disabled=supportsHostImageCopy");
         // The apps' own drawing (HWUI) on Vulkan itself instead of through ANGLE
         if (LogActivity.vulkan(this)) props.add("debug.hwui.renderer=skiavk");
         boolean fast = LogActivity.highRate(this) && LogActivity.fastMode(this) != null;
