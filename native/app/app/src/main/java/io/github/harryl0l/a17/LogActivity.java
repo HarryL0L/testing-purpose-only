@@ -99,7 +99,7 @@ public final class LogActivity extends Activity {
                 "panfrost_gl", panfrost(this), on -> restartNote()));
         switches.addView(toggle("GPU compression", "May speed up games, from Android 17's next start",
                 "gpu_compression", compression(this), on -> restartNote()));
-        switches.addView(toggle("Sandbox all apps", "No app opens another's files, from each app's next start",
+        switches.addView(toggle("Sandbox all apps", "Keeps apps out of each other's files, from each app's next start",
                 "sandbox", Sandbox.on(this), on -> {
                     if (!Sandbox.set(this, on)) toast("Couldn't change this: is Android 17 set up?");
                 }));

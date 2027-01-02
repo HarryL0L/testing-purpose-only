@@ -146,7 +146,7 @@ public final class SandboxActivity extends Activity {
         App pages = new App();
         pages.pkg = Sandbox.PAGES;
         pages.name = "Web pages";
-        pages.about = "In the browsers that give them processes of their own";
+        pages.about = "In browsers that give each page its own process";
         pages.icon = pm.getDefaultActivityIcon();
         out.add(0, pages);
         runOnUiThread(() -> {
