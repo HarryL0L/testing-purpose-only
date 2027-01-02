@@ -605,3 +605,16 @@ the files of /dev/__properties__ (136 of 393 kinds: not the serial number). nbin
 servicemanager each boxed app's context by that policy, and "su" for all else. Android still
 says "Permissive", which is true: calls to a service an app already holds, files' labels and
 all outside the sandbox aren't checked against the policy.
+
+v1.8: Android 17's apps decode video with the phone's own decoders (nvideo/),
+H.264, HEVC, VP9 and AV1 as far as the phone has them; Android's own stay as
+the second choice. c2phone is a Codec2 service in Android 17 (the store
+"default", next to the software one): it sends each frame to the app
+(nvideo.cpp, socket /dev/socket/nvideo), which has the phone's MediaCodec decode
+it and copies the picture once, into Android 17's own buffer. PhoneVideo.java
+writes what the phone's list says of its decoders to c2phone.conf and
+media_codecs_c2.xml at each start (none of it if switched off on the Log
+screen). Not for protected video. nvideo/test: VideoCheck compares all pictures
+with the software decoders' in Android 17, hostcheck the app's side with
+ffmpeg's on a real Android 13 (.github/workflows/video-test.yml).
+The graphics driver's settings (vendor.mesa.) have a label apps may read.

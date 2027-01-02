@@ -596,7 +596,7 @@ class Decoder : public C2Component, public std::enable_shared_from_this<Decoder>
   // nothing for a while: it couldn't decode them (a damaged stream), which it
   // doesn't say. The client sends no more until it has some of them back.
   void Refused(Lock& g) {
-    auto now = std::chrono::steady_clock::now(), then = now - std::chrono::milliseconds(700);
+    auto now = std::chrono::steady_clock::now(), then = now - std::chrono::milliseconds(1500);
     if (!mWaiting || mDraining || mWaitingSince > then || mSentAt > then) return;
     std::vector<std::unique_ptr<C2Work>> none;
     while (mPending.size() > mCodec.delay / 2) {

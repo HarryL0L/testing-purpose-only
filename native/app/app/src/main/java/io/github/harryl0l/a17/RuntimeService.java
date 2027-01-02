@@ -592,6 +592,18 @@ public final class RuntimeService extends Service {
         }
     }
 
+    /** The graphics driver's settings are for every app to read, as on any phone whose driver is Mesa. */
+    private static void labelDriverProps(String dir) {
+        java.nio.file.Path f = java.nio.file.Paths.get(dir, "root/vendor/etc/selinux/vendor_property_contexts");
+        try {
+            String s = new String(java.nio.file.Files.readAllBytes(f));
+            if (!s.contains("\nvendor.mesa. "))
+                java.nio.file.Files.write(f, (s + "\nvendor.mesa. u:object_r:debug_prop:s0\n").getBytes());
+        } catch (java.io.IOException e) {
+            android.util.Log.e("a17", "can't label the driver's settings", e);
+        }
+    }
+
     private static void writeDns(String dir, android.net.LinkProperties lp) {
         StringBuilder sb = new StringBuilder();
         for (java.net.InetAddress a : lp.getDnsServers()) sb.append(a.getHostAddress()).append('\n');
@@ -794,6 +806,7 @@ public final class RuntimeService extends Service {
         patchNboot(dir);
         PhoneSensors.install(this, dir, patchNzygote(dir));
         PhoneVideo.install(this, dir);
+        labelDriverProps(dir);
         SettingsPatch.apply(dir);
         linkSharedStorage(dir);
         repairAppDataOwners(dir);
