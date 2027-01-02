@@ -209,6 +209,8 @@ public final class RuntimeService extends Service {
             {GALLERY, "root/product/app/Gallery2/Gallery2.apk"},
             // sound: the audio HAL's tinyalsa, to naudio (the phone's speaker)
             {"libtinyalsav2.so", "root/apex/com.android.hardware.audio/lib64/libtinyalsav2.so"},
+            // video: the phone's own decoders as Android 17's (native/nvideo, PhoneVideo)
+            {"c2phone", "root/apex/com.android.media.swcodec/bin/c2phone"},
             // without the low latency and compressed streams it only simulates
             {"audiopolicy.xml", "root/vendor/etc/primary_audio_policy_configuration.xml"},
             // and its microphone pipe, which lost 13% of the sound (native/naudio/patch_nbaio.py)
@@ -405,6 +407,13 @@ public final class RuntimeService extends Service {
     private static final String EXTRACTOR =
             "mediaextractor </dev/null >/dev/null 2>&1 &\n"
             + "/apex/com.android.media.swcodec/bin/mediaswcodec </dev/null >/dev/null 2>&1 &\n";
+    // Android 17 waits for the two codec services for ever, so they are started
+    // again as init does. The phone's own decoders: native/nvideo, PhoneVideo.
+    private static final String SWCODEC = "\n/apex/com.android.media.swcodec/bin/mediaswcodec </dev/null >/dev/null 2>&1 &\n";
+    private static final String CODECS =
+            "\nwhile :; do /apex/com.android.media.swcodec/bin/mediaswcodec; sleep 1; done </dev/null >/dev/null 2>&1 &\n"
+            + "[ -f /vendor/etc/c2phone.conf ] && { while :; do /apex/com.android.media.swcodec/bin/c2phone; sleep 1; done"
+            + " </dev/null >/dev/null 2>&1 & }\n";
 
     // keystore2 runs as the user keystore, as init has it: PackageManager tells
     // only keystore which app asks for a key (an attestation has that), and
@@ -650,6 +659,7 @@ public final class RuntimeService extends Service {
             if (!t.contains("mediaserver </dev/null")) t = t.replace(audio, media);
             if (!t.contains("mediaextractor </dev/null"))
                 t = t.replace("mediaserver </dev/null", EXTRACTOR + "mediaserver </dev/null");
+            t = t.replace(SWCODEC, CODECS);
             if (!t.contains("nmode.NetService")) t = t.replace(STUBS, NET_SERVICE + STUBS);
             t = t.replace(HAL_NKEYS_13, HAL).replace(HAL, HAL_NKEYS);
             if (!t.contains(KEYSTORE_USER)) t = t.replace("\n" + KEYSTORE, "\n" + KEYSTORE_USER + KEYSTORE);
@@ -783,6 +793,7 @@ public final class RuntimeService extends Service {
         removeTestApps(dir);
         patchNboot(dir);
         PhoneSensors.install(this, dir, patchNzygote(dir));
+        PhoneVideo.install(this, dir);
         SettingsPatch.apply(dir);
         linkSharedStorage(dir);
         repairAppDataOwners(dir);

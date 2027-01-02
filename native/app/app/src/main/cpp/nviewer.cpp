@@ -52,6 +52,7 @@
 #include "stopall.h"
 #include "clockfloor.h"
 #include "gpustart.h"
+#include "../../../../../nvideo/nvideo.h"
 #include "nviewer.h"
 #include "zerocopy.h"
 
@@ -422,6 +423,7 @@ void MicWanted() {
   g_vm->DetachCurrentThread();
 }
 std::atomic<bool> g_naudio{false};
+std::atomic<bool> g_nvideo{false};  // ../../../../nvideo/nvideo.cpp: the phone's video decoders
 
 // floor: with the clock floor (clockfloor.h), which all it starts inherits.
 pid_t Spawn(const std::string& dir, const std::vector<std::string>& args, const std::string& log,
@@ -524,6 +526,14 @@ void Supervise(std::string dir, std::vector<std::string> props) {
       int r = naudio_run(root.c_str());
       LOG("naudio ended (%d)", r);
       g_naudio = false;
+    }).detach();
+  }
+  if (!g_nvideo.exchange(true)) {
+    std::string root = dir + "/root";
+    std::thread([root] {
+      int r = nvideo_run(root.c_str());
+      LOG("nvideo ended (%d)", r);
+      g_nvideo = false;
     }).detach();
   }
   std::vector<std::string> boot = {"/system/bin/sh", dir + "/run.sh", "nboot"};

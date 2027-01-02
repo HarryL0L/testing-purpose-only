@@ -99,6 +99,8 @@ public final class LogActivity extends Activity {
                 "panfrost_gl", panfrost(this), on -> restartNote()));
         switches.addView(toggle("GPU compression", "May speed up games, from Android 17's next start",
                 "gpu_compression", compression(this), on -> restartNote()));
+        switches.addView(toggle("Phone's video decoder", "Not Android 17's own on the CPU, from its next start",
+                "phone_video", PhoneVideo.on(this), on -> restartNote()));
         switches.addView(toggle("Sandbox all apps", "Keeps apps out of each other's files, from each app's next start",
                 "sandbox", Sandbox.on(this), on -> {
                     if (!Sandbox.set(this, on)) toast("Couldn't change this: is Android 17 set up?");
@@ -507,6 +509,7 @@ public final class LogActivity extends Activity {
         android.view.Display d = getWindowManager().getDefaultDisplay();
         sb.append("== Vulkan UI: ").append(vulkan(this) ? "on" : "off").append('\n');
         sb.append("== GPU compression: ").append(compression(this) ? "on" : "off").append('\n');
+        sb.append("== the phone's video decoders: ").append(PhoneVideo.status).append('\n');
         Sandbox.describe(this, sb);
         sb.append("== Android 17's keys: ").append(KeyVault.status).append('\n');
         sb.append("== 120 Hz: ").append(highRate(this) ? "on" : "off").append('\n');

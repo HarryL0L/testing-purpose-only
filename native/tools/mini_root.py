@@ -150,7 +150,8 @@ done
 # media.player (MediaProvider's scanner waits for it), media.metrics, media.camera
 # media.extractor and media.swcodec (libc skips their seccomp filters)
 mediaextractor </dev/null >/dev/null 2>&1 &
-/apex/com.android.media.swcodec/bin/mediaswcodec </dev/null >/dev/null 2>&1 &
+while :; do /apex/com.android.media.swcodec/bin/mediaswcodec; sleep 1; done </dev/null >/dev/null 2>&1 &
+[ -f /vendor/etc/c2phone.conf ] && { while :; do /apex/com.android.media.swcodec/bin/c2phone; sleep 1; done </dev/null >/dev/null 2>&1 & }
 mediaserver </dev/null >/dev/null 2>&1 &
 mediametrics </dev/null >/dev/null 2>&1 &
 cameraserver </dev/null >/dev/null 2>&1 &
