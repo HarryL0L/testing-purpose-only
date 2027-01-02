@@ -4,7 +4,7 @@ name: box test (an app in native_nbox.cpp's box, arm64)
 # with an app locked in (qemu-user has no seccomp, so this can't be tested with it).
 on:
   push:
-    paths: [".github/workflows/box-test.yml", "native/bionic-paths/test/boxtest.c"]
+    paths: [".github/workflows/box-test.yml", "native/bionic-paths/test/boxtest.c", "native/bionic-paths/test/sandboxtest.c"]
   workflow_dispatch:
 
 jobs:
