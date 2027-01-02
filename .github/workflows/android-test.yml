@@ -71,7 +71,7 @@ jobs:
           exec sudo setpriv --reuid=10264 --regid=10264 --clear-groups timeout 60 /opt/a17/run.sh "$@" 2>&1
           X
           chmod +x r.sh; L=$A/root/data/local/tmp/log.txt
-          (cd /opt; sudo setsid setpriv --reuid=10264 --regid=10264 --clear-groups python3 /opt/tools/nstart.py $A native.display.width=720 native.display.height=1440 native.display.dpi=280 persist.zygote.app_data_isolation=false persist.zygote.vold_app_data_isolation=false debug.sf.nobootanimation=1 pm.dexopt.boot-after-ota=skip > /tmp/boot.out 2>&1 < /dev/null &)
+          (cd /opt; sudo setsid prlimit --nice=40:40 --rtprio=0:0 --nofile=32768:32768 setpriv --reuid=10264 --regid=10264 --clear-groups python3 /opt/tools/nstart.py $A native.display.width=720 native.display.height=1440 native.display.dpi=280 persist.zygote.app_data_isolation=false persist.zygote.vold_app_data_isolation=false debug.sf.nobootanimation=1 pm.dexopt.boot-after-ota=skip > /tmp/boot.out 2>&1 < /dev/null &)
           for i in $(seq 50); do [ "$(./r.sh /system/bin/getprop sys.boot_completed)" = 1 ] && echo "booted after $((i*4)) s or so" && break; sleep 4; done
           n=0
           [ "$(./r.sh /system/bin/getprop sys.boot_completed)" = 1 ] || { cat /tmp/boot.out; tail -20 $A/nboot.log; sudo grep -aE " [EF] " $L | cut -c1-240 | tail -60; exit 1; }
