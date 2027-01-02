@@ -1,0 +1,54 @@
+name: video test (the app's side of the phone's video decoders, on a real Android 13)
+
+# native/nvideo/nvideo.cpp with Android's real MediaCodec, in Google's emulator: are the
+# pictures ffmpeg's, byte for byte? And what PhoneVideo.java makes of its list of decoders.
+on:
+  push:
+    paths: [".github/workflows/video-test.yml", "native/nvideo/**", "native/app/app/src/main/java/io/github/harryl0l/a17/PhoneVideo.java"]
+  workflow_dispatch:
+
+jobs:
+  video-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, and get Android 13
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+          (yes | sdkmanager "emulator" "platform-tools" "system-images;android-33;default;x86_64" > sdk.log 2>&1 || tail sdk.log) &
+          (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null) &
+          wait
+          T=$(ls -d $ANDROID_HOME/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin | tail -1)
+          $T/x86_64-linux-android33-clang++ -std=c++17 -O2 -Wall -Werror -static-libstdc++ native/nvideo/nvideo.cpp native/nvideo/test/hostcheck.cpp -lmediandk -landroid -llog -o hostcheck
+          J=$(ls -d $ANDROID_HOME/platforms/android-3[3-6]/android.jar | tail -1); mkdir d
+          javac -nowarn -source 11 -target 11 -cp $J -d d native/app/app/src/main/java/io/github/harryl0l/a17/PhoneVideo.java native/nvideo/test/Describe.java
+          $(ls -d $ANDROID_HOME/build-tools/*/d8 | tail -1) --min-api 29 --output describe.jar $(find d -name '*.class')
+          mkdir v; cd v; SRC="-f lavfi -i testsrc2=s=640x360:r=30:d=3 -pix_fmt yuv420p"
+          ffmpeg -v error $SRC -c:v libx264 -bf 3 -g 30 avc.mp4
+          ffmpeg -v error $SRC -c:v libx265 -tag:v hvc1 -x265-params log-level=error:keyint=30 hevc.mp4
+          ffmpeg -v error $SRC -c:v libvpx-vp9 -b:v 1M -g 30 vp9.webm
+          ffmpeg -v error -f lavfi -i testsrc2=s=1278x718:r=30:d=3 -pix_fmt yuv420p -c:v libx264 -bf 3 -g 30 odd.mp4
+          for f in *.mp4 *.webm; do ffmpeg -v error -i $f -f rawvideo -pix_fmt yuv420p ${f%.*}.yuv; done; ls -la
+      - name: Test
+        run: |
+          export PATH=$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+          echo no | avdmanager create avd -n t -k "system-images;android-33;default;x86_64" > /dev/null
+          (emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emu.log 2>&1 &)
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -20 emu.log; exit 1; }
+          set +e; bad=0; D=/data/local/tmp
+          adb push hostcheck describe.jar v/*.mp4 v/*.webm $D > /dev/null
+          adb shell "cd $D; CLASSPATH=$D/describe.jar app_process / io.github.harryl0l.a17.Describe $D; cat c2phone.conf media_codecs_c2.xml"
+          adb shell dumpsys media.player | grep -a "Decoder name\|Decoder \"" | head -60
+          try() {  # CLIP CODEC [seek]
+            adb shell "cd $D; rm -f o.yuv; timeout 60 ./hostcheck $D/r $2 $1 o.yuv $3; echo exit \$?" | tr '\n' ' '; rm -f o.yuv; adb pull $D/o.yuv > /dev/null 2>&1
+            if cmp o.yuv v/${1%.*}.yuv; then echo "ok    $*"; else echo "WRONG $*"; bad=$((bad+1)); fi
+          }
+          for h in "" seek; do
+            try avc.mp4 c2.android.avc.decoder $h; try odd.mp4 c2.android.avc.decoder $h
+            try hevc.mp4 c2.android.hevc.decoder $h; try vp9.webm c2.android.vp9.decoder $h
+            try avc.mp4 c2.goldfish.h264.decoder $h; try vp9.webm c2.goldfish.vp9.decoder $h
+          done
+          adb logcat -d -s nvideo:* | tail -60
+          echo "$bad wrong"; [ $bad = 0 ]
